@@ -3,7 +3,8 @@ import type { WorkspaceView } from '$lib/domain/model';
 import type { CachedRecipePhoto } from './recipe-photo-cache.ts';
 
 export type RecipeDraft = Extract<Change, { type: 'recipe-save' }>;
-export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string; photos?: CachedRecipePhoto[]; recipeDrafts?: RecipeDraft[] };
+export type GroceryBatchDraft = { id: string; inputs: string[] };
+export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string; photos?: CachedRecipePhoto[]; recipeDrafts?: RecipeDraft[]; groceryBatchDrafts?: GroceryBatchDraft[] };
 
 function openStorage(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

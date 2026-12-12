@@ -5,6 +5,7 @@
   import { exportGroceries } from '$lib/client/grocery-csv';
   import { api } from '$lib/client/requests';
   import { keepScreenAwake } from '$lib/client/screen-wake';
+  import type { GroceryBatchDraft } from '$lib/client/storage';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import GroceryOutput from '$lib/components/GroceryOutput.svelte';
   import GrocerySharing from '$lib/components/GrocerySharing.svelte';
@@ -13,14 +14,27 @@
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { parseIngredient } from '$lib/domain/ingredients';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
-  import { groceryItemInput, groceryRows, shoppingStores, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
+  import { groceryItemInput, groceryRows, manualBatchLimit, shoppingStores, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
 
-  let { view, dispatch, editRange, resetList, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; resetList: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
+  let { view, dispatch, editRange, resetList, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed, groceryBatchDrafts, discardGroceryBatch }: {
+    view: WorkspaceView; dispatch: (change: Change, operationId?: string, recoveredBatchId?: string) => Promise<boolean>;
+    editRange: () => void; resetList: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void;
+    online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean;
+    groceryBatchDrafts: GroceryBatchDraft[]; discardGroceryBatch: (id: string) => Promise<void>;
+  } = $props();
   const wakePreference = 'fork-it-shopping-keep-awake';
   const purchasedPreference = 'fork-it-shopping-purchased';
   type PurchasedView = 'aisles' | 'bottom' | 'hidden';
   type ShoppingRow = { kind: 'generated'; row: GroceryRow; state: ReturnType<typeof groceryStatus> } | { kind: 'manual'; row: ManualItem };
   let itemText = $state('');
+  let batchOpen = $state(false);
+  let batchText = $state('');
+  let batchStore = $state('saved');
+  let batchAisle = $state('');
+  let batchError = $state('');
+  let recoveredBatchId = $state<string>();
+  let batchInput = $state<HTMLTextAreaElement>();
+  let batchButton = $state<HTMLButtonElement>();
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
   let showLink = $state(false);
@@ -248,11 +262,59 @@
     if (!submitted.trim()) return;
     const id = crypto.randomUUID();
     const input = submitted.trim();
-    const ingredient = normalizeIngredient(parseIngredient(input, '', id).name);
-    const saved = view.preferences.find(({ ingredientId }) => ingredientId === ingredient);
-    const destination = storeFilter !== undefined ? { storeId: storeFilter, aisle: '' } : saved ?? { storeId: list.defaultStoreId ?? '', aisle: '' };
+    const destination = storeFilter !== undefined ? { storeId: storeFilter, aisle: '' } : savedPlacement(input, id);
     const added = await dispatch({ type: 'manual-add', listId: list.id, id, input, storeId: destination.storeId, aisle: destination.aisle });
     if (added && itemText === submitted) itemText = '';
+  }
+
+  function savedPlacement(input: string, id: string) {
+    const ingredient = normalizeIngredient(parseIngredient(input, '', id).name);
+    const saved = view.preferences.find(({ ingredientId }) => ingredientId === ingredient);
+    return { storeId: saved?.storeId ?? list.defaultStoreId ?? '', aisle: saved?.aisle ?? '' };
+  }
+
+  async function openBatch(draft?: GroceryBatchDraft) {
+    if (draft && draft.id !== recoveredBatchId) {
+      if (batchText.trim() && !confirm('Replace the items in the batch editor with this saved batch?')) return;
+      recoveredBatchId = draft.id;
+      batchText = draft.inputs.join('\n');
+    }
+    batchStore = storeFilter ?? 'saved';
+    batchAisle = '';
+    batchError = '';
+    batchOpen = true;
+    await tick();
+    batchInput?.focus();
+  }
+
+  async function closeBatch() {
+    batchOpen = false;
+    await tick();
+    batchButton?.focus();
+  }
+
+  async function addBatch(event: SubmitEvent) {
+    event.preventDefault();
+    const lines = batchText.split(/\r\n|\n|\r/).map((line) => line.trim()).filter(Boolean);
+    if (!lines.length) { batchError = 'Enter at least one grocery item.'; return; }
+    if (lines.length > manualBatchLimit) { batchError = `Add up to ${manualBatchLimit} items at a time.`; return; }
+    const longLine = lines.findIndex((line) => line.length > 250);
+    if (longLine !== -1) { batchError = `Shorten item ${longLine + 1} to 250 characters or fewer.`; return; }
+    batchError = '';
+    const items = lines.map((input) => {
+      const id = crypto.randomUUID();
+      const destination = batchStore === 'saved' ? savedPlacement(input, id) : { storeId: batchStore, aisle: batchAisle };
+      return { id, input, ...destination };
+    });
+    if (await dispatch({ type: 'manual-add-batch', listId: list.id, items }, undefined, recoveredBatchId)) {
+      batchText = '';
+      recoveredBatchId = undefined;
+      await closeBatch();
+    } else if (recoveredBatchId && !groceryBatchDrafts.some(({ id }) => id === recoveredBatchId)) {
+      await closeBatch();
+      batchText = '';
+      recoveredBatchId = undefined;
+    }
   }
 
   async function shareList() {
@@ -374,6 +436,48 @@
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
+<button class="secondary" type="button" bind:this={batchButton} aria-expanded={batchOpen} disabled={!canShop || busy}
+  onclick={() => batchOpen ? closeBatch() : openBatch()}>Add multiple items</button>
+{#if groceryBatchDrafts.length}
+  <section class="recipe-filters stack" aria-label="Saved grocery batches">
+    <h3>Saved grocery batches</h3>
+    {#each groceryBatchDrafts as draft (draft.id)}
+      <div class="controls">
+        <span>{draft.inputs[0]}{draft.inputs.length > 1 ? ` and ${draft.inputs.length - 1} more` : ''}</span>
+        <button class="secondary" type="button" disabled={!canShop || busy} onclick={() => openBatch(draft)}>Review batch</button>
+        <button class="quiet" type="button" disabled={busy} onclick={() => {
+          if (confirm('Discard this saved grocery batch?')) {
+            if (recoveredBatchId === draft.id) { batchText = ''; recoveredBatchId = undefined; }
+            void discardGroceryBatch(draft.id);
+          }
+        }}>Discard</button>
+      </div>
+    {/each}
+  </section>
+{/if}
+{#if batchOpen}
+  <form class="recipe-filters stack" aria-label="Add multiple grocery items" onsubmit={addBatch}>
+    <label>Grocery items<textarea bind:this={batchInput} bind:value={batchText} rows="5" aria-describedby="batch-format" required disabled={busy}></textarea></label>
+    <small id="batch-format">Enter one item per line, up to {manualBatchLimit} items.</small>
+    <div class="form-grid">
+      <label>Batch store<select bind:value={batchStore} onchange={() => batchAisle = ''} disabled={busy}>
+        <option value="saved">Use saved placements</option>
+        {#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}
+      </select></label>
+      {#if batchStore && batchStore !== 'saved'}
+        <label>Batch aisle<select bind:value={batchAisle} disabled={busy}>
+          <option value="">No aisle assigned</option>
+          {#each stores.find(({ id }) => id === batchStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}
+        </select></label>
+      {/if}
+    </div>
+    {#if batchError}<p role="alert">{batchError}</p>{/if}
+    <div class="controls">
+      <button class="primary" disabled={!canShop || busy}>Add items</button>
+      <button class="quiet" type="button" disabled={busy} onclick={closeBatch}>Close editor</button>
+    </div>
+  </form>
+{/if}
 {#if list.lastRemovedManual}
   <div class="notice app-message"><span>Removed {list.lastRemovedManual.name}.</span><button class="secondary small" bind:this={undoRemovalButton} disabled={!canShop || busy} onclick={undoRemoval}>Undo removal</button></div>
 {/if}

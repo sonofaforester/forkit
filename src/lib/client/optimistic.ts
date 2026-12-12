@@ -26,7 +26,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
-    || isManualChange(change) || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
+    || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
 
@@ -97,6 +97,7 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
   if (!pending.length) return [];
   if (isManualChange(change)) {
     const previous = pending.findLast(({ change: edit }) => (isManualChange(edit) && edit.listId === change.listId && edit.id === change.id)
+      || (edit.type === 'manual-add-batch' && edit.listId === change.listId && edit.items.some(({ id }) => id === change.id))
       || (edit.type === 'staple-copy' && edit.listId === change.listId && edit.items.some(({ copyId }) => copyId === change.id)));
     return previous ? [previous.operationId] : [];
   }
@@ -161,6 +162,12 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);
   const groceries = view.groceries;
+  if (change.type === 'manual-add-batch' && change.listId === groceries.id) {
+    const existing = new Set(groceries.manual.map(({ id }) => id));
+    if (change.items.some(({ id }) => existing.has(id) || groceries.lastRemovedManual?.id === id)) return view;
+    const items = change.items.map(({ id, input, storeId, aisle }) => manualItem(id, input, storeId, aisle));
+    return { ...view, groceries: { ...groceries, manual: [...groceries.manual, ...items] } };
+  }
   if (change.type === 'staple-copy' && change.listId === groceries.id) {
     const current = new Map(view.staples.map((item) => [item.id, item]));
     const existing = new Set(groceries.manual.map(({ id }) => id));

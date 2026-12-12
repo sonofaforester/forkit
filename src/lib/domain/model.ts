@@ -52,6 +52,7 @@ export type ManualItem = {
 };
 
 export type Staple = { id: string; name: string; storeId: string; aisle: string };
+export const manualBatchLimit = 20;
 export type Store = { id: string; name: string; aisles: string[] };
 export type Preference = { ingredientId: string; storeId: string; aisle: string };
 export type GroceryPlacement = { sourceId: string; storeId: string; aisle: string };

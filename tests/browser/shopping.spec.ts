@@ -1683,6 +1683,91 @@ test('removing grocery stores preserves groceries, staples and purchase state', 
   expect((await load()).groceries.manual.find(({ id }) => id === removedId)).toMatchObject({ storeId: '', aisle: '', name: soap });
 });
 
+test('grocery batches work offline and survive a rejected destination', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab: Page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const snapshot = await load(page);
+  const { id: listId } = snapshot.groceries;
+  const storeId = crypto.randomUUID();
+  const marker = storeId.slice(0, 8);
+  const name = `Batch market ${marker}`;
+  const salt = `salt ${marker}`;
+  const rice = `rice ${marker}`;
+  const lentils = `lentils ${marker}`;
+  const submit = (tab: Page, change: Change, operationId = crypto.randomUUID()) => requestOn(tab, '/api/workspace', 'POST', {
+    operationId, workspaceId: snapshot.workspaceId, change
+  });
+  const applied = async (tab: Page, change: Change) => expect(JSON.parse((await submit(tab, change)).text)).toEqual({ status: 'applied' });
+  await applied(page, { type: 'store-save', id: storeId, name, aisles: ['Pantry'] });
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, email);
+    const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+    const openBatch = () => page.getByRole('button', { name: 'Add multiple items', exact: true }).click();
+    const editor = page.getByRole('form', { name: 'Add multiple grocery items', exact: true });
+    const submitBatch = () => editor.getByRole('button', { name: 'Add items', exact: true }).click();
+    const input = editor.getByLabel('Grocery items', { exact: true });
+    await page.reload();
+    await openGroceries();
+    await openBatch();
+    await expect(input).toBeFocused();
+    await input.fill(Array.from({ length: 21 }, (_, index) => `item ${index}`).join('\n'));
+    await submitBatch();
+    await expect(editor.getByRole('alert')).toHaveText('Add up to 20 items at a time.');
+
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await context.setOffline(true);
+    await editor.getByLabel('Batch store').selectOption(storeId);
+    await editor.getByLabel('Batch aisle').selectOption('Pantry');
+    await input.fill(`1/3 kg ${salt}\n\n2 ${rice}`);
+    await submitBatch();
+    await expect(editor).toBeHidden();
+    await page.getByRole('button', { name: `Check off ${salt}`, exact: true }).click();
+    await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+    await page.reload();
+    await openGroceries();
+    await expect(page.getByRole('button', { name: `Uncheck ${salt}`, exact: true })).toBeVisible();
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    const synced = await load(peer);
+    const salted = synced.groceries.manual.filter(({ name }) => name === salt);
+    expect(salted).toHaveLength(1);
+    expect(salted[0]).toMatchObject({ amount: { numerator: 1, denominator: 3 }, unit: 'kg', storeId, aisle: 'Pantry', status: 'checked' });
+    expect(synced.groceries.manual.filter(({ name }) => name === rice)).toHaveLength(1);
+
+    await context.setOffline(true);
+    await openBatch();
+    await editor.getByLabel('Batch store').selectOption(storeId);
+    await input.fill(`3 ${lentils}`);
+    await submitBatch();
+    await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+    await applied(peer, { type: 'store-remove', id: storeId, expectedName: name, expectedDestination: synced.groceries.defaultStoreId ?? '' });
+    await context.setOffline(false);
+    const saved = page.getByRole('region', { name: 'Saved grocery batches' });
+    await expect(saved.getByText(`3 ${lentils}`, { exact: true })).toBeVisible();
+    expect((await load(peer)).groceries.manual.some(({ name }) => name === lentils)).toBe(false);
+    await page.reload();
+    await openGroceries();
+    await saved.getByRole('button', { name: 'Review batch', exact: true }).click();
+    await expect(input).toHaveValue(`3 ${lentils}`);
+    await editor.getByLabel('Batch store').selectOption('');
+    await submitBatch();
+    await expect(saved).toBeHidden();
+    await expect.poll(async () => (await load(peer)).groceries.manual.find(({ name }) => name === lentils)).toMatchObject({
+      storeId: '', aisle: '', amount: { numerator: 3, denominator: 1 }
+    });
+
+    const operationId = crypto.randomUUID();
+    const replayed = { id: crypto.randomUUID(), input: `2 onions ${marker}`, storeId: '', aisle: '' };
+    const command = { type: 'manual-add-batch' as const, listId, items: [replayed] };
+    for (const tab of [page, peer]) expect(JSON.parse((await submit(tab, command, operationId)).text)).toEqual({ status: 'applied' });
+    const newItem = { ...replayed, id: crypto.randomUUID() };
+    expect(JSON.parse((await submit(peer, { ...command, items: [newItem, replayed] })).text)).toMatchObject({ status: 'review' });
+    expect((await load(peer)).groceries.manual.filter(({ id }) => id === replayed.id || id === newItem.id)).toHaveLength(1);
+  } finally { await peer.close(); }
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

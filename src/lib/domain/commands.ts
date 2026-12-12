@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { recipeSorts } from './model.ts';
+import { manualBatchLimit, recipeSorts } from './model.ts';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -72,6 +72,8 @@ export const commandSchema = z.object({
       z.object({ type: z.literal('move'), destination: groceryDestination }), z.object({ type: z.literal('remove') }), z.object({ type: z.literal('staples') })
     ]) }),
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
+    z.object({ type: z.literal('manual-add-batch'), listId: id,
+      items: z.array(groceryDestination.extend({ id, input: name })).min(1).max(manualBatchLimit) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
     z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name.optional(), storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-restore'), listId: id, id, expectedVersion: version }),

@@ -6,7 +6,7 @@
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { downloadCsv } from '$lib/client/csv';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
-  import { loadOffline, storeOffline, updateOffline, type OfflineRecord, type RecipeDraft } from '$lib/client/storage';
+  import { loadOffline, storeOffline, updateOffline, type GroceryBatchDraft, type OfflineRecord, type RecipeDraft } from '$lib/client/storage';
   import { watchSessionTabs } from '$lib/client/session-tabs';
   import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
@@ -165,7 +165,7 @@
     close();
   }
 
-  async function refresh(onRejected?: (operationId: string) => void) {
+  async function refresh(onRejected?: (operationId: string) => void, visibleBatchId?: string) {
     if (syncing) return;
     syncing = true;
     const stamp = sessionTabs?.current() ?? '';
@@ -190,7 +190,7 @@
         return;
       }
       if (record && record.view.accountId !== session.accountId) {
-        if (record.pending.length || record.recipeDrafts?.length) {
+        if (record.pending.length || record.recipeDrafts?.length || record.groceryBatchDrafts?.length) {
           await lockOfflineAccess('Offline changes belong to a different account. Sign out and return to that account to sync them.');
           account = session.accountId;
           return;
@@ -202,10 +202,14 @@
       account = session.accountId;
       const settled = new Set<string>();
       const rejectedRecipes = new Map<string, RecipeDraft>();
+      const rejectedGroceryBatches = new Map<string, GroceryBatchDraft>();
       for (const command of canStoreOffline ? record?.pending.slice() ?? [] : []) {
         const reject = () => {
           onRejected?.(command.operationId);
           if (command.change.type === 'recipe-save') rejectedRecipes.set(command.change.id, $state.snapshot(command.change));
+          if (command.change.type === 'manual-add-batch' && command.operationId !== visibleBatchId) {
+            rejectedGroceryBatches.set(command.operationId, { id: command.operationId, inputs: command.change.items.map(({ input }) => input) });
+          }
         };
         try {
           const result = await sendCommand(command, session.accountId);
@@ -238,10 +242,13 @@
         const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
         const recipeDrafts = sameKitchen ? new Map((draft.recipeDrafts ?? []).map((recipe) => [recipe.id, recipe])) : new Map<string, RecipeDraft>();
         if (sameKitchen) for (const [id, recipe] of rejectedRecipes) recipeDrafts.set(id, recipe);
+        const groceryBatchDrafts = sameKitchen ? new Map((draft.groceryBatchDrafts ?? []).map((batch) => [batch.id, batch])) : new Map<string, GroceryBatchDraft>();
+        if (sameKitchen) for (const [id, batch] of rejectedGroceryBatches) groceryBatchDrafts.set(id, batch);
         // Publish the server view and settle its queued edits together so the old
         // snapshot cannot briefly replace the optimistic shopping state.
         return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [],
-          photos: sameKitchen ? visibleRecipePhotos(draft.photos, loaded) : [], recipeDrafts: [...recipeDrafts.values()], syncedAt: Date.now(), sessionStamp: stamp };
+          photos: sameKitchen ? visibleRecipePhotos(draft.photos, loaded) : [], recipeDrafts: [...recipeDrafts.values()],
+          groceryBatchDrafts: [...groceryBatchDrafts.values()], syncedAt: Date.now(), sessionStamp: stamp };
       };
       if (canStoreOffline) {
         try {
@@ -252,6 +259,7 @@
         catch { canStoreOffline = false; record = nextSnapshot(record); }
       } else record = nextSnapshot(record);
       if (rejectedRecipes.size) message = `${message ? `${message} ` : ''}Your unsynced recipe changes are saved under Offline recipe drafts in Recipes.`;
+      if (rejectedGroceryBatches.size) message = `${message ? `${message} ` : ''}Review the saved batch in Groceries.`;
       isOnline = true;
     } catch (cause) {
       if (!isCurrent()) return;
@@ -329,7 +337,7 @@
     const active = record;
     try {
       try {
-        const pending = await updateOffline((saved) => saved && (saved.pending.length || saved.recipeDrafts?.length) ? saved : null);
+        const pending = await updateOffline((saved) => saved && (saved.pending.length || saved.recipeDrafts?.length || saved.groceryBatchDrafts?.length) ? saved : null);
         if (pending) {
           if (!window.confirm('This device has unsynced changes. Clear them and sign out?')) return;
           await persist(null);
@@ -368,7 +376,7 @@
     } catch (cause) { message = describe(cause); busy = false; }
   }
 
-  async function dispatch(change: Change, operationId: string = crypto.randomUUID()): Promise<boolean> {
+  async function dispatch(change: Change, operationId: string = crypto.randomUUID(), recoveredBatchId?: string): Promise<boolean> {
     if (!record || record.needsSignIn || account !== record.view.accountId || busy || syncing) return false;
     const sessionStamp = sessionTabs?.current() ?? '';
     if ((record.sessionStamp ?? '') !== sessionStamp) return false;
@@ -384,11 +392,13 @@
           const queued = await updateOffline((stored) => {
             if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace
               || (sessionTabs?.current() ?? '') !== sessionStamp || (stored.sessionStamp ?? '') !== sessionStamp) return stored;
+            if (recoveredBatchId && !stored.groceryBatchDrafts?.some(({ id }) => id === recoveredBatchId)) return stored;
             const after = pendingDependencies(stored.view, stored.pending, command.change);
-            return { ...stored, pending: [...stored.pending, after.length ? { ...command, after } : command] };
+            return { ...stored, pending: [...stored.pending, after.length ? { ...command, after } : command],
+              groceryBatchDrafts: recoveredBatchId ? stored.groceryBatchDrafts?.filter(({ id }) => id !== recoveredBatchId) : stored.groceryBatchDrafts };
           });
           if (!queued?.pending.some((item) => item.operationId === command.operationId)) {
-            message = 'This device changed accounts or kitchens. Reload before editing.';
+            message = recoveredBatchId ? 'This saved batch changed. Reload Groceries and try again.' : 'This device changed accounts or kitchens. Reload before editing.';
             return false;
           }
           record = queued;
@@ -398,13 +408,15 @@
           return false;
         }
         let accepted = true;
-        if (isOnline) await refresh((rejected) => { if (rejected === operationId) accepted = false; });
+        if (isOnline) await refresh((rejected) => { if (rejected === operationId) accepted = false; },
+          change.type === 'manual-add-batch' && !recoveredBatchId ? operationId : undefined);
         return accepted;
       }
       if (!isOnline) { message = 'Reconnect to make this change.'; return false; }
       if (offlineChange && !canStoreOffline && record.pending.length) { message = 'Sync pending edits before making another change.'; return false; }
       const result = await sendCommand(command, record.view.accountId);
       if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
+      if (recoveredBatchId) await discardGroceryBatch(recoveredBatchId);
       await refresh();
       return true;
     } catch (cause) {
@@ -439,6 +451,19 @@
       } : snapshot);
       if (matches(saved) && matches(record) && (sessionTabs?.current() ?? '') === (active.sessionStamp ?? '')) record = { ...record, recipeDrafts: saved.recipeDrafts };
     } catch { message = 'This device could not clear the offline recipe draft.'; }
+  }
+
+  async function discardGroceryBatch(id: string) {
+    const active = record;
+    if (!active || active.needsSignIn) return;
+    const matches = (saved: OfflineRecord | null): saved is OfflineRecord => !!saved && saved.sessionStamp === active.sessionStamp && !saved.needsSignIn
+      && saved.view.accountId === active.view.accountId && saved.view.workspaceId === active.view.workspaceId;
+    try {
+      const saved = await updateOffline((snapshot) => matches(snapshot) ? {
+        ...snapshot, groceryBatchDrafts: snapshot.groceryBatchDrafts?.filter((batch) => batch.id !== id)
+      } : snapshot);
+      if (matches(saved) && matches(record) && (sessionTabs?.current() ?? '') === (active.sessionStamp ?? '')) record = { ...record, groceryBatchDrafts: saved.groceryBatchDrafts };
+    } catch { message = 'This device could not clear the saved grocery batch.'; }
   }
 
   function startPaste(url = '') {
@@ -781,6 +806,7 @@
   async function switchWorkspace(workspaceId: string) {
     if (record?.pending.length) { message = 'Sync this kitchen’s pending changes before switching.'; return; }
     if (record?.recipeDrafts?.length) { message = 'Review or discard this kitchen’s offline recipe drafts before switching.'; return; }
+    if (record?.groceryBatchDrafts?.length) { message = 'Review or discard this kitchen’s saved grocery batches before switching.'; return; }
     requestedWorkspace = workspaceId;
     await refresh();
   }
@@ -788,6 +814,7 @@
   async function acceptHousehold() {
     if (!joinToken || record?.pending.length) { message = 'Sync pending changes before joining another kitchen.'; return; }
     if (record?.recipeDrafts?.length) { message = 'Review or discard this kitchen’s offline recipe drafts before joining another kitchen.'; return; }
+    if (record?.groceryBatchDrafts?.length) { message = 'Review or discard this kitchen’s saved grocery batches before joining another kitchen.'; return; }
     try {
       const result = await api<{ workspace: string }>('/api/households', 'POST', { action: 'accept', token: joinToken });
       joinToken = '';
@@ -843,7 +870,8 @@
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
+        groceryBatchDrafts={record?.groceryBatchDrafts ?? []} {discardGroceryBatch} />{/if}
     </main>
   </div>
 {/if}

@@ -177,6 +177,16 @@ async function updateAislePlacements(db: Connection, ws: string, list: ListRecor
   await preserveGroceryStates(db, ws, list, previous, await generatedRows(db, ws, list));
 }
 
+async function insertManualItems(db: Connection, ws: string, items: ManualItem[]) {
+  const ids = [...new Set(items.map(({ id }) => id.toLowerCase()))];
+  if (ids.length !== items.length) return false;
+  const duplicate = await db.query('select 1 from fork_it.grocery_manual_items where workspace_id=$1 and id=any($2::uuid[]) limit 1', [ws, ids]);
+  if (duplicate.rowCount) return false;
+  await db.query(`insert into fork_it.grocery_manual_items(workspace_id,id,item)
+    select $1,(entry.item->>'id')::uuid,entry.item from jsonb_array_elements($2::jsonb) as entry(item)`, [ws, JSON.stringify(items)]);
+  return true;
+}
+
 async function applyStapleSelection(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'staple-copy' | 'staple-bulk' }>): Promise<CommandResult> {
   if (change.type === 'staple-copy' && change.listId !== list.id) return review('The active list changed.');
   const ids = [...new Set(change.items.map(({ id }) => id))];
@@ -190,12 +200,7 @@ async function applyStapleSelection(db: Connection, ws: string, list: ListRecord
     const { destination } = change;
     if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
     const copies = change.items.map((item) => manualItem(item.copyId, item.name, destination?.storeId ?? item.storeId, destination?.aisle ?? item.aisle));
-    const copyIds = [...new Set(copies.map(({ id }) => id))];
-    const duplicate = await db.query('select 1 from fork_it.grocery_manual_items where workspace_id=$1 and id=any($2::uuid[]) limit 1', [ws, copyIds]);
-    if (duplicate.rowCount || copies.length !== copyIds.length) return review('Some grocery item identifiers have already been used. Select the staples again.');
-    await db.query(`insert into fork_it.grocery_manual_items(workspace_id,id,item)
-      select $1,(entry.item->>'id')::uuid,entry.item from jsonb_array_elements($2::jsonb) as entry(item)`, [ws, JSON.stringify(copies)]);
-    return applied;
+    return await insertManualItems(db, ws, copies) ? applied : review('Some grocery item identifiers have already been used. Select the staples again.');
   }
   if (change.action.type === 'remove') {
     await db.query('delete from fork_it.staples where workspace_id=$1 and id=any($2::uuid[])', [ws, ids]);
@@ -384,6 +389,18 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
       const result = await db.query('insert into fork_it.grocery_manual_items(workspace_id,id,item) values($1,$2,$3) on conflict do nothing', [ws, change.id, manualItem(change.id, change.input, change.storeId, change.aisle)]);
       return result.rowCount ? applied : changed;
+    }
+    case 'manual-add-batch': {
+      if (change.listId !== list.id) return review('The active list changed.');
+      const storeIds = [...new Set(change.items.map(({ storeId }) => storeId).filter(Boolean))];
+      const { rows } = await db.query<Pick<Store, 'id' | 'aisles'>>('select id,aisles from fork_it.stores where workspace_id=$1 and id=any($2::uuid[])', [ws, storeIds]);
+      const stores = new Map(rows.map(({ id, aisles }) => [id, aisles]));
+      stores.set('', []);
+      if (change.items.some(({ storeId, aisle }) => !stores.has(storeId) || (aisle && !stores.get(storeId)?.includes(aisle)))) {
+        return review('A store or aisle in these grocery items is unavailable. Review the list and try again.');
+      }
+      const items = change.items.map(({ id, input, storeId, aisle }) => manualItem(id, input, storeId, aisle));
+      return await insertManualItems(db, ws, items) ? applied : review('Some grocery item identifiers have already been used. Add the items again.');
     }
     case 'manual-state': {
       if (change.listId !== list.id) return review('The active list changed.');
