@@ -1,6 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, Download, Link, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
-  import { flushSync, onMount } from 'svelte';
+  import { flushSync, onMount, tick } from 'svelte';
   import { downloadCsv } from '$lib/client/csv';
   import { exportGroceries } from '$lib/client/grocery-csv';
   import { api } from '$lib/client/requests';
@@ -12,11 +12,14 @@
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
-  import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+  import { groceryRows, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
   import { formatExactQuantity } from '$lib/domain/quantities';
 
   let { view, dispatch, editRange, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
   const wakePreference = 'fork-it-shopping-keep-awake';
+  const purchasedPreference = 'fork-it-shopping-purchased';
+  type PurchasedView = 'aisles' | 'bottom' | 'hidden';
+  type ShoppingRow = { kind: 'generated'; row: GroceryRow; state: ReturnType<typeof groceryStatus> } | { kind: 'manual'; row: ManualItem };
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
@@ -34,6 +37,8 @@
   let editAisle = $state('');
   let selectedStore = $state('all');
   let search = $state('');
+  let purchasedView = $state<PurchasedView>('aisles');
+  let purchasedControl: HTMLSelectElement | undefined = $state();
   let wakeSupported = $state(false);
   let wakeEnabled = $state(false);
   let awake = $state<boolean | undefined>();
@@ -47,8 +52,12 @@
   const storeFilter = $derived(stores.find(({ id }) => id === selectedStore)?.id);
   const visibleStores = $derived(storeFilter === undefined ? stores : stores.filter(({ id }) => id === storeFilter));
   const query = $derived(normalizeIngredient(search));
-  const visibleGenerated = $derived(generated.filter(visible));
-  const visibleManual = $derived(list.manual.filter(visible));
+  const visibleRows = $derived<ShoppingRow[]>([
+    ...generated.filter(visible).map((row) => ({ kind: 'generated' as const, row, state: groceryStatus(row, list.generatedState[row.key]) })),
+    ...list.manual.filter(visible).map((row) => ({ kind: 'manual' as const, row }))
+  ]);
+  const storeViews = $derived(visibleStores.map((store) => ({ store, groups: groupRows(store, visibleRows, purchasedView) }))
+    .filter(({ groups }) => groups.length));
   const needed = $derived(remainingGroceries(generated, list));
   const storeCounts = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -61,7 +70,11 @@
 
   onMount(() => {
     wakeSupported = typeof navigator.wakeLock?.request === 'function';
-    try { wakeEnabled = localStorage.getItem(wakePreference) === 'true'; } catch { /* The option still works for this visit. */ }
+    try {
+      wakeEnabled = localStorage.getItem(wakePreference) === 'true';
+      const saved = localStorage.getItem(purchasedPreference);
+      if (saved === 'bottom' || saved === 'hidden') purchasedView = saved;
+    } catch { /* Shopping preferences still work for this visit. */ }
   });
 
   $effect(() => {
@@ -74,8 +87,45 @@
     try { localStorage.setItem(wakePreference, String(enabled)); } catch { /* The option still works for this visit. */ }
   }
 
+  function savePurchasedView(value: PurchasedView) {
+    purchasedView = value;
+    try { localStorage.setItem(purchasedPreference, value); } catch { /* The option still works for this visit. */ }
+  }
+
   function visible(row: { storeId: string; name: string }) {
     return (storeFilter === undefined || row.storeId === storeFilter) && normalizeIngredient(row.name).includes(query);
+  }
+
+  function groupRows(store: Store, rows: ShoppingRow[], mode: PurchasedView) {
+    const aisles = new Map([...store.aisles, ''].map((aisle) => [aisle, { key: `aisle:${aisle}`, label: aisle, items: [] as ShoppingRow[] }]));
+    const purchased = { key: 'purchased', label: 'Purchased', items: [] as ShoppingRow[] };
+    for (const item of rows) {
+      if (item.row.storeId !== store.id) continue;
+      const checked = (item.kind === 'generated' ? item.state.status : item.row.status) === 'checked';
+      if (checked && mode !== 'aisles') {
+        if (mode === 'bottom') purchased.items.push(item);
+      } else {
+        const group = aisles.get(item.row.aisle) ?? aisles.get('')!;
+        group.items.push(item);
+      }
+    }
+    return [...aisles.values(), purchased].filter(({ items }) => items.length);
+  }
+
+  async function togglePurchase(button: HTMLButtonElement, action: () => Promise<unknown>) {
+    if (purchasedView === 'aisles' || document.activeElement !== button) {
+      await action();
+      return;
+    }
+    const peers = Array.from(button.closest('.store-list')?.querySelectorAll<HTMLButtonElement>('.grocery-check') ?? [])
+      .filter((peer) => peer.getAttribute('aria-pressed') === button.getAttribute('aria-pressed'));
+    const index = peers.indexOf(button);
+    const neighbors = [...peers.slice(index + 1), ...peers.slice(0, index).reverse()];
+    await action();
+    await tick();
+    if (button.isConnected || document.activeElement !== document.body) return;
+    const next = neighbors.find((peer) => peer.isConnected && !peer.disabled) ?? purchasedControl;
+    next?.focus();
   }
 
   function generatedAction(row: GroceryRow, action: 'check' | 'skip' | 'uncheck') {
@@ -199,6 +249,14 @@
     {#if wakeEnabled && awake !== undefined}<small role="status">{awake ? 'Screen awake while shopping.' : 'This device could not keep the screen awake.'}</small>{/if}
   {/if}
 </div>
+<div class="purchased-view">
+  <label for="purchased-view">Purchased items</label>
+  <select id="purchased-view" bind:this={purchasedControl} value={purchasedView} onchange={(event) => savePurchasedView(event.currentTarget.value as PurchasedView)}>
+    <option value="aisles">Show in their aisles</option>
+    <option value="bottom">Group at the bottom</option>
+    <option value="hidden">Hide purchased</option>
+  </select>
+</div>
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
@@ -224,22 +282,18 @@
 
 {#if !generated.length && !list.manual.length}
   <div class="empty"><ShoppingBasket size={32} /><h2>Nothing on the list yet</h2><p>Add an item above or plan a meal in this date range.</p></div>
-{:else if !visibleGenerated.length && !visibleManual.length}
-  <div class="empty" role="status"><h2>{query ? 'No matching grocery items' : 'Nothing listed for this store'}</h2></div>
+{:else if !storeViews.length}
+  <div class="empty" role="status"><h2>{visibleRows.length ? 'Nothing left to pick up in this view' : query ? 'No matching grocery items' : 'Nothing listed for this store'}</h2></div>
 {:else}
-  {#each visibleStores as store (store.id)}
-    {@const regular = visibleGenerated.filter((row) => row.storeId === store.id)}
-    {@const manual = visibleManual.filter((row) => row.storeId === store.id)}
-    {#if regular.length || manual.length}
-      <section class="store-list"><h2>{store.name}</h2>
-        {#each [...store.aisles, ''] as aisle (aisle)}
-          {@const generatedHere = regular.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)}
-          {@const manualHere = manual.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)}
-          {#if aisle && (generatedHere.length || manualHere.length)}<h3 class="aisle">{aisle}</h3>{/if}
-          {#each generatedHere as row (row.key)}
-            {@const state = groceryStatus(row, list.generatedState[row.key])}
+  {#each storeViews as { store, groups } (store.id)}
+    <section class="store-list"><h2>{store.name}</h2>
+      {#each groups as group (group.key)}
+        {#if group.label}<h3 class="aisle">{group.label}</h3>{/if}
+        {#each group.items as item (item.kind === 'generated' ? `generated:${item.row.key}` : `manual:${item.row.id}`)}
+          {#if item.kind === 'generated'}
+            {@const { row, state } = item}
             <div class="grocery-row" class:done={state.status === 'checked' || state.status === 'skipped'}>
-              <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop || busy} onclick={() => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check')}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
+              <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check'))}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
               <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
                 {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}
                   {@const meal = meals.get(source.id.split('/', 1)[0])}
@@ -252,18 +306,22 @@
               <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit, metric)}</span>
               <button class="quiet" disabled={!canShop || busy} onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>
             </div>
-          {/each}
-          {#each manualHere as row (row.id)}
+          {:else}
+            {@const { row } = item}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
-              <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'checked' ? 'needed' : 'checked')}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
+              <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => manualAction(row, row.status === 'checked' ? 'needed' : 'checked'))}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
               <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online || !canShop || busy} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
             </div>
-          {/each}
+          {/if}
         {/each}
-      </section>
-    {/if}
+      {/each}
+    </section>
   {/each}
 {/if}
+
+<style>
+  .purchased-view { display: grid; gap: .36rem; max-inline-size: 16rem; margin-block-end: .65rem; }
+</style>
 </div>
 
 {#if printing}

@@ -810,6 +810,74 @@ test('store filters and item search work offline with check-off and scoped expor
   expect(synced.groceries.generatedState[appleRow.key].covered).toEqual({ numerator: 2, denominator: 1 });
 });
 
+test('purchased views work offline and show new demand after reconnecting', async ({ page, context, browser }) => {
+  await signIn(page);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const storeId = crypto.randomUUID();
+  const mealId = crypto.randomUUID();
+  const manualId = crypto.randomUUID();
+  const skippedId = crypto.randomUUID();
+  const marker = storeId.slice(0, 8);
+  const rice = `rice ${marker}`;
+  const pears = `pears ${marker}`;
+  const salt = `salt ${marker}`;
+  const { id: listId, start: day } = initial.groceries;
+  const send = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: storeId, name: `Basket Market ${marker}`, aisles: ['Pantry'] });
+  await send({ type: 'preference-save', ingredient: rice, storeId, aisle: 'Pantry' });
+  await send({ type: 'plan-add', id: mealId, day, slot: 'Dinner', kind: 'ingredient', title: `2 cups ${rice}` });
+  await send({ type: 'manual-add', listId, id: manualId, input: pears, storeId, aisle: 'Pantry' });
+  await send({ type: 'manual-add', listId, id: skippedId, input: salt, storeId, aisle: 'Pantry' });
+  await send({ type: 'manual-state', listId, id: skippedId, expectedVersion: 0, status: 'skipped' });
+
+  const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const purchased = page.getByRole('combobox', { name: 'Purchased items', exact: true });
+  const store = page.getByLabel('Shop by store');
+  const rows = page.locator('.store-list .grocery-row');
+  const check = (name: string) => page.getByRole('button', { name: `Check off ${name}`, exact: true });
+  await page.reload();
+  await openGroceries();
+  await store.selectOption(storeId);
+  await expect(purchased).toHaveValue('aisles');
+  await purchased.selectOption('bottom');
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const desktop = await browser.newPage();
+  try {
+    await signIn(desktop);
+    await context.setOffline(true);
+    await check(rice).focus();
+    await page.keyboard.press('Space');
+    await expect(page.getByRole('heading', { name: 'Purchased', exact: true })).toBeVisible();
+    await expect(rows.last()).toContainText(rice);
+    await expect(check(pears)).toBeFocused();
+    await purchased.selectOption('hidden');
+    await expect(rows.filter({ hasText: rice })).toHaveCount(0);
+    await check(pears).click();
+    await expect(rows.filter({ hasText: pears })).toHaveCount(0);
+    await expect(rows.filter({ hasText: salt }).getByRole('button', { name: 'Restore' })).toBeVisible();
+    await page.reload();
+    await openGroceries();
+    await store.selectOption(storeId);
+    await expect(purchased).toHaveValue('hidden');
+    await expect(rows).toHaveCount(1);
+
+    await send({ type: 'plan-edit', id: mealId, expectedVersion: 0, day, slot: 'Dinner', title: `3 cups ${rice}` }, desktop);
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    const needed = rows.filter({ hasText: rice });
+    await expect(needed).toContainText('Still needed');
+    await expect(needed).toContainText('1 cup');
+    await expect(rows.filter({ hasText: pears })).toHaveCount(0);
+    await purchased.selectOption('bottom');
+    await expect(rows.last().getByRole('button', { name: `Uncheck ${pears}` })).toBeVisible();
+    await page.getByRole('button', { name: `Uncheck ${pears}`, exact: true }).click();
+    await expect(check(pears)).toBeVisible();
+  } finally { await desktop.close(); }
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
