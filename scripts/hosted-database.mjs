@@ -16,7 +16,8 @@ if (!account || !/^[a-f0-9]{32}$/i.test(account) || !token || !dbPassword || !pr
 }
 
 const migrationUrl = new URL(`postgresql://postgres.${project}@${host}:5432/postgres`);
-migrationUrl.password = dbPassword;
+// The URL password setter treats existing percent escapes as already encoded.
+migrationUrl.password = encodeURIComponent(dbPassword);
 migrationUrl.searchParams.set('sslmode', 'require');
 process.stdout.write(`::add-mask::${migrationUrl.href}\n`);
 await appendFile(process.env.GITHUB_ENV, `FORK_IT_MIGRATION_URL=${migrationUrl.href}\n`);
