@@ -42,23 +42,27 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
 });
 
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
-  await signIn(page);
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;
   const second = `${marker} lemon toast`;
   const source = `https://example.test/meal-${Date.now()}`;
+  const unsupported = `https://example.test/blocked-${Date.now()}`;
   const draft = (title: string): RecipeContent => ({ title, description: '', imageUrl: '', sourceUrl: source,
     servings: null, yieldText: '', prepMinutes: null, cookMinutes: 8, ingredients: [], steps: ['Toast bread.'], prepNotes: '' });
-  let blocked = false;
-  await page.route('**/api/recipe-import', async (route) => {
-    expect(route.request().postDataJSON()).toEqual({ url: source, candidates: true });
-    if (blocked) await route.fulfill({ status: 422, json: { message: 'The recipe page could not be opened.' } });
-    else await route.fulfill({ json: { recipes: [draft(first), draft(second)] } });
-  });
+  await page.addInitScript(({ source, recipes }) => {
+    const request = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+      if (input === '/api/recipe-import' && options?.body === JSON.stringify({ url: source, candidates: true })) {
+        return Promise.resolve(Response.json({ recipes }));
+      }
+      return request(input, options);
+    };
+  }, { source, recipes: [draft(first), draft(second)] });
+  await signIn(page);
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
-  const startImport = async () => {
+  const startImport = async (url = source) => {
     await page.getByRole('button', { name: 'Paste link' }).click();
-    await page.getByLabel('Recipe link').fill(source);
+    await page.getByLabel('Recipe link').fill(url);
     await page.getByRole('button', { name: 'Import link' }).click();
   };
   await startImport();
@@ -75,12 +79,11 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await page.getByRole('button', { name: 'Open existing', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: second, exact: true })).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
-  blocked = true;
-  await startImport();
-  await expect(page.getByText('The recipe page could not be opened.')).toBeVisible();
-  await expect(page.getByLabel('Recipe link')).toHaveValue(source);
+  await startImport(unsupported);
+  await expect(page.getByText(/This site is not supported for automatic import/)).toBeVisible();
+  await expect(page.getByLabel('Recipe link')).toHaveValue(unsupported);
   await page.getByRole('button', { name: 'Add by hand' }).click();
-  await expect(page.getByLabel('Source link')).toHaveValue(source);
+  await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('heading', { name: first, exact: true })).toHaveCount(0);
 });
