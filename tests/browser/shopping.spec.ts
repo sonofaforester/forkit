@@ -600,19 +600,19 @@ test('household invitation and explicit recipe sharing respect revocation and pr
   const id = crypto.randomUUID();
   const title = `Private orange cake ${testInfo.project.name}-${Date.now()}`;
   const command = (change: Record<string, unknown>) => requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId, change });
-  const imageUrl = await page.evaluate(async (workspace) => {
+  const imageUrl = await page.evaluate(async ({ workspace, color }) => {
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 12;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Could not prepare the test photo');
-    context.fillStyle = '#fa0';
+    context.fillStyle = color;
     context.fillRect(0, 0, 12, 12);
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
     const response = await fetch(`/api/recipe-photo?workspace=${workspace}`, { method: 'POST', body: blob });
     const result = await response.json();
     if (!response.ok) throw new Error(result.message);
     return result.url as string;
-  }, owner.workspaceId);
+  }, { workspace: owner.workspaceId, color: `#${id.slice(0, 6)}` });
   expect(imageUrl).toMatch(/^\/api\/recipe-photo/);
   expect((await command({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: 'personal note', content: {
     title, description: '', sourceUrl: '', imageUrl, servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: ''
