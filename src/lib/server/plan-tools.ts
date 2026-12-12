@@ -34,12 +34,14 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select p.workspace_id,$2,p.local_day - $3::date,p.slot,p.kind,p.title,p.recipe_id,p.revision_id,p.servings,p.ingredient from fork_it.plan_entries p
         where p.workspace_id=$1 and p.local_day between $3::date and $3::date + 6 and p.kind <> 'frozen'
-          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))`, [ws, change.id, change.start]);
+          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))
+        order by p.display_order`, [ws, change.id, change.start]);
       return done;
     }
     case 'menu-apply': {
       const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
-        select workspace_id,gen_random_uuid(),$3::date+day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient from fork_it.menu_entries where workspace_id=$1 and menu_id=$2`, [ws, change.id, change.start]);
+        select workspace_id,gen_random_uuid(),$3::date+day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient
+        from fork_it.menu_entries where workspace_id=$1 and menu_id=$2 order by display_order`, [ws, change.id, change.start]);
       return result.rowCount ? done : review('This menu is empty or no longer available.');
     }
     case 'menu-remove': {

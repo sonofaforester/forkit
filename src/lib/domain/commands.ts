@@ -27,7 +27,8 @@ export const commandSchema = z.object({
   operationId: id,
   workspaceId: id.optional(),
   change: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: z.array(name).max(30), personalNotes: text }),
+    z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: z.array(name).max(30), personalNotes: text,
+      initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
     z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),
@@ -52,6 +53,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('nutrition-goals'), nutrients }),
     z.object({ type: z.literal('list-range'), start: day, end: day }),
     z.object({ type: z.literal('grocery-intent'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), intent: z.object({ action: z.enum(['check', 'uncheck', 'skip']), version, sourceSignature: z.string().max(32_000), demandSignature: z.string().max(64_000), amount: densitySafeAmount.nullable() }) }),
+    z.object({ type: z.literal('grocery-place'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), sourceSignature: z.string().max(32_000), destination: z.object({ storeId: store, aisle: z.string().max(100) }).nullable() }),
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
     z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name, storeId: store, aisle: z.string().max(100) }),

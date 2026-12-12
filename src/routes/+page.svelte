@@ -434,7 +434,7 @@
       {:else if dialog === 'csv'}
         <label>Recipe CSV<input type="file" accept=".csv,text/csv" onchange={selectCsv} /></label>
         {#if csvRows.length}<ul class="import-rows">{#each csvRows as item (item.index)}<li><label class="check-label"><input type="checkbox" bind:checked={item.selected} disabled={!!item.error && !item.error.startsWith('Source URL')} /> {item.recipe.title || `Row ${item.index}`}</label>{#if item.error}<small>{item.error}</small>{/if}</li>{/each}</ul><button class="primary" disabled={busy || !csvRows.some((item) => item.selected)} onclick={async () => {
-          for (const row of csvRows.filter((item) => item.selected)) if (await dispatch({ type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, content: $state.snapshot(row.recipe), labels: [...row.labels], personalNotes: '' })) row.selected = false;
+          for (const row of csvRows.filter((item) => item.selected)) if (await dispatch({ type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, content: $state.snapshot(row.recipe), labels: [...row.labels], personalNotes: '', initialRating: row.rating, initiallyPrivate: row.onlyMe })) row.selected = false;
           if (!csvRows.some((item) => item.selected)) close();
         }}>Import selected recipes</button>{/if}
       {:else if dialog === 'range'}

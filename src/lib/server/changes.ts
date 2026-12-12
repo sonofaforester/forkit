@@ -5,7 +5,7 @@ import { parseIngredient } from '$lib/domain/ingredients';
 import { listContributions, manualItem, slots, type ManualItem, type RecipeContent } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
-import { groceryList, loadPlan, loadPreferences, type ListRecord } from './workspace';
+import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
 
 const applied: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
@@ -24,6 +24,23 @@ async function validDestination(db: Connection, ws: string, store: string, aisle
   return !!destination;
 }
 
+async function generatedRows(db: Connection, ws: string, list: ListRecord) {
+  const entries = await loadPlan(db, ws, list.start, list.end);
+  const preferences = await loadPreferences(db, ws);
+  const placements = await loadPlacements(db, ws, list.start, list.end);
+  return projectGroceries(listContributions(entries, list.start, list.end, preferences, placements));
+}
+
+async function generatedState(db: Connection, ws: string, list: ListRecord, key: string) {
+  const { rows: [saved] } = await db.query<{ state: GroceryState }>('select state from fork_it.grocery_generated_state where workspace_id=$1 and range_revision=$2 and row_key=$3', [ws, list.rangeRevision, key]);
+  return saved?.state;
+}
+
+async function writeGeneratedState(db: Connection, ws: string, list: ListRecord, key: string, state: GroceryState) {
+  await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state) values($1,$2,$3,$4)
+    on conflict (workspace_id,range_revision,row_key) do update set state = excluded.state`, [ws, list.rangeRevision, key, state]);
+}
+
 async function applyChange(db: Connection, ws: string, actor: string, list: ListRecord, change: Change): Promise<CommandResult> {
   if ('slot' in change && !slots.some((slot) => slot === change.slot)) {
     const { rowCount } = await db.query('select 1 from fork_it.custom_meal_slots where workspace_id=$1 and name=$2', [ws, change.slot]);
@@ -34,14 +51,14 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       const existing = await currentRecipe(db, ws, change.id, actor);
       if ((existing?.id ?? null) !== change.expectedRevision) return changed;
       if (!existing) {
-        const result = await db.query(`insert into fork_it.recipes(workspace_id, id, created_by) values ($1, $2, $3) on conflict do nothing`, [ws, change.id, actor]);
+        const result = await db.query(`insert into fork_it.recipes(workspace_id, id, created_by, private_to) values ($1, $2, $3, $4) on conflict do nothing`, [ws, change.id, actor, change.initiallyPrivate ? actor : null]);
         if (!result.rowCount) return changed;
       }
       const revision = crypto.randomUUID();
       await db.query('insert into fork_it.recipe_revisions(workspace_id, recipe_id, id, content) values ($1, $2, $3, $4)', [ws, change.id, revision, change.content]);
       await db.query('update fork_it.recipes set current_revision_id = $3, labels = $4 where workspace_id = $1 and id = $2', [ws, change.id, revision, [...new Set(change.labels)]]);
-      await db.query(`insert into fork_it.recipe_user_details(workspace_id, recipe_id, user_id, notes) values ($1, $2, $3, $4)
-        on conflict (workspace_id, recipe_id, user_id) do update set notes = excluded.notes`, [ws, change.id, actor, change.personalNotes]);
+      await db.query(`insert into fork_it.recipe_user_details(workspace_id, recipe_id, user_id, notes, rating) values ($1, $2, $3, $4, $5)
+        on conflict (workspace_id, recipe_id, user_id) do update set notes = excluded.notes`, [ws, change.id, actor, change.personalNotes, existing ? null : change.initialRating ?? null]);
       return applied;
     }
     case 'recipe-archive': {
@@ -136,7 +153,8 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       await db.query(`insert into fork_it.plan_entries(workspace_id, id, local_day, slot, kind, title, recipe_id, revision_id, servings, ingredient)
         select workspace_id, gen_random_uuid(), $3::date + (local_day - $2::date), slot, kind, title, recipe_id, revision_id, servings, ingredient
         from fork_it.plan_entries p where workspace_id = $1 and local_day between $2::date and ($2::date + 6) and kind <> 'frozen'
-          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))`, [ws, change.sourceStart, change.targetStart]);
+          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))
+        order by p.display_order`, [ws, change.sourceStart, change.targetStart]);
       return applied;
     }
     case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
@@ -164,14 +182,36 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
     }
     case 'grocery-intent': {
       if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed while this edit was pending.');
-      const entries = await loadPlan(db, ws, list.start, list.end);
-      const preferences = await loadPreferences(db, ws);
-      const row = projectGroceries(listContributions(entries, list.start, list.end, preferences)).find((item) => item.key === change.rowKey);
-      const { rows: [saved] } = await db.query<{ state: GroceryState }>('select state from fork_it.grocery_generated_state where workspace_id=$1 and range_revision=$2 and row_key=$3', [ws, list.rangeRevision, change.rowKey]);
-      const state = applyGroceryIntent(row, saved?.state ?? unchecked, change.intent);
+      const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
+      const saved = await generatedState(db, ws, list, change.rowKey);
+      const state = applyGroceryIntent(row, saved ?? unchecked, change.intent);
       if (!state) return review('The grocery demand or check-off changed. Review the current list.');
-      await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state) values($1,$2,$3,$4)
-        on conflict (workspace_id,range_revision,row_key) do update set state = excluded.state`, [ws, list.rangeRevision, change.rowKey, state]);
+      await writeGeneratedState(db, ws, list, change.rowKey, state);
+      return applied;
+    }
+    case 'grocery-place': {
+      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed before this item could be moved.');
+      const { destination } = change;
+      if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
+      const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
+      if (!row || row.sourceSignature !== change.sourceSignature) return review('This shopping item changed. Review the current list and try again.');
+      const sourceIds = row.sources.map((source) => source.id);
+      if (destination) {
+        await db.query(`insert into fork_it.grocery_placements(workspace_id,plan_entry_id,ingredient_line_id,store_id,aisle)
+          select $1,split_part(id,'/',1)::uuid,split_part(id,'/',2)::uuid,$3,$4 from unnest($2::text[]) as source(id)
+          on conflict (workspace_id,plan_entry_id,ingredient_line_id) do update set store_id=excluded.store_id,aisle=excluded.aisle`, [ws, sourceIds, destination.storeId || null, destination.aisle]);
+      } else {
+        await db.query(`delete from fork_it.grocery_placements
+          where workspace_id=$1 and (plan_entry_id::text || '/' || ingredient_line_id::text)=any($2::text[])`, [ws, sourceIds]);
+      }
+      const next = (await generatedRows(db, ws, list)).find((item) => row.sourceSignature === item.sourceSignature);
+      if (next?.key === row.key) return applied;
+      const old = await generatedState(db, ws, list, row.key) ?? unchecked;
+      await writeGeneratedState(db, ws, list, row.key, { ...unchecked, version: old.version + 1 });
+      if (next && next.demandSignature === row.demandSignature) {
+        const target = await generatedState(db, ws, list, next.key) ?? unchecked;
+        await writeGeneratedState(db, ws, list, next.key, { ...old, version: Math.max(old.version, target.version) + 1 });
+      }
       return applied;
     }
     case 'manual-add': {

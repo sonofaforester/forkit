@@ -1,5 +1,5 @@
 import { parseIngredient, type Ingredient } from './ingredients.ts';
-import { projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
+import { normalizeIngredient, projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
 
@@ -53,6 +53,7 @@ export type ManualItem = {
 export type Staple = { id: string; name: string; storeId: string; aisle: string };
 export type Store = { id: string; name: string; aisles: string[] };
 export type Preference = { ingredientId: string; storeId: string; aisle: string };
+export type GroceryPlacement = { sourceId: string; storeId: string; aisle: string };
 export type Menu = { id: string; name: string; entries: number };
 export type FreezerBatch = { id: string; recipeId: string; revisionId: string; name: string; frozenDay: string; total: number; available: number };
 export type Kitchen = { id: string; name: string; role: 'owner' | 'member' };
@@ -80,6 +81,7 @@ export type WorkspaceView = {
   stores: Store[];
   staples: Staple[];
   preferences: Preference[];
+  placements?: GroceryPlacement[];
   menus: Menu[];
   freezer: FreezerBatch[];
   foodLog: FoodLogEntry[];
@@ -90,25 +92,31 @@ export type WorkspaceView = {
   mealSlots: MealSlot[];
 };
 
-export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = []): Contribution[] {
-  const destinations = new Map(preferences.map((preference) => [preference.ingredientId, preference.storeId]));
+export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = [], placements: GroceryPlacement[] = []): Contribution[] {
+  const destinations = new Map(preferences.map((preference) => [preference.ingredientId, preference]));
+  const localDestinations = new Map(placements.map((placement) => [placement.sourceId, placement]));
   return entries.flatMap((entry) => {
     if (entry.day < start || entry.day > end || entry.kind === 'note' || entry.kind === 'leftover' || entry.kind === 'frozen') return [];
     const scale = entry.kind === 'recipe' && entry.servings && entry.recipe.servings ? divide(entry.servings, entry.recipe.servings) : null;
     const ingredients = entry.kind === 'ingredient' ? [entry.ingredient] : entry.recipe.ingredients;
-    return ingredients.map((ingredient) => ({
-      id: `${entry.id}/${ingredient.id}`,
-      name: ingredient.name,
-      amount: ingredient.amount && scale ? multiply(ingredient.amount, scale) : ingredient.amount,
-      unit: ingredient.unit,
-      storeId: destinations.get(ingredient.name.trim().toLowerCase()) ?? '',
-      source: `${entry.title} · ${entry.day}`
-    }));
+    return ingredients.map((ingredient) => {
+      const id = `${entry.id}/${ingredient.id}`;
+      const destination = localDestinations.get(id) ?? destinations.get(normalizeIngredient(ingredient.name));
+      return {
+        id,
+        name: ingredient.name,
+        amount: ingredient.amount && scale ? multiply(ingredient.amount, scale) : ingredient.amount,
+        unit: ingredient.unit,
+        storeId: destination?.storeId ?? '',
+        aisle: destination?.aisle ?? '',
+        source: `${entry.title} · ${entry.day}`
+      };
+    });
   });
 }
 
 export function groceryRows(view: WorkspaceView): GroceryRow[] {
-  return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences));
+  return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements));
 }
 
 export function manualItem(id: string, input: string, storeId = '', aisle = ''): ManualItem {

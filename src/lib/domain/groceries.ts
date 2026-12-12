@@ -7,6 +7,7 @@ export type Contribution = {
   amount: Quantity | null;
   unit: string;
   storeId: string;
+  aisle?: string;
   source: string;
 };
 
@@ -14,6 +15,7 @@ export type GroceryRow = {
   key: string;
   name: string;
   storeId: string;
+  aisle: string;
   amount: Quantity | null;
   unit: string;
   sources: Contribution[];
@@ -51,7 +53,8 @@ export function projectGroceries(contributions: Contribution[]): GroceryRow[] {
   for (const source of contributions) {
     const name = normalizeUnit(source.unit);
     const unit = units[name] ?? { family: name || 'count', canonical: name, factor: quantity(1) };
-    const key = JSON.stringify([source.storeId, source.ingredientId || normalizeIngredient(source.name), source.amount ? unit.family : 'unquantified']);
+    const aisle = source.aisle ?? '';
+    const key = JSON.stringify([source.storeId, source.ingredientId || normalizeIngredient(source.name), source.amount ? unit.family : 'unquantified', ...(aisle ? [aisle] : [])]);
     const amount = source.amount ? multiply(source.amount, unit.factor) : null;
     const canonicalSource = { ...source, amount, unit: source.amount ? unit.canonical : source.unit };
     const row = grouped.get(key);
@@ -59,7 +62,7 @@ export function projectGroceries(contributions: Contribution[]): GroceryRow[] {
       if (row.amount && amount) row.amount = add(row.amount, amount);
       row.sources.push(canonicalSource);
     } else {
-      grouped.set(key, { key, name: source.name, storeId: source.storeId, amount, unit: amount ? unit.canonical : '', sources: [canonicalSource], sourceSignature: '', demandSignature: '' });
+      grouped.set(key, { key, name: source.name, storeId: source.storeId, aisle, amount, unit: amount ? unit.canonical : '', sources: [canonicalSource], sourceSignature: '', demandSignature: '' });
     }
   }
   return [...grouped.values()].map((row) => {

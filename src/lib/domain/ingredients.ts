@@ -31,8 +31,8 @@ export function parseIngredients(text: string): Ingredient[] {
   return text.split(/\r?\n/).flatMap((line) => {
     const input = line.trim();
     if (!input) return [];
-    if (input.startsWith('# ')) {
-      section = input.slice(2).trim();
+    if (input === '#' || input.startsWith('# ') || /^[^\d\s][^:]*:$/.test(input)) {
+      section = input.startsWith('#') ? input.slice(1).trim() : input.slice(0, -1);
       return [];
     }
     return [parseIngredient(input, section)];

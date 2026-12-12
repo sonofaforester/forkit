@@ -64,7 +64,8 @@ export const POST: RequestHandler = async ({ locals, platform, request, url }) =
       await db.query('insert into fork_it.custom_meal_slots(workspace_id,name) select $1, unnest($2::text[]) on conflict do nothing', [workspace.id, customSlots]);
       await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select $1,$2,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient
-        from jsonb_to_recordset($3::jsonb) as x(day_offset int,slot text,kind text,title text,recipe_id uuid,revision_id uuid,servings jsonb,ingredient jsonb)`, [workspace.id, menuId, JSON.stringify(entries)]);
+        from rows from (jsonb_to_recordset($3::jsonb) as (day_offset int,slot text,kind text,title text,recipe_id uuid,revision_id uuid,servings jsonb,ingredient jsonb))
+        with ordinality order by ordinality`, [workspace.id, menuId, JSON.stringify(entries)]);
       await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [workspace.id]);
       return { saved: true };
     }
@@ -85,7 +86,7 @@ export const POST: RequestHandler = async ({ locals, platform, request, url }) =
       if (!menu) error(404, 'This menu is unavailable.');
       const { rows: entries } = await db.query<SharedMenuEntry>(`select m.day_offset,m.slot,m.kind,m.title,m.servings,m.ingredient,m.revision_id,v.content as recipe
         from fork_it.menu_entries m left join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(m.workspace_id,m.recipe_id,m.revision_id)
-        where m.workspace_id=$1 and m.menu_id=$2 order by m.day_offset,m.id limit 101`, [workspace.id, input.id]);
+        where m.workspace_id=$1 and m.menu_id=$2 order by m.day_offset,m.display_order limit 101`, [workspace.id, input.id]);
       if (!entries.length || entries.length > 100) error(400, 'Share a menu with 1 to 100 entries.');
       shared = { kind: 'menu', title: menu.name, content: entries.map((entry) => ({ ...entry, recipe: entry.recipe ? shareableRecipe(entry.recipe) : null })) };
     }

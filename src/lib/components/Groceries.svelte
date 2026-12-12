@@ -2,7 +2,7 @@
   import { Check, ChevronDown, ListPlus, Plus, Printer, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
   import { api } from '$lib/client/requests';
   import { type Change } from '$lib/domain/commands';
-  import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryRows, type ManualItem, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
@@ -14,6 +14,7 @@
   let deliveryBusy = $state(false);
   let lastRemoved: ManualItem | undefined = $state(undefined);
   let editItem: ManualItem | undefined = $state(undefined);
+  let moveRow: GroceryRow | undefined = $state(undefined);
   let editText = $state('');
   let editStore = $state('');
   let editAisle = $state('');
@@ -33,10 +34,24 @@
   }
 
   function edit(row: ManualItem) {
+    moveRow = undefined;
     editItem = row;
     editText = [row.amount ? formatQuantity(row.amount) : '', row.unit, row.name].filter(Boolean).join(' ');
     editStore = row.storeId;
     editAisle = row.aisle;
+  }
+
+  function move(row: GroceryRow) {
+    editItem = undefined;
+    moveRow = row;
+    editStore = row.storeId;
+    editAisle = row.aisle;
+  }
+
+  async function savePlacement(destination: { storeId: string; aisle: string } | null) {
+    if (!moveRow) return;
+    const { key, sourceSignature } = moveRow;
+    if (await dispatch({ type: 'grocery-place', listId: list.id, rangeRevision: list.rangeRevision, rowKey: key, sourceSignature, destination })) moveRow = undefined;
   }
 
   async function add(event: SubmitEvent) {
@@ -82,6 +97,20 @@
 {#if editItem}<form class="recipe-filters stack" onsubmit={async (event) => { event.preventDefault(); if (editItem && await dispatch({ type: 'manual-edit', listId: list.id, id: editItem.id, expectedVersion: editItem.version, input: editText, storeId: editStore, aisle: editAisle })) editItem = undefined; }}>
   <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!online}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
 </form>{/if}
+{#if moveRow}
+  <form class="recipe-filters stack" onsubmit={(event) => { event.preventDefault(); void savePlacement({ storeId: editStore, aisle: editAisle }); }}>
+    <h3>Move {moveRow.name}</h3>
+    <div class="form-grid">
+      <div class="stack"><label for="placement-store">Store</label><select id="placement-store" bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></div>
+      <div class="stack"><label for="placement-aisle">Aisle</label><select id="placement-aisle" bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></div>
+    </div>
+    <div class="controls">
+      <button class="primary" disabled={!online}>Move item</button>
+      <button type="button" class="secondary" disabled={!online} onclick={() => savePlacement(null)}>Use ingredient default</button>
+      <button type="button" class="quiet" onclick={() => moveRow = undefined}>Cancel</button>
+    </div>
+  </form>
+{/if}
 
 {#if !generated.length && !list.manual.length}
   <div class="empty"><ShoppingBasket size={32} /><h2>Nothing on the list yet</h2><p>Add an item above or plan a meal in this date range.</p></div>
@@ -92,16 +121,16 @@
     {#if regular.length || manual.length}
       <section class="store-list"><h2>{store.name}</h2>
         {#each [...store.aisles, ''] as aisle (aisle)}
-          {@const aisleFor = (row: GroceryRow) => view.preferences.find((preference) => preference.ingredientId === normalizeIngredient(row.name) && preference.storeId === row.storeId)?.aisle ?? ''}
-          {@const generatedHere = regular.filter((row) => (store.aisles.includes(aisleFor(row)) ? aisleFor(row) : '') === aisle)}
+          {@const generatedHere = regular.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)}
           {@const manualHere = manual.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)}
           {#if aisle && (generatedHere.length || manualHere.length)}<h3 class="aisle">{aisle}</h3>{/if}
           {#each generatedHere as row (row.key)}
             {@const state = groceryStatus(row, list.generatedState[row.key])}
             <div class="grocery-row" class:done={state.status === 'checked' || state.status === 'skipped'}>
               <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} onclick={() => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check')}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
-              <div class="grocery-detail"><button class="row-label" aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
+              <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
                 {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}<li>{displayGroceryAmount(source.amount, source.unit)} {source.source}</li>{/each}</ul>{/if}
+                {#if expanded.includes(row.key)}<button class="quiet" disabled={!online} onclick={() => move(row)}>Change placement</button>{/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>
               <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit)}</span>

@@ -3,7 +3,8 @@ import { createHmac } from 'node:crypto';
 
 const users = [
   { id: 'a34cbbb5-ad7c-4240-83d8-7f10ccedc5ac', email: 'cook@example.test' },
-  { id: '5fb077c8-2c61-4605-8db7-2c6e34328afd', email: 'other@example.test' }
+  { id: '5fb077c8-2c61-4605-8db7-2c6e34328afd', email: 'other@example.test' },
+  { id: '8573cc68-d18e-46ad-abe5-5e78f82c6314', email: 'planner@example.test' }
 ].map((user) => ({ ...user, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }));
 
 /** @param {(typeof users)[number]} user */

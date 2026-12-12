@@ -50,7 +50,8 @@ if (process.argv[2] === 'bind') {
     } else if (!login?.rolcanlogin) throw new Error('The Fork It Hyperdrive binding exists but its database role is missing.');
     await client.query(`grant connect on database postgres to ${role};
       grant usage on schema fork_it to ${role};
-      grant select, insert, update, delete on all tables in schema fork_it to ${role};`);
+      grant select, insert, update, delete on all tables in schema fork_it to ${role};
+      grant usage on all sequences in schema fork_it to ${role};`);
     await client.query('commit');
   } catch (cause) {
     await client.query('rollback').catch(() => undefined);

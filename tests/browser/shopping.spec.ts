@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { addDays } from '../../src/lib/domain/dates';
 
 async function signIn(page: Page, email = 'cook@example.test') {
   await page.goto('/');
@@ -15,7 +16,7 @@ function requestOn(page: Page, path: string, method = 'GET', body?: unknown) {
   }, { path, method, body });
 }
 
-test('recipes produce a shopping list and offline manual adds replay once', async ({ page, context, browser }, testInfo) => {
+test('offline shopping reconciles with a concurrent plan edit and replays manual adds once', async ({ page, context, browser }, testInfo) => {
   await signIn(page);
   const marker = `${testInfo.project.name}-${Date.now()}`;
   const recipe = `Ginger rice ${marker}`;
@@ -48,15 +49,53 @@ test('recipes produce a shopping list and offline manual adds replay once', asyn
   await page.getByRole('button', { name: 'Groceries', exact: true }).click();
   await expect(page.getByText(manual, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
-  await context.setOffline(false);
-  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
 
   const other = await browser.newPage();
   try {
     await signIn(other);
+    const snapshot = JSON.parse((await requestOn(other, '/api/workspace')).text);
+    const entry = snapshot.plan.find((item: { title: string }) => item.title === recipe);
+    expect(entry).toBeDefined();
+    const command = await requestOn(other, '/api/workspace', 'POST', {
+      operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId,
+      change: { type: 'plan-edit', id: entry.id, day: entry.day, slot: entry.slot, expectedVersion: entry.version, servings: { numerator: 6, denominator: 1 } }
+    });
+    expect(command.status).toBe(200);
+    expect(JSON.parse(command.text).status).toBe('applied');
+
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    const phoneRow = page.locator('.grocery-row').filter({ hasText: ingredient });
+    await expect(phoneRow).toContainText('Still needed');
+    await expect(phoneRow).toContainText('1 cup');
+
+    await other.reload();
     await other.getByRole('button', { name: 'Groceries', exact: true }).click();
     await expect(other.getByText(manual, { exact: true })).toHaveCount(1);
-    await expect(other.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
+    const otherRow = other.locator('.grocery-row').filter({ hasText: ingredient });
+    await expect(otherRow).toContainText('Still needed');
+    await expect(otherRow).toContainText('1 cup');
+
+    const storeId = crypto.randomUUID();
+    const store = `Market ${marker}`;
+    const createdStore = await requestOn(other, '/api/workspace', 'POST', {
+      operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId,
+      change: { type: 'store-save', id: storeId, name: store, aisles: ['Pantry'] }
+    });
+    expect(JSON.parse(createdStore.text).status).toBe('applied');
+    await other.reload();
+    await other.getByRole('button', { name: 'Groceries', exact: true }).click();
+    await otherRow.getByRole('button', { name: `Sources for ${ingredient}`, exact: true }).click();
+    await otherRow.getByRole('button', { name: 'Change placement' }).click();
+    await other.getByLabel('Store', { exact: true }).selectOption(storeId);
+    await other.getByLabel('Aisle', { exact: true }).selectOption('Pantry');
+    await other.getByRole('button', { name: 'Move item', exact: true }).click();
+    const relocated = other.locator('.store-list').filter({ has: other.getByRole('heading', { name: store, exact: true }) });
+    await expect(relocated.getByRole('heading', { name: 'Pantry' })).toBeVisible();
+    await expect(relocated.locator('.grocery-row').filter({ hasText: ingredient })).toContainText('Still needed');
+    await expect(relocated.locator('.grocery-row').filter({ hasText: ingredient })).toContainText('1 cup');
+    const afterPlacement = JSON.parse((await requestOn(other, '/api/workspace')).text);
+    expect(afterPlacement.recipes.find((item: { title: string }) => item.title === recipe).ingredients[0].original).toBe(`1 cup ${ingredient}`);
   } finally { await other.close(); }
 });
 
@@ -73,6 +112,36 @@ test('workspace content is private to the signed-in account', async ({ page, bro
     await other.getByRole('button', { name: 'Groceries', exact: true }).click();
     await expect(other.getByText(marker, { exact: true })).toHaveCount(0);
   } finally { await other.close(); }
+});
+
+test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {
+  await signIn(page, 'planner@example.test');
+  const marker = `Ordered ${testInfo.project.name}-${Date.now()}`;
+  const apply = async (change: Record<string, unknown>) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text).status).toBe('applied');
+  };
+  const snapshot = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const source = snapshot.groceries.start as string;
+  const target = addDays(source, 7);
+  const copied = addDays(source, 14);
+  const moved = addDays(source, 21);
+  const titles = [`${marker} Z`, `${marker} A`, `${marker} M`];
+  const ids = ['ffffffff-0000-4000-8000-', '00000000-0000-4000-8000-', '33333333-0000-4000-8000-'];
+  for (const [index, title] of titles.entries()) {
+    await apply({ type: 'plan-add', id: ids[index] + Date.now().toString(16).padStart(12, '0'), day: source, slot: 'Dinner', kind: 'note', title });
+  }
+  const menu = crypto.randomUUID();
+  await apply({ type: 'menu-save', id: menu, name: marker, start: source });
+  await apply({ type: 'menu-apply', id: menu, start: target });
+  await apply({ type: 'plan-copy-week', sourceStart: source, targetStart: copied });
+  await apply({ type: 'plan-bulk', sourceStart: copied, targetStart: moved, action: 'move' });
+  const result = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const entries = (result.plan as { id: string; title: string; day: string }[]).filter((entry) => entry.title.startsWith(marker));
+  for (const day of [source, target, moved]) expect(entries.filter((entry) => entry.day === day).map((entry) => entry.title)).toEqual(titles);
+  expect(entries.some((entry) => entry.day === copied)).toBe(false);
+  expect(new Set(entries.map((entry) => entry.id)).size).toBe(9);
 });
 
 test('freezer reservations are bounded and calendar links are revocable', async ({ page }, testInfo) => {
