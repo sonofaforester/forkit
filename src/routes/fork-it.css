@@ -116,7 +116,10 @@ a svg { vertical-align: -.1em; }
 .recipe-card-text h2 { font-size: 1.44rem; }
 .recipe-card-text small { display: inline-flex; align-items: center; gap: .4rem; margin-top: .5rem; }
 .tags { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .55rem; }
-.tags span { background: var(--wash); color: var(--green); font-size: .74rem; border-radius: 99px; padding: .2rem .43rem; }
+.tags span, .tags li { background: var(--wash); color: var(--green); font-size: .74rem; border-radius: 99px; padding: .2rem .43rem; overflow-wrap: anywhere; }
+.active-recipe-filters { margin-bottom: .75rem; }
+.active-recipe-filters .tags { list-style: none; margin: 0; padding: 0; }
+.recipe-card-rating { margin-inline-start: .55rem; }
 .empty { min-height: 15rem; display: grid; place-content: center; justify-items: center; gap: .55rem; text-align: center; border: 1px dashed #c8cebe; border-radius: 14px; padding: 2rem; color: var(--green); }
 
 .grocery-controls { background: var(--wash); padding: .55rem .7rem .55rem 1rem; border-radius: 9px; }

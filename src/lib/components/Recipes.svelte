@@ -1,55 +1,73 @@
 <script lang="ts">
-  import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Upload } from '@lucide/svelte';
+  import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
   import type { Change } from '$lib/domain/commands';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
+  import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
 
   let { recipes, open, add, paste, importCsv, online, savedSearches, dispatch }: {
     recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
   } = $props();
-  let filters: RecipeFilters = $state({ query: '', label: '', queued: false, includes: '', excludes: '', minimumRating: 0, neverPlanned: false });
+  let filters: RecipeFilters = $state({ ...defaultRecipeFilters });
   let showFilters = $state(false);
   let searchName = $state('');
   let selectedSavedSearch = $state('');
   const labels = $derived([...new Set(recipes.flatMap((recipe) => recipe.labels))].sort());
-  const queryTerms = (words: string) => words.toLowerCase().split(',').map((word) => word.trim()).filter(Boolean);
-  const visible = $derived(recipes.filter((recipe) => {
-    const ingredients = recipe.ingredients.map((ingredient) => ingredient.name.toLowerCase());
-    return (!filters.queued || recipe.queued) && (!filters.label || recipe.labels.includes(filters.label)) && recipe.title.toLowerCase().includes(filters.query.trim().toLowerCase()) &&
-      (!filters.neverPlanned || !recipe.lastPlanned) && (recipe.rating ?? 0) >= filters.minimumRating &&
-      queryTerms(filters.includes).every((word) => ingredients.some((ingredient) => ingredient.includes(word))) &&
-      queryTerms(filters.excludes).every((word) => !ingredients.some((ingredient) => ingredient.includes(word)));
-  }));
+  const visible = $derived(discoverRecipes(recipes, filters));
+  const active = $derived([
+    filters.query.trim() && `Title matches “${filters.query.trim()}”`,
+    filters.label && `Label ${filters.label}`,
+    filters.queued && 'Queue',
+    filters.includes.trim() && `Includes ${filters.includes.trim()}`,
+    filters.excludes.trim() && `Excludes ${filters.excludes.trim()}`,
+    filters.minimumRating > 0 && `${filters.minimumRating}+ stars`,
+    filters.maximumMinutes !== undefined && `${filters.maximumMinutes} min or less`,
+    filters.neverPlanned && 'Never planned'
+  ].filter((value): value is string => typeof value === 'string' && !!value));
+
+  function openSavedSearch(id: string) {
+    const saved = savedSearches.find((item) => item.id === id);
+    if (saved) filters = { ...defaultRecipeFilters, ...saved.filters };
+  }
+
+  function clearFilters() {
+    filters = { ...defaultRecipeFilters, sort: filters.sort };
+    selectedSavedSearch = '';
+  }
 </script>
 
 <header class="page-heading"><div><h1>Recipes</h1><p>Your favorite things to cook, all in one place.</p></div><button class="primary" disabled={!online} onclick={add}><Plus size={19} /> New recipe</button></header>
 <div class="library-controls">
-  <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} /></label>
+  <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
   <button class="secondary" class:selected={filters.queued} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
-  {#if labels.length}<label class="label-filter"><span class="sr-only">Recipe label</span><select bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label>{/if}
+  <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={paste}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
 </div>
+{#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
-  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Minimum rating<select bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} stars</option>{/each}</select></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
-  <div class="form-grid"><label>Saved search<select bind:value={selectedSavedSearch} onchange={() => { const saved = savedSearches.find((item) => item.id === selectedSavedSearch); if (saved) filters = { ...saved.filters }; }}><option value="">Choose a search</option>{#each savedSearches as saved (saved.id)}<option value={saved.id}>{saved.name}</option>{/each}</select></label><label>New search name<input bind:value={searchName} maxlength="250" placeholder="Weeknight staples" /></label></div>
+  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
+  <div class="form-grid"><label>Saved search<select aria-label="Saved search" bind:value={selectedSavedSearch} onchange={(event) => openSavedSearch(event.currentTarget.value)}><option value="">Choose a search</option>{#each savedSearches as saved (saved.id)}<option value={saved.id}>{saved.name}</option>{/each}</select></label><label>New search name<input bind:value={searchName} maxlength="250" placeholder="Weeknight staples" /></label></div>
   <div class="controls"><button class="secondary" disabled={!online || !searchName.trim()} onclick={async () => { if (await dispatch({ type: 'search-save', id: crypto.randomUUID(), name: searchName, filters: $state.snapshot(filters) })) searchName = ''; }}>Save current search</button>{#if selectedSavedSearch}<button class="quiet" disabled={!online} onclick={async () => { if (await dispatch({ type: 'search-remove', id: selectedSavedSearch })) selectedSavedSearch = ''; }}>Remove saved search</button>{/if}</div>
 </section>{/if}
 {#if visible.length}
   <div class="recipe-grid">
     {#each visible as recipe, index (recipe.id)}
+      {@const totalMinutes = totalRecipeMinutes(recipe)}
       <button class="recipe-card" onclick={() => open(recipe)}>
         <div class="recipe-picture" data-tone={index % 3}>
           {#if recipe.imageUrl}<img loading="lazy" src={recipe.imageUrl} alt="" referrerpolicy="no-referrer" />{:else}<BookOpen size={42} strokeWidth={1.25} />{/if}
           {#if recipe.queued}<span class="queued-marker" aria-label="Queued"><Bookmark size={17} fill="currentColor" /></span>{/if}
         </div>
         <div class="recipe-card-text"><h2>{recipe.title}</h2>
-          {#if recipe.prepMinutes || recipe.cookMinutes}<small><Clock3 size={14} /> {(recipe.prepMinutes ?? 0) + (recipe.cookMinutes ?? 0)} min</small>{/if}
+          {#if totalMinutes !== null}<small><Clock3 size={14} /> {totalMinutes} min</small>{/if}
+          {#if recipe.rating}<small class="recipe-card-rating"><Star size={14} fill="currentColor" /> {recipe.rating} of 5 stars</small>{/if}
           {#if recipe.labels.length}<div class="tags">{#each recipe.labels.slice(0, 3) as label (label)}<span>{label}</span>{/each}</div>{/if}
         </div>
       </button>
     {/each}
   </div>
 {:else}
-  <div class="empty"><BookOpen size={32} /><h2>{filters.queued ? 'The queue is empty' : recipes.length ? 'No matching recipes' : 'Your recipe book is empty'}</h2><p>{filters.queued ? 'Queue a recipe to keep it handy for later.' : recipes.length ? 'Try another search or label.' : 'Add a recipe by hand, paste a link, or bring your recipes over with a CSV.'}</p></div>
+  {@const emptyQueue = filters.queued && !recipes.some((recipe) => recipe.queued)}
+  <div class="empty"><BookOpen size={32} /><h2>{emptyQueue ? 'The queue is empty' : recipes.length ? 'No matching recipes' : 'Your recipe book is empty'}</h2><p>{emptyQueue ? 'Queue a recipe to keep it handy for later.' : recipes.length ? 'Adjust or clear your filters.' : 'Add a recipe by hand, paste a link, or bring your recipes over with a CSV.'}</p></div>
 {/if}

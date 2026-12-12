@@ -41,6 +41,45 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
   await check('Grocery list');
 });
 
+test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
+  await signIn(page);
+  const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;
+  for (const [suffix, rating, cookMinutes] of [['A', 3, 15], ['B', 5, 15], ['C', 4, null]] as const) {
+    const change: Change = {
+      type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, initialRating: rating, labels: [], personalNotes: '',
+      content: { title: `${marker} ${suffix}`, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '',
+        prepMinutes: 5, cookMinutes, ingredients: [], steps: [], prepNotes: '' }
+    };
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text).status).toBe('applied');
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByPlaceholder('Search your recipes').fill(marker);
+  const cards = page.locator('.recipe-card').filter({ hasText: marker });
+  await expect(cards).toHaveCount(3);
+  await page.getByRole('combobox', { name: 'Sort recipes' }).selectOption('rating');
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Maximum total minutes').fill('20');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText(`${marker} B`);
+  await expect(cards.first()).toContainText('5 of 5 stars');
+  await page.getByLabel('New search name').fill(marker);
+  await page.getByRole('button', { name: 'Save current search' }).click();
+  await expect(page.getByRole('option', { name: marker, exact: true })).toBeAttached();
+  await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(cards).toHaveCount(3);
+  await page.reload();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Saved search' }).selectOption({ label: marker });
+  await expect(page.getByRole('combobox', { name: 'Sort recipes' })).toHaveValue('rating');
+  await expect(page.getByLabel('Maximum total minutes')).toHaveValue('20');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText(`${marker} B`);
+});
+
 test('simultaneous shopping retries apply only once and reject a reused operation ID', async ({ page }, testInfo) => {
   await signIn(page);
   const snapshot = JSON.parse((await requestOn(page, '/api/workspace')).text);

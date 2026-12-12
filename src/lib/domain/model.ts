@@ -58,7 +58,9 @@ export type Menu = { id: string; name: string; entries: number };
 export type FreezerBatch = { id: string; recipeId: string; revisionId: string; name: string; frozenDay: string; total: number; available: number };
 export type Kitchen = { id: string; name: string; role: 'owner' | 'member' };
 export type KitchenMember = { id: string; label: string; role: 'owner' | 'member' };
-export type RecipeFilters = { query: string; label: string; queued: boolean; includes: string; excludes: string; minimumRating: number; neverPlanned: boolean };
+export const recipeSorts = ['title', 'rating', 'recently-planned'] as const;
+export type RecipeSort = typeof recipeSorts[number];
+export type RecipeFilters = { query: string; label: string; queued: boolean; includes: string; excludes: string; minimumRating: number; neverPlanned: boolean; maximumMinutes?: number; sort?: RecipeSort };
 export type SavedSearch = { id: string; name: string; filters: RecipeFilters };
 
 export type GroceryList = {

@@ -1,0 +1,40 @@
+import type { Recipe, RecipeFilters } from './model.ts';
+
+export const defaultRecipeFilters = {
+  query: '', label: '', queued: false, includes: '', excludes: '', minimumRating: 0, neverPlanned: false, sort: 'title'
+} satisfies RecipeFilters;
+
+const compareTitle = new Intl.Collator('en', { sensitivity: 'base' }).compare;
+
+function terms(value: string): string[] {
+  return value.toLowerCase().split(',').map((term) => term.trim()).filter(Boolean);
+}
+
+export function totalRecipeMinutes(recipe: Recipe): number | null {
+  const { prepMinutes, cookMinutes } = recipe;
+  return prepMinutes === null || cookMinutes === null ? null : prepMinutes + cookMinutes;
+}
+
+export function discoverRecipes(recipes: Recipe[], filters: RecipeFilters): Recipe[] {
+  const query = filters.query.trim().toLowerCase();
+  const included = terms(filters.includes);
+  const excluded = terms(filters.excludes);
+  const matches = recipes.filter((recipe) => {
+    if (!recipe.title.toLowerCase().includes(query) || (filters.label && !recipe.labels.includes(filters.label))) return false;
+    if ((filters.queued && !recipe.queued) || (filters.neverPlanned && recipe.lastPlanned)) return false;
+    if ((recipe.rating ?? 0) < filters.minimumRating) return false;
+    if (filters.maximumMinutes !== undefined) {
+      const total = totalRecipeMinutes(recipe);
+      if (total === null || total > filters.maximumMinutes) return false;
+    }
+    const ingredients = recipe.ingredients.map(({ name }) => name.toLowerCase());
+    const hasIngredient = (term: string) => ingredients.some((ingredient) => ingredient.includes(term));
+    return included.every(hasIngredient) && !excluded.some(hasIngredient);
+  });
+  return matches.sort((left, right) => {
+    let priority = 0;
+    if (filters.sort === 'rating') priority = (right.rating ?? 0) - (left.rating ?? 0);
+    if (filters.sort === 'recently-planned') priority = (right.lastPlanned ?? '').localeCompare(left.lastPlanned ?? '');
+    return priority || compareTitle(left.title, right.title) || left.id.localeCompare(right.id);
+  });
+}

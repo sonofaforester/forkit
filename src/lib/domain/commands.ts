@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { recipeSorts } from './model.ts';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -33,7 +34,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
     z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),
     z.object({ type: z.literal('recipe-privacy'), id, onlyMe: z.boolean() }),
-    z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean() }) }),
+    z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), maximumMinutes: z.number().int().min(0).max(20_160).optional(), sort: z.enum(recipeSorts).optional() }) }),
     z.object({ type: z.literal('search-remove'), id }),
     z.object({ type: z.literal('meal-slot-add'), name: slot }),
     z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
