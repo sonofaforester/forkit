@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import { setTimeout as delay } from 'node:timers/promises';
+
+const origin = new URL(process.argv[2]);
+
+function request(path) {
+  return fetch(new URL(path, origin), { redirect: 'error', signal: AbortSignal.timeout(10_000) });
+}
+
+async function requireHealthyDatabase() {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const response = await request('/api/health');
+      assert.equal(response.status, 200, 'Worker health status');
+      assert.deepEqual(await response.json(), { database: 'ready', auth: true });
+      return;
+    } catch (error) {
+      if (attempt === 6) throw error;
+      await delay(2_000);
+    }
+  }
+}
+
+await requireHealthyDatabase();
+
+const manifest = await request('/manifest.webmanifest');
+assert.equal(manifest.status, 200, 'Manifest status');
+const { name, display, start_url, icons } = await manifest.json();
+assert.equal(name, 'Fork It');
+assert.equal(display, 'standalone');
+assert.equal(start_url, '/');
+
+const shell = await request(start_url);
+assert.equal(shell.status, 200, 'App shell status');
+assert.match(await shell.text(), /<title>Fork It/);
+
+for (const size of ['192x192', '512x512']) {
+  const icon = icons.find(({ sizes }) => sizes === size);
+  assert.ok(icon, `Missing ${size} PWA icon`);
+  assert.equal(new URL(icon.src, origin).origin, origin.origin);
+  const image = await request(icon.src);
+  assert.equal(image.status, 200, `${size} icon status`);
+  assert.match(image.headers.get('content-type') ?? '', /^image\/png\b/);
+  await image.body.cancel();
+}
+
+const worker = await request('/service-worker.js');
+assert.equal(worker.status, 200, 'Service worker status');
+assert.match(worker.headers.get('content-type') ?? '', /javascript/);
+await worker.body.cancel();
+
+const workspace = await request('/api/workspace');
+assert.equal(workspace.status, 401, 'Anonymous workspace status');
+assert.match(workspace.headers.get('cache-control') ?? '', /\bno-store\b/);
+await workspace.body.cancel();
+
+console.log('Verified database readiness, anonymous workspace protection, and installable app assets.');

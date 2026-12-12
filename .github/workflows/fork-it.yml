@@ -84,7 +84,4 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx cf deploy --prebuilt --no-provision
       - name: Verify the deployed app
-        run: |
-          url=https://fork-it.sonofaforester.workers.dev
-          curl --fail-with-body --retry 5 --retry-all-errors --silent --show-error "$url/api/health"
-          curl --fail --silent --show-error "$url/manifest.webmanifest" | grep -q 'Fork It'
+        run: node scripts/verify-deployment.mjs https://fork-it.sonofaforester.workers.dev
