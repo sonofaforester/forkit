@@ -24,13 +24,13 @@
   import PrintButton from '$lib/components/PrintButton.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
   import RecipePhoto from '$lib/components/RecipePhoto.svelte';
+  import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, displayDay, localDay, weekStart } from '$lib/domain/dates';
-  import { displayRecipeAmount } from '$lib/domain/groceries';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
-  import { divide, formatQuantity, multiply, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
@@ -709,31 +709,10 @@
   </div>
 {/if}
 
-{#snippet recipeSections(recipe: RecipeContent, personalNotes?: string)}
-  {@const scale = recipe.servings && previewServings ? divide(previewServings, recipe.servings) : null}
-  <h3>Ingredients</h3>
-  <ul>
-    {#each recipe.ingredients as ingredient, index (ingredient.id)}
-      {#if ingredient.section && ingredient.section !== recipe.ingredients[index - 1]?.section}<li class="ingredient-section">{ingredient.section}</li>{/if}
-      <li>{ingredient.amount && (metricUnits || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metricUnits)} ${ingredient.name}` : ingredient.original}</li>
-    {/each}
-  </ul>
-  <h3>Directions</h3>
-  <ol>{#each recipe.steps as step}<li>{step}</li>{/each}</ol>
-  {#if recipe.prepNotes}<h3>Prep notes</h3><p>{recipe.prepNotes}</p>{/if}
-  {#if personalNotes}<h3>Personal notes</h3><p>{personalNotes}</p>{/if}
-  {#if recipe.nutrition}<h3>Nutrition per serving</h3><p>{recipe.nutrition.calories} kcal · {recipe.nutrition.protein} g protein · {recipe.nutrition.carbs} g carbs · {recipe.nutrition.fat} g fat</p><small>Source: {recipe.nutrition.source}</small>{/if}
-{/snippet}
-
 {#if dialog === 'recipe-detail' && selected && view && account === view.accountId && !record?.needsSignIn}
-  {@const totalMinutes = totalRecipeMinutes(selected)}
   <article class="print-document recipe-print" aria-label="Printable recipe" bind:this={recipePrintDocument}>
     <h1>{selected.title}</h1>
-    {#if selected.description}<p>{selected.description}</p>{/if}
-    {#if previewServings}<p>Serves {formatQuantity(previewServings)}</p>{:else if selected.yieldText}<p>{selected.yieldText}</p>{/if}
-    {#if totalMinutes !== null}<p>Total time {totalMinutes} min</p>{/if}
-    {@render recipeSections(selected, recipeMeal ? undefined : libraryRecipe?.personalNotes)}
-    {#if selected.sourceUrl}<p>Original recipe <a href={selected.sourceUrl}>{selected.sourceUrl}</a></p>{/if}
+    <RecipeSections recipe={selected} servings={previewServings} metric={metricUnits} personalNotes={recipeMeal ? undefined : libraryRecipe?.personalNotes} printed />
   </article>
 {/if}
 
@@ -798,7 +777,7 @@
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
       <MetricToggle metric={metricUnits} disabled={!canShop || busy || syncing} change={setMetricUnits} />
       <PrintButton label="Print recipe" getSource={() => recipePrintDocument} filename="fork-it-recipe.pdf" />
-      {@render recipeSections(selected, recipeMeal ? undefined : libraryRecipe?.personalNotes)}
+      <RecipeSections recipe={selected} servings={previewServings} metric={metricUnits} personalNotes={recipeMeal ? undefined : libraryRecipe?.personalNotes} />
       {#if recipeMeal}
         <button class="secondary" onclick={() => { if (recipeMeal) openCooking(recipeMeal.recipe, recipeMeal.id, recipeMeal); }}><ChefHat size={17} /> Start cooking</button>
       {:else if libraryRecipe}

@@ -32,7 +32,7 @@ function pdfBlocks(root: HTMLElement): Content[] {
     const url = element.querySelector('a')?.getAttribute('href');
     const link = url && /^https?:\/\//i.test(url) ? url : undefined;
     const headlineLevel = /^H[1-3]$/.test(tag) ? Number(tag.slice(1)) : undefined;
-    blocks.push({ text, style: tag.toLowerCase(), link, headlineLevel });
+    blocks.push({ text, style: tag.toLowerCase(), link, headlineLevel, pageBreak: element.hasAttribute('data-print-page') ? 'before' : undefined });
   }
 
   visit(root);

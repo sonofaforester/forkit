@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
-import { addDays, localDay, weekStart } from '../../src/lib/domain/dates';
+import { addDays, displayDay, localDay, weekStart } from '../../src/lib/domain/dates';
 import type { Change } from '../../src/lib/domain/commands';
 import { groceryRows, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
 
@@ -34,6 +34,7 @@ async function downloadPdf(page: Page, section: Locator, name: string) {
   expect(contents.subarray(0, 5).toString()).toBe('%PDF-');
   expect(contents.subarray(-12).toString()).toContain('%%EOF');
   expect(contents.byteLength).toBeGreaterThan(1000);
+  return contents;
 }
 
 function uploadTestPhoto(page: Page, workspace: string, color: string) {
@@ -1269,6 +1270,77 @@ test('recipe and planner printouts preserve the active servings, recipe version 
   await expect(page.locator('body')).toHaveAttribute('data-shared-pdf', 'fork-it-recipe.pdf application/pdf %PDF-');
   await dialog.getByLabel('Show metric amounts').uncheck();
   await expect.poll(async () => JSON.parse((await requestOn(page, '/api/workspace')).text).metricUnits).toBe(false);
+});
+
+test('meal plan prints pinned recipe versions or portions by date and prepares the PDF offline', async ({ page, context, browserName }) => {
+  await signIn(page, 'planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const day = weekStart(localDay());
+  const id = crypto.randomUUID();
+  const title = `Rosemary beans ${id.slice(0, 8)}`;
+  const privateNote = 'Private kitchen reminder for the recipe owner.';
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: 'https://example.test/rosemary-beans', imageUrl: '',
+    servings: { numerator: 4, denominator: 1 }, yieldText: '', prepMinutes: 5, cookMinutes: 15, prepNotes: 'Drain before roasting.',
+    steps: ['Roast with rosemary.'],
+    ingredients: [{ id: crypto.randomUUID(), section: 'Pantry', original: '2 cups beans', name: 'beans', amount: { numerator: 2, denominator: 1 }, unit: 'cup' }]
+  };
+  const save = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  const plan = (offset: number, portions: number, kind: 'recipe' | 'leftover' = 'recipe', recipeId = id) => save({
+    type: 'plan-add', id: crypto.randomUUID(), day: addDays(day, offset), slot: 'Dinner', kind, recipeId, servings: { numerator: portions, denominator: 1 }
+  });
+  await save({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: privateNote });
+  await plan(0, 2);
+  await plan(1, 6);
+  const firstRevision = (await load()).recipes.find((recipe) => recipe.id === id)!.revisionId;
+  await save({ type: 'recipe-save', id, expectedRevision: firstRevision, content: { ...content, steps: ['Simmer with rosemary.'] }, labels: [], personalNotes: privateNote });
+  await plan(2, 8);
+  await plan(3, 2, 'leftover');
+  const otherId = crypto.randomUUID();
+  const outside = `Outside the selected plan ${otherId.slice(0, 8)}`;
+  await save({ type: 'recipe-save', id: otherId, expectedRevision: null, content: { ...content, title: outside }, labels: [], personalNotes: '' });
+  await plan(35, 4, 'recipe', otherId);
+
+  await page.reload();
+  const planPrint = page.locator('.planner-print');
+  const pages = planPrint.locator('.plan-recipe-page').filter({ hasText: title });
+  const options = page.getByLabel('Recipes in printout');
+  await expect(options).toHaveValue('none');
+  await expect(pages).toHaveCount(0);
+  const nativePlan = browserName === 'chromium' ? await page.pdf() : undefined;
+  await options.selectOption('unique');
+  await page.emulateMedia({ media: 'print' });
+  await expect(pages).toHaveCount(2);
+  await expect(pages.first()).toContainText('Serves 4');
+  await expect(pages.first()).toContainText('2 cups beans');
+  await expect(pages.first()).toContainText('Roast with rosemary.');
+  await expect(pages.last()).toContainText('Simmer with rosemary.');
+  await expect(planPrint).not.toContainText(privateNote);
+  await expect(planPrint).not.toContainText(outside);
+  await page.emulateMedia({ media: 'screen' });
+
+  await options.selectOption('by-meal');
+  await page.emulateMedia({ media: 'print' });
+  await expect(pages).toHaveCount(3);
+  for (const [index, servings, ingredients] of [[0, 2, '1 cup beans'], [1, 6, '3 cup beans'], [2, 8, '4 cup beans']] as const) {
+    await expect(pages.nth(index)).toContainText(`Serves ${servings}`);
+    await expect(pages.nth(index)).toContainText(ingredients);
+    await expect(pages.nth(index)).toContainText(`${displayDay(addDays(day, index), { weekday: 'long', month: 'long', day: 'numeric' })} · Dinner`);
+  }
+  await expect(pages.first().getByRole('link')).toHaveAttribute('href', content.sourceUrl);
+  const pageCount = (pdf: Buffer) => [...pdf.toString('latin1').matchAll(/\/Type\s*\/Page\b/g)].length;
+  if (nativePlan) expect(pageCount(await page.pdf()) - pageCount(nativePlan)).toBeGreaterThanOrEqual(3);
+  await page.emulateMedia({ media: 'screen' });
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await options.selectOption('by-meal');
+  const pdf = await downloadPdf(page, page.getByRole('main'), 'fork-it-meal-plan.pdf');
+  expect(pageCount(pdf)).toBeGreaterThanOrEqual(4);
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {

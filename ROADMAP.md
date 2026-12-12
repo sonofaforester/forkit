@@ -26,4 +26,4 @@
 ## Phase 4 — Sharing and integrations
 
 - Add household invitations, permissions, sharing, and revocable calendar feeds. Verify printing from recipe detail, the planner week and month, and groceries. Scope photo and social capture, nutrition and food logging, friend sharing, and grocery delivery into independently reviewable increments.
-- **Exit gate.** A household member joins under an individual sign-in and sees shared data within its permission scope. Revoking access or a calendar feed blocks subsequent server requests. Each optional integration ships only after its own source attribution, failure, and privacy behavior is tested. [PRD R10–R11](PRD.md#later-releases)
+- **Exit gate.** A household member joins under an individual sign-in and sees shared data within its permission scope. Revoking access or a calendar feed blocks subsequent server requests. Printed plans and offline PDFs include the chosen pinned recipe versions and servings when requested. Each optional integration ships only after its own source attribution, failure, and privacy behavior is tested. [PRD R10–R11](PRD.md#later-releases)

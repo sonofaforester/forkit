@@ -2,6 +2,7 @@
   import { ChevronLeft, ChevronRight, Plus, Copy, CalendarDays } from '@lucide/svelte';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
+  import RecipeSections from '$lib/components/RecipeSections.svelte';
   import { addDays, displayDay, weekStart } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
@@ -16,6 +17,7 @@
   let mode: 'week' | 'month' | 'history' = $state('week');
   let query = $state('');
   let printDocument: HTMLElement | undefined = $state();
+  let printRecipes: 'none' | 'unique' | 'by-meal' = $state('none');
   let remoteRows: PlanEntry[] | null = $state(null);
   let searchStatus = $state('');
   const monthStart = $derived(`${day.slice(0, 7)}-01`);
@@ -34,6 +36,9 @@
       date, entries: mealSlots.flatMap((slot) => view.plan.filter((entry) => entry.day === date && entry.slot === slot))
     })).filter(({ entries }) => mode === 'week' || entries.length);
   });
+  const plannedRecipes = $derived(printableDays.flatMap(({ entries }) => entries.flatMap((entry) => entry.kind === 'recipe' ? [entry] : [])));
+  const recipePages = $derived(printRecipes === 'none' ? [] : printRecipes === 'by-meal' ? plannedRecipes
+    : [...new Map(plannedRecipes.map((entry) => [entry.revisionId, entry])).values()]);
   const historyRows = $derived(remoteRows ?? (query.trim() ? view.plan.filter((entry) => entry.title.toLowerCase().includes(query.trim().toLowerCase())).slice().reverse() : []));
 
   $effect(() => {
@@ -81,6 +86,15 @@
   <button class="secondary small" onclick={nutrition}>Food log</button>
   {#if mode !== 'history'}<PrintButton label="Print plan" getSource={() => printDocument} filename="fork-it-meal-plan.pdf" />{/if}
 </div>
+{#if mode !== 'history' && plannedRecipes.length}
+  <label class="recipe-print-option">Recipes in printout
+    <select bind:value={printRecipes}>
+      <option value="none">Meal plan only</option>
+      <option value="unique">Unique recipes</option>
+      <option value="by-meal">Recipes by date</option>
+    </select>
+  </label>
+{/if}
 
 {#if mode === 'week'}
 <div class="week-grid">
@@ -130,5 +144,17 @@
         {:else}<p>No meals planned.</p>{/if}
       </section>
     {:else}<p>No meals planned.</p>{/each}
+    {#each recipePages as entry (entry.id)}
+      <article class="plan-recipe-page">
+        <h2 data-print-page>{entry.recipe.title}</h2>
+        {#if printRecipes === 'by-meal'}<p>{displayDay(entry.day, { weekday: 'long', month: 'long', day: 'numeric' })} · {entry.slot}</p>{/if}
+        <RecipeSections recipe={entry.recipe} servings={printRecipes === 'by-meal' ? entry.servings ?? entry.recipe.servings : entry.recipe.servings}
+          metric={view.metricUnits ?? false} printed />
+      </article>
+    {/each}
   </section>
 {/if}
+
+<style>
+  .recipe-print-option { max-inline-size: 16rem; margin-block-end: .85rem; }
+</style>
