@@ -1,28 +1,33 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const origin = new URL(process.argv[2]);
+const buildFile = process.argv[3];
+const expectedVersion = buildFile && JSON.parse(await readFile(buildFile, 'utf8')).version;
+if (buildFile) assert.ok(typeof expectedVersion === 'string' && expectedVersion.length > 0, 'Expected build version');
 
 function request(path) {
   return fetch(new URL(path, origin), { redirect: 'error', signal: AbortSignal.timeout(10_000) });
 }
 
-async function requireHealthyDatabase() {
+async function verifyWithRetry(check) {
   for (let attempt = 1; ; attempt++) {
     try {
-      const response = await request('/api/health');
-      const payload = await response.json();
-      assert.equal(response.status, 200, `Worker health status (${payload.failure ?? 'unknown'})`);
-      assert.deepEqual(payload, { database: 'ready', auth: true });
-      return;
+      return await check();
     } catch (error) {
-      if (attempt === 6) throw error;
+      if (attempt === 10) throw error;
       await delay(2_000);
     }
   }
 }
 
-await requireHealthyDatabase();
+await verifyWithRetry(async () => {
+  const response = await request('/api/health');
+  const payload = await response.json();
+  assert.equal(response.status, 200, `Worker health status (${payload.failure ?? 'unknown'})`);
+  assert.deepEqual(payload, { database: 'ready', auth: true });
+});
 
 const manifest = await request('/manifest.webmanifest');
 assert.equal(manifest.status, 200, 'Manifest status');
@@ -31,23 +36,27 @@ assert.equal(name, 'Fork It');
 assert.equal(display, 'standalone');
 assert.equal(start_url, '/');
 
-const versionResponse = await request('/_app/version.json');
-assert.equal(versionResponse.status, 200, 'App version status');
-const { version } = await versionResponse.json();
-assert.ok(typeof version === 'string' && version.length > 0, 'App version');
-const shellMarker = `<meta name="fork-it-build" content="${version}"`;
-
-const shell = await request(start_url);
-assert.equal(shell.status, 200, 'App shell status');
-const shellHtml = await shell.text();
-assert.match(shellHtml, /<title>Fork It/);
-assert.ok(shellHtml.includes(shellMarker), 'App shell version matches deployment');
-
-const install = await request('/install');
-assert.equal(install.status, 200, 'iPhone installation guide status');
-const installHtml = await install.text();
-assert.match(installHtml, /Install Fork It on iPhone/);
-assert.ok(installHtml.includes(shellMarker), 'iPhone installation guide version matches deployment');
+await verifyWithRetry(async () => {
+  const [versionResponse, shell, install, worker] = await Promise.all([
+    request('/_app/version.json'), request(start_url), request('/install'), request('/service-worker.js')
+  ]);
+  assert.equal(versionResponse.status, 200, 'App version status');
+  assert.equal(shell.status, 200, 'App shell status');
+  assert.equal(install.status, 200, 'iPhone installation guide status');
+  assert.equal(worker.status, 200, 'Service worker status');
+  assert.match(worker.headers.get('content-type') ?? '', /javascript/);
+  const [{ version }, shellHtml, installHtml, workerCode] = await Promise.all([
+    versionResponse.json(), shell.text(), install.text(), worker.text()
+  ]);
+  assert.ok(typeof version === 'string' && version.length > 0, 'App version');
+  if (expectedVersion) assert.equal(version, expectedVersion, 'Live app version matches the build');
+  const shellMarker = `<meta name="fork-it-build" content="${version}"`;
+  assert.match(shellHtml, /<title>Fork It/);
+  assert.ok(shellHtml.includes(shellMarker), 'App shell version matches deployment');
+  assert.match(installHtml, /Install Fork It on iPhone/);
+  assert.ok(installHtml.includes(shellMarker), 'iPhone installation guide version matches deployment');
+  assert.ok(workerCode.includes(version), 'Service worker version matches deployment');
+});
 
 for (const size of ['192x192', '512x512']) {
   const icon = icons.find(({ sizes }) => sizes === size);
@@ -58,11 +67,6 @@ for (const size of ['192x192', '512x512']) {
   assert.match(image.headers.get('content-type') ?? '', /^image\/png\b/);
   await image.body.cancel();
 }
-
-const worker = await request('/service-worker.js');
-assert.equal(worker.status, 200, 'Service worker status');
-assert.match(worker.headers.get('content-type') ?? '', /javascript/);
-assert.ok((await worker.text()).includes(version), 'Service worker version matches deployment');
 
 for (const file of ['worker.min.js', 'eng.traineddata.gz', 'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js']) {
   const response = await fetch(new URL(`/ocr/${file}`, origin), { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(10_000) });

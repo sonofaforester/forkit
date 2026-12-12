@@ -84,4 +84,4 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: npx cf deploy --prebuilt --no-provision
       - name: Verify the deployed app
-        run: node scripts/verify-deployment.mjs https://fork-it.sonofaforester.workers.dev
+        run: node scripts/verify-deployment.mjs https://fork-it.sonofaforester.workers.dev .svelte-kit/output/client/_app/version.json
