@@ -630,7 +630,7 @@ test('moving a manual grocery item preserves its exact quantity and check state'
   await form.getByRole('combobox', { name: 'Aisle', exact: true }).selectOption('Spices');
   await form.getByRole('button', { name: 'Save item' }).click();
   await expect(field).toBeHidden();
-  expect((await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
+  await expect.poll(async () => (await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
     amount: { numerator: 1, denominator: 1_000_000 }, unit: 'kg', status: 'checked', storeId, aisle: 'Spices'
   });
 
@@ -644,7 +644,7 @@ test('moving a manual grocery item preserves its exact quantity and check state'
   await field.fill(`1/32 kg ${name}`);
   await form.getByRole('button', { name: 'Save item' }).click();
   await expect(row.getByRole('button', { name: `Check off ${name}`, exact: true })).toBeVisible();
-  expect((await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
+  await expect.poll(async () => (await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
     amount: { numerator: 1, denominator: 32 }, unit: 'kg', status: 'needed', storeId, aisle: 'Spices'
   });
 });
