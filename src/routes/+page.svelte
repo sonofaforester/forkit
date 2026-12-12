@@ -631,7 +631,7 @@
     {:else if dialog === 'cook'}
       <CookMode recipes={cooking} activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} {close} />
     {:else if dialog === 'food-log'}
-      <FoodLog {view} startDay={focus} {dispatch} {close} />
+      <FoodLog {view} startDay={focus} {dispatch} {close} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
       <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div><ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · {entry.slot} · {entry.title}</li>{/each}</ul><button class="primary" onclick={async () => {
         try { await api('/api/shares', 'POST', { action: 'save-menu', workspace: view.workspaceId, token: shareToken }); shareToken = ''; await refresh(); dialog = 'plan-tools'; }

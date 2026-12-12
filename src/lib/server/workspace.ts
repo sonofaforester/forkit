@@ -69,6 +69,12 @@ export async function loadPlacements(db: Connection, workspaceId: string, start:
   return rows;
 }
 
+export async function loadFoodLog(db: Connection, workspaceId: string, user: string, start: string, end: string) {
+  const { rows } = await db.query<FoodLogEntry>(`select id,local_day::text as day,meal_slot as slot,label,nutrients from fork_it.food_log
+    where workspace_id=$1 and user_id=$2 and local_day between $3 and $4 order by local_day,meal_slot,id`, [workspaceId, user, start, end]);
+  return rows;
+}
+
 export async function loadWorkspace(db: Connection, workspace: Workspace, user: string, day?: string): Promise<WorkspaceView> {
   const list = await groceryList(db, workspace.id);
   const focus = day ?? localDay(new Date(), workspace.timeZone);
@@ -99,8 +105,7 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     where b.workspace_id=$1 group by b.id,b.recipe_id,b.revision_id,v.content,b.frozen_day,b.portions order by b.frozen_day,b.id`, [workspace.id]);
   const preferences = await loadPreferences(db, workspace.id);
   const placements = await loadPlacements(db, workspace.id, list.start, list.end);
-  const { rows: foodLog } = await db.query<FoodLogEntry>(`select id,local_day::text as day,meal_slot as slot,label,nutrients from fork_it.food_log
-    where workspace_id=$1 and user_id=$2 and local_day between $3 and $4 order by local_day,meal_slot,id`, [workspace.id, user, start, end]);
+  const foodLog = await loadFoodLog(db, workspace.id, user, start, end);
   const { rows: [goal] } = await db.query<{ nutrients: Nutrients }>('select nutrients from fork_it.nutrition_goals where workspace_id=$1 and user_id=$2', [workspace.id, user]);
   const { rows: kitchens } = await db.query<Kitchen>(`select w.id,w.name,m.role from fork_it.workspaces w join fork_it.workspace_members m on m.workspace_id=w.id
     where m.user_id=$1 order by (m.role='owner') desc,w.name`, [user]);

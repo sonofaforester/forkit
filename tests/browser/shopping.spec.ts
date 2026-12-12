@@ -862,6 +862,76 @@ test('copy week previews existing meals beyond the loaded calendar', async ({ pa
   expect(loadedSource.plan).toEqual(expect.arrayContaining([expect.objectContaining(original)]));
 });
 
+test('food log loads older dates, uses pinned meal nutrition, and keeps logged food private', async ({ page, browser }, testInfo) => {
+  await signIn(page, 'nutrition-owner@example.test');
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const kitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const day = addDays(kitchen.groceries.start, -90 - Math.floor(Date.now() / 100) % 3000);
+  const title = `Fennel beans ${marker}`;
+  const item = `Orange ${marker}`;
+  const slot = `Brunch ${marker}`;
+  const id = crypto.randomUUID();
+  const mealId = crypto.randomUUID();
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 2, denominator: 1 },
+    yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: '',
+    nutrition: { calories: 160, protein: 8, carbs: 22, fat: 4, source: 'Test recipe' }
+  };
+  const send = async (change: Change) => {
+    const result = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'meal-slot-add', name: slot });
+  await send({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: '' });
+  await send({ type: 'plan-add', id: mealId, day, slot, kind: 'recipe', recipeId: id, servings: { numerator: 3, denominator: 2 } });
+  await send({ type: 'food-log-add', id: crypto.randomUUID(), day, slot, label: item, nutrients: { calories: 125, protein: 1, carbs: 30, fat: 0 } });
+  const latest: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(latest.foodLog.some((entry) => entry.day === day)).toBe(false);
+  const revisionId = latest.recipes.find((recipe) => recipe.id === id)!.revisionId;
+  await send({ type: 'recipe-save', id, expectedRevision: revisionId, labels: [], personalNotes: '',
+    content: { ...content, nutrition: { calories: 400, protein: 24, carbs: 42, fat: 12, source: 'Updated library recipe' } } });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Food log', exact: true }).click();
+  const log = page.getByRole('dialog');
+  await log.getByLabel('Date', { exact: true }).fill(day);
+  const calories = log.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'Calories', exact: true }) }).getByRole('cell');
+  await expect(calories).toHaveText(['240 kcal', '125 kcal', '—']);
+  await log.getByRole('combobox', { name: 'Food source', exact: true }).selectOption(`plan:${mealId}`);
+  await expect(log.getByRole('combobox', { name: 'Mealtime', exact: true })).toHaveValue(slot);
+  const servings = log.getByLabel('Servings eaten', { exact: true });
+  await expect(servings).toHaveValue('1.5');
+  await servings.fill('0.5');
+  await log.getByRole('button', { name: 'Add to food log', exact: true }).click();
+  await expect(calories).toHaveText(['240 kcal', '205 kcal', '—']);
+
+  const path = `/api/food-log?${new URLSearchParams({ workspace: kitchen.workspaceId, day })}`;
+  const owner = JSON.parse((await requestOn(page, path)).text);
+  expect(owner.rows.find((entry: { label: string }) => entry.label === title)).toMatchObject({
+    day, slot, nutrients: { calories: 80, protein: 4, carbs: 11, fat: 2 }
+  });
+  const invite = await requestOn(page, '/api/households', 'POST', { action: 'invite', workspace: kitchen.workspaceId });
+  expect(invite.status).toBe(200);
+  const token = new URL(JSON.parse(invite.text).url).searchParams.get('join');
+  const other = await browser.newPage();
+  let member: string | undefined;
+  try {
+    await signIn(other, 'nutrition-viewer@example.test');
+    expect((await requestOn(other, path)).status).toBe(403);
+    const joined = await requestOn(other, '/api/households', 'POST', { action: 'accept', token });
+    expect(joined.status).toBe(200);
+    member = JSON.parse((await requestOn(other, '/api/session')).text).accountId;
+    const shared = await requestOn(other, path);
+    expect(shared.status).toBe(200);
+    expect(JSON.parse(shared.text)).toMatchObject({ rows: [], planned: { nutrients: { calories: 240 } } });
+  } finally {
+    if (member) await requestOn(page, '/api/households', 'POST', { action: 'remove-member', workspace: kitchen.workspaceId, member });
+    await other.close();
+  }
+  await log.getByRole('button', { name: `Remove ${title}`, exact: true }).click();
+  await expect(calories).toHaveText(['240 kcal', '125 kcal', '—']);
+});
+
 test('cook mode restores recipe progress and timer deadlines and releases a late wake lock', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const wake = { requested: 0, released: 0, resolve: () => {} };
