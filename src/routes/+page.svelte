@@ -1048,12 +1048,24 @@
 {/if}
 
 {#if dialog && view && account === view.accountId && !record?.needsSignIn}
-  <dialog bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
+  <dialog class:quick-dialog={dialog === 'range' || dialog === 'reset-list'} bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
     <header class="dialog-heading">
       <h2 id="active-dialog-title" tabindex="-1">{dialogTitle}</h2>
       <button class="icon-button" type="button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button>
     </header>
     {#key dialog}
+    {#if dialog === 'recipe-editor'}
+      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} recovered={recoveringRecipe} {importNotes} {message} categoryOptions={recipeCategoryOptions(view.recipes)} workspace={view.workspaceId} online={isOnline} canSave={canShop && !busy && !syncing} save={async (content, labels, personalNotes) => {
+        if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
+          message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
+        }
+        const recovered = recoveringRecipe;
+        const saved = await dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null,
+          revisionId: crypto.randomUUID(), ...(recovered && !editingRecipe ? { initiallyPrivate: true } : {}), content, labels, personalNotes });
+        if (saved && recovered) await clearRecipeDraft(recovered);
+        return saved;
+      }} {close} />
+    {:else}
     <div class="dialog-scroll">
     {#if dialog === 'recipe-history'}
       {#if libraryRecipe}
@@ -1089,17 +1101,6 @@
           if (shareToken === token) sharedMenuIssue = describe(cause);
         } finally { savingSharedMenu = false; }
       }}>{savingSharedMenu ? 'Saving menu…' : 'Save menu and recipes'}</button>
-    {:else if dialog === 'recipe-editor'}
-      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} recovered={recoveringRecipe} {importNotes} categoryOptions={recipeCategoryOptions(view.recipes)} workspace={view.workspaceId} online={isOnline} canSave={canShop && !busy && !syncing} save={async (content, labels, personalNotes) => {
-        if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
-          message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
-        }
-        const recovered = recoveringRecipe;
-        const saved = await dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null,
-          revisionId: crypto.randomUUID(), ...(recovered && !editingRecipe ? { initiallyPrivate: true } : {}), content, labels, personalNotes });
-        if (saved && recovered) await clearRecipeDraft(recovered);
-        return saved;
-      }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
       {@const totalMinutes = totalRecipeMinutes(selected)}
       {@const imageSource = selected.imageUrl}
@@ -1368,7 +1369,8 @@
       {/if}
     {/if}
     </div>
-    {/key}
     {#if message}<p class="notice dialog-status" role="status">{message}</p>{/if}
+    {/if}
+    {/key}
   </dialog>
 {/if}

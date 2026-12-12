@@ -89,7 +89,7 @@ In Groceries, choose **Select items**, select duplicate manual rows, and choose 
 
 ## Interaction and accessibility
 
-- Use a rounded dialog with an inset scroll area on desktop. On phones, use a full-screen view with a persistent title and Close button, one content scroll area, and form actions within reach. Group optional recipe fields under **Timing and yield** and **Notes and nutrition**.
+- Use a rounded dialog with the desktop scrollbar inset from its side and bottom edges. On phones, show short tasks such as **Shopping dates** and **Reset grocery list** in bottom sheets. Open recipe editing and other longer flows as full-screen views with the title and Close button above the content. Keep **Save recipe** and **Cancel** in a fixed footer while the form scrolls. On phones, start **Recipe details**, **Timing and yield**, and **Notes and nutrition** collapsed. The recipe name, servings, ingredients, and directions remain visible in the form.
 - Use semantic controls with a visible keyboard focus order, and provide button or menu equivalents for dragging and gestures. Announce sync failures and meaningful list updates through accessible status text. Use text and icons for checked, skipped, pending, and review states.
 - Preserve focus when lists update. Keep item names readable at larger iPhone text sizes and avoid horizontal scrolling in the agenda and grocery list. Support VoiceOver for recipe scaling, meal placement, and grocery check-off. Verify physical-device layouts in both Safari and standalone mode.
 - Keep labels close to the affected content. For date-range changes, make the new range obvious and preserve manual items. For stale checks, show **Still needed** or **Review change** where the issue occurs.

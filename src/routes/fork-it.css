@@ -186,7 +186,10 @@ dialog::backdrop { background: #17291fc2; }
 .dialog-heading h2 { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .dialog-heading h2:focus { outline: none; }
 .dialog-heading button { flex: none; min-width: 44px; min-height: 44px; }
-.dialog-scroll { min-height: 0; margin: 0 .35rem .35rem 0; padding: 1rem 1.05rem 1.25rem 1.25rem; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #a4aea0 transparent; }
+.dialog-scroll { min-height: 0; margin: .25rem .75rem .75rem; padding: .75rem .5rem; overflow: auto; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: #a4aea0 transparent; scroll-padding-block: .75rem; }
+.dialog-footer { flex: none; padding: .7rem 1.25rem; border-top: 1px solid var(--line); }
+.dialog-footer .notice { margin: 0 0 .6rem; }
+.dialog-footer .dialog-actions { margin: 0; }
 .dialog-status { flex: none; margin: 0 1.25rem .75rem; }
 .dialog-actions { justify-content: flex-end; margin-top: .25rem; }
 .editor-options { border: 1px solid var(--line); border-radius: 8px; padding: .65rem .8rem; }
@@ -232,13 +235,23 @@ dialog li { line-height: 1.65; }
   .dialog-heading {
     padding: max(.5rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) .5rem max(1rem, env(safe-area-inset-left));
   }
+  dialog.quick-dialog {
+    inset: auto 0 max(0px, calc(100dvh - var(--dialog-viewport-top, 0px) - var(--dialog-viewport-height, 100dvh)));
+    height: auto; max-height: var(--dialog-viewport-height, 100dvh);
+    border-radius: 20px 20px 0 0; box-shadow: 0 -8px 40px #121f1a3d;
+  }
   .dialog-heading h2 { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
   .dialog-scroll {
     flex: 1; margin: 0; padding: 1rem max(1rem, env(safe-area-inset-right)) max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
-    scrollbar-gutter: auto; scrollbar-width: auto; scroll-padding-block: 1rem 5.5rem;
+    scrollbar-gutter: auto; scrollbar-width: auto; scroll-padding-block: 1rem;
   }
   .dialog-status { margin: 0 1rem max(.5rem, env(safe-area-inset-bottom)); }
-  .dialog-scroll .dialog-actions {
+  .dialog-footer {
+    padding: .65rem max(1rem, env(safe-area-inset-right)) max(.65rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  }
+  .dialog-footer .primary { flex: 1; }
+  dialog:not(.quick-dialog) .dialog-scroll:has(.dialog-actions) { scroll-padding-bottom: 5.5rem; }
+  dialog:not(.quick-dialog) .dialog-scroll .dialog-actions {
     position: sticky; bottom: 0; z-index: 1; padding: .6rem 0; background: var(--paper); border-top: 1px solid var(--line);
   }
   .dialog-scroll :is(input, select, textarea) { font-size: 1rem; }

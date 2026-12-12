@@ -80,6 +80,51 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
   await check('Grocery list');
 });
 
+test('recipe editor keeps its actions visible and short phone tasks open as sheets', async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'New recipe' });
+  const title = dialog.getByRole('heading', { name: 'New recipe' });
+  const save = dialog.getByRole('button', { name: 'Save recipe' });
+  const scroller = dialog.locator('.dialog-scroll');
+  const bounds = (await dialog.boundingBox())!;
+  const content = (await scroller.boundingBox())!;
+  const phone = testInfo.project.name === 'iphone-webkit';
+  const viewport = await page.evaluate(() => window.visualViewport!.height);
+
+  if (phone) {
+    expect(bounds.height).toBeCloseTo(viewport, 0);
+    await expect(dialog.getByText('Recipe details', { exact: true })).toBeVisible();
+    await expect(dialog.getByLabel('Description')).toBeHidden();
+  } else {
+    expect(content.x - bounds.x).toBeGreaterThanOrEqual(10);
+    expect(bounds.x + bounds.width - content.x - content.width).toBeGreaterThanOrEqual(10);
+    expect(bounds.y + bounds.height - content.y - content.height).toBeGreaterThanOrEqual(10);
+  }
+
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await save.click();
+  await expect(dialog.getByLabel('Recipe name')).toBeFocused();
+  await openRecipeSection(dialog, 'Notes and nutrition');
+  await dialog.getByLabel('Personal notes').scrollIntoViewIfNeeded();
+  expect(await scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  await expect(title).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'Change dates', exact: true }).click();
+  const dates = page.getByRole('dialog', { name: 'Shopping dates' });
+  const sheet = (await dates.boundingBox())!;
+  if (phone) {
+    expect(sheet.height).toBeLessThan(viewport - 50);
+    expect(sheet.y + sheet.height).toBeCloseTo(viewport, 0);
+  }
+  await expect(dates.getByRole('button', { name: 'Update dates' })).toBeInViewport({ ratio: 1 });
+});
+
 test('Google sign-in handles cancel and retry, retains intended links, and uses the verified account', async ({ page, browser }) => {
   const emailPage = await browser.newPage();
   await signIn(emailPage);
@@ -817,6 +862,7 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('heading', { name: 'Choose a recipe to review' })).toBeVisible();
   await page.getByRole('button', { name: second, exact: true }).click();
   await expect(page.getByLabel('Recipe name')).toHaveValue(second);
+  await openRecipeSection(page, 'Recipe details');
   await expect(page.getByLabel('Source link')).toHaveValue(source);
   await expect(page.getByRole('list', { name: 'Fields to review' })).toContainText('Ingredients could not be read.');
   await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
@@ -831,6 +877,7 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByText(/This site is not supported for automatic import/)).toBeVisible();
   await expect(page.getByLabel('Recipe link')).toHaveValue(unsupported);
   await page.getByRole('button', { name: 'Add by hand' }).click();
+  await openRecipeSection(page, 'Recipe details');
   await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('heading', { name: first, exact: true })).toHaveCount(0);
@@ -841,6 +888,7 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await page.getByLabel('Recipe file').setInputFiles({ name: 'saved-recipe.html', mimeType: 'text/html',
     buffer: Buffer.from(`<script type="application/ld+json">${JSON.stringify(savedPage)}</script>`) });
   await expect(page.getByLabel('Recipe name')).toHaveValue(first);
+  await openRecipeSection(page, 'Recipe details');
   await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await expect(page.getByLabel('Photo address')).toHaveValue('https://example.test/photos/soup.png');
   await openRecipeSection(page, 'Timing and yield');
@@ -932,6 +980,7 @@ test('the desktop clipper reviews markup from an open page without fetching the 
     await expect(clipped.getByRole('heading', { name: 'Choose a recipe to review' })).toBeVisible();
     await clipped.getByRole('button', { name: 'Lemon chickpeas' }).click();
     await expect(clipped.getByLabel('Recipe name')).toHaveValue('Lemon chickpeas');
+    await openRecipeSection(clipped, 'Recipe details');
     await expect(clipped.getByLabel('Source link')).toHaveValue(sourceUrl);
     await expect(clipped.getByLabel('Photo address')).toHaveValue('https://example.test/chickpeas.jpg');
     await expect(clipped.getByLabel('Ingredients', { exact: true })).toHaveValue('1 cup chickpeas');
@@ -978,6 +1027,7 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
     await expect(mirroredRating).toHaveValue('5');
 
     await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await openRecipeSection(page, 'Recipe details');
     await page.getByLabel('Description').fill('Serve warm with yogurt.');
     await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -1875,6 +1925,7 @@ test('offline recipe revisions can be scheduled and conflicted text stays availa
     await context.setOffline(true);
     await recipes();
     await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+    await openRecipeSection(dialog, 'Recipe details');
     await expect(dialog.getByLabel('Upload photo')).toBeDisabled();
     await dialog.getByLabel('Recipe name').fill(createdTitle);
     await dialog.getByLabel('Servings').fill('2');
@@ -1896,6 +1947,7 @@ test('offline recipe revisions can be scheduled and conflicted text stays availa
     await dialog.getByLabel('Ingredients').fill(`1 cup ${chives}`);
     await openRecipeSection(dialog, 'Notes and nutrition');
     await dialog.getByLabel('Personal notes').fill(note);
+    await openRecipeSection(dialog, 'Recipe details');
     await dialog.getByLabel('Labels', { exact: true }).fill('Toast ideas');
     await save();
     await open(draftedTitle);
@@ -1927,6 +1979,7 @@ test('offline recipe revisions can be scheduled and conflicted text stays availa
     await recipes();
     await page.getByRole('button', { name: `Review draft for ${draftedTitle}`, exact: true }).click();
     await expect(dialog.getByLabel('Recipe name')).toHaveValue(draftedTitle);
+    await openRecipeSection(dialog, 'Recipe details');
     await expect(dialog.getByLabel('Labels', { exact: true })).toHaveValue('Toast ideas');
     await openRecipeSection(dialog, 'Notes and nutrition');
     await expect(dialog.getByLabel('Personal notes')).toHaveValue(note);

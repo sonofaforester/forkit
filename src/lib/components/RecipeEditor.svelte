@@ -9,8 +9,8 @@
   import { maxPrepDays } from '$lib/domain/prep-reminders';
   import { parseQuantity } from '$lib/domain/quantities';
 
-  let { recipe, initial, recovered, importNotes = [], categoryOptions, workspace, online, canSave, save, close }: {
-    recipe?: Recipe; initial?: RecipeContent; recovered?: { labels: string[]; personalNotes: string }; importNotes?: string[];
+  let { recipe, initial, recovered, importNotes = [], message = '', categoryOptions, workspace, online, canSave, save, close }: {
+    recipe?: Recipe; initial?: RecipeContent; recovered?: { labels: string[]; personalNotes: string }; importNotes?: string[]; message?: string;
     categoryOptions: CategoryOptions; workspace: string; online: boolean; canSave: boolean; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void;
   } = $props();
   const start = () => initial ?? recipe;
@@ -80,18 +80,24 @@
   }
 </script>
 
-<form class="stack" onsubmit={submit} oninvalidcapture={revealInvalid}>
+<div class="dialog-scroll">
+<form id="recipe-editor-form" class="stack" onsubmit={submit} oninvalidcapture={revealInvalid}>
   {#if importNotes.length}
     <ul class="notice" aria-label="Fields to review">{#each importNotes as note}<li>{note}</li>{/each}</ul>
   {/if}
   <label>Recipe name<input bind:value={title} required maxlength="250" placeholder="Lemon and white bean salad" /></label>
-  <label>Description<textarea bind:value={description} rows="2" maxlength="8000"></textarea></label>
   <label>Servings<input bind:value={servings} placeholder="4" /></label>
   <div><label>Ingredients<textarea bind:value={ingredients} rows="5" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
   <label>Directions<textarea bind:value={steps} rows="5" placeholder="One step per line"></textarea></label>
-  <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo address<input type="text" inputmode="url" bind:value={imageUrl} placeholder="https://…" /></label></div>
-  <label>Upload photo<input type="file" accept="image/*" disabled={!online || uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{:else if !online}<small>Reconnect to upload a photo.</small>{/if}
-  <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
+  <details class="editor-options" open={!compact}>
+    <summary>Recipe details</summary>
+    <div class="stack">
+      <label>Description<textarea bind:value={description} rows="2" maxlength="8000"></textarea></label>
+      <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo address<input type="text" inputmode="url" bind:value={imageUrl} placeholder="https://…" /></label></div>
+      <label>Upload photo<input type="file" accept="image/*" disabled={!online || uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{:else if !online}<small>Reconnect to upload a photo.</small>{/if}
+      <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
+    </div>
+  </details>
   <details class="editor-options" open={!!start()?.categories && !compact}>
     <summary>Recipe categories</summary>
     <div class="form-grid">
@@ -136,6 +142,13 @@
       {/if}
     </div>
   </details>
-  {#if issue}<p class="notice" role="alert">{issue}</p>{/if}
-  <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={!canSave || busy || uploading}>{busy ? 'Saving…' : 'Save recipe'}</button></div>
 </form>
+</div>
+<footer class="dialog-footer">
+  {#if issue}<p class="notice" role="alert">{issue}</p>{/if}
+  {#if message}<p class="notice" role="status">{message}</p>{/if}
+  <div class="dialog-actions">
+    <button type="button" class="secondary" onclick={close}>Cancel</button>
+    <button type="submit" form="recipe-editor-form" class="primary" disabled={!canSave || busy || uploading}>{busy ? 'Saving…' : 'Save recipe'}</button>
+  </div>
+</footer>
