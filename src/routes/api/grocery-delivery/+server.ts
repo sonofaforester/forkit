@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:workers';
-import { groceryStatus } from '$lib/domain/groceries';
 import { groceryRows } from '$lib/domain/model';
 import { transaction } from '$lib/server/database';
+import { instacartLineItems } from '$lib/server/instacart';
 import { findWorkspace, loadWorkspace } from '$lib/server/workspace';
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
@@ -17,20 +17,13 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (!input.success) error(400, 'Reload the grocery list and try again.');
   const view = await transaction(async (db) => loadWorkspace(db, await findWorkspace(db, user.id, undefined, input.data.workspace), user.id));
   if (view.groceries.revision !== input.data.revision) error(409, 'Your grocery list changed. Reload it before creating a delivery link.');
-  const items = groceryRows(view).flatMap((row) => {
-    const state = groceryStatus(row, view.groceries.generatedState[row.key]);
-    return state.status === 'checked' || state.status === 'skipped' ? [] : [{ name: row.name, amount: state.remaining, unit: row.unit }];
-  });
-  items.push(...view.groceries.manual.filter((row) => row.status === 'needed').map(({ name, amount, unit }) => ({ name, amount, unit })));
-  if (!items.length) error(400, 'There are no unchecked items to send.');
-  if (items.length > 100) error(400, 'Choose a shorter shopping date range before sending more than 100 items.');
-  const supportedUnits = new Set(['tsp', 'tbsp', 'cup', 'ml', 'l', 'g', 'kg']);
-  const line_items = items.map(({ name, amount, unit }) => ({ name,
-    ...(amount && amount.numerator > 0 && supportedUnits.has(unit) ? { line_item_measurements: [{ quantity: amount.numerator / amount.denominator, unit }] } : {}) }));
+  const lineItems = instacartLineItems(groceryRows(view), view.groceries);
+  if (!lineItems.length) error(400, 'There are no unchecked items to send.');
+  if (lineItems.length > 100) error(400, 'Choose a shorter shopping date range before sending more than 100 items.');
   const response = await fetch('https://connect.instacart.com/idp/v1/products/products_link', {
     method: 'POST', redirect: 'error', signal: AbortSignal.timeout(7_000),
     headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title: 'Fork It groceries', link_type: 'shopping_list', expires_in: 1, line_items })
+    body: JSON.stringify({ title: 'Fork It groceries', link_type: 'shopping_list', expires_in: 1, line_items: lineItems })
   }).catch(() => null);
   if (!response?.ok) error(502, 'Instacart could not create the shopping list. Try sharing the list instead.');
   const data = z.object({ products_link_url: z.url({ protocol: /^https$/, hostname: /^(?:[a-z0-9-]+\.)?instacart\.com$/ }) }).safeParse(await response.json().catch(() => null));
