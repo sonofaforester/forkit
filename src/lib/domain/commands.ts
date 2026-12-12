@@ -32,6 +32,7 @@ export const recipeContent = z.object({
 export const commandSchema = z.object({
   operationId: id,
   workspaceId: id.optional(),
+  after: z.array(id).optional(),
   change: z.discriminatedUnion('type', [
     z.object({ type: z.literal('unit-display'), metric: z.boolean() }),
     z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: recipeLabels, personalNotes: text,
@@ -43,8 +44,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), maximumMinutes: z.number().int().min(0).max(20_160).optional(), sort: z.enum(recipeSorts).optional() }) }),
     z.object({ type: z.literal('search-remove'), id }),
     z.object({ type: z.literal('meal-slot-add'), name: slot }),
-    z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
-    z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional() }),
+    z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), recipeRevisionId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
+    z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional(), recipeRevisionId: id.optional() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
     z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),

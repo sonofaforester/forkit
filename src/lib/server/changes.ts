@@ -11,10 +11,10 @@ const applied: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const changed = review('This item changed on another device. Reload it and try again.');
 
-async function currentRecipe(db: Connection, ws: string, id: string, privateActor?: string) {
+async function currentRecipe(db: Connection, ws: string, id: string, privateActor?: string, revisionId?: string) {
   const { rows: [recipe] } = await db.query<{ id: string; content: RecipeContent }>(`select v.id, v.content
-    from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, r.current_revision_id)
-    where r.workspace_id = $1 and r.id = $2 and r.archived_at is null and (r.private_to is null or r.private_to=$3)`, [ws, id, privateActor ?? null]);
+    from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, coalesce($4::uuid,r.current_revision_id))
+    where r.workspace_id = $1 and r.id = $2 and r.archived_at is null and (r.private_to is null or r.private_to=$3)`, [ws, id, privateActor ?? null, revisionId ?? null]);
   return recipe;
 }
 
@@ -148,7 +148,8 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'plan-add': {
-      const recipe = change.recipeId && (change.kind === 'recipe' || change.kind === 'leftover') ? await currentRecipe(db, ws, change.recipeId) : null;
+      const recipe = change.recipeId && (change.kind === 'recipe' || change.kind === 'leftover')
+        ? await currentRecipe(db, ws, change.recipeId, undefined, change.recipeRevisionId) : null;
       if (['recipe', 'leftover'].includes(change.kind) && !recipe) return review('Choose an available recipe first.');
       if (change.kind === 'recipe' && change.servings && !recipe?.content.servings) return review('Save the original servings on the recipe before scaling this meal.');
       const title = recipe?.content.title ?? change.title;
@@ -169,7 +170,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (!entry) return changed;
       if (entry.linked_reminder) return review('To change this thaw reminder, move its scheduled freezer meal.');
       if (entry.kind === 'frozen' && (entry.completed || (entry.frozen_day && change.day < entry.frozen_day))) return review('Choose a date on or after the batch day for an upcoming frozen meal.');
-      const latest = entry.recipe_id && change.useLatestRecipe ? await currentRecipe(db, ws, entry.recipe_id) : null;
+      const latest = entry.recipe_id && change.useLatestRecipe ? await currentRecipe(db, ws, entry.recipe_id, undefined, change.recipeRevisionId) : null;
       if (change.useLatestRecipe && !latest) return review('The original recipe is unavailable.');
       const servings = entry.kind === 'recipe' ? (change.servings === undefined ? entry.servings : change.servings) : entry.kind === 'frozen' ? entry.servings : null;
       if (entry.kind === 'recipe' && servings && !(latest?.content ?? entry.content)?.servings) return review('Save the original servings on the recipe before scaling this meal.');
@@ -322,11 +323,17 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
 
 export async function applyCommand(db: Connection, ws: string, actor: string, command: Command): Promise<CommandResult> {
   const list = await groceryList(db, ws, true);
-  const bytes = new TextEncoder().encode(JSON.stringify(command.change));
+  const after = [...new Set(command.after)].sort();
+  const payload = after.length ? { change: command.change, after } : command.change;
+  const bytes = new TextEncoder().encode(JSON.stringify(payload));
   const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('');
   const { rows: [previous] } = await db.query<{ fingerprint: string; actor_id: string; result: CommandResult }>(`select fingerprint,actor_id,result from fork_it.processed_operations where workspace_id=$1 and operation_id=$2`, [ws, command.operationId]);
   if (previous) return previous.fingerprint === fingerprint && previous.actor_id === actor ? previous.result : review('That edit identifier has already been used.');
-  const result = await applyChange(db, ws, actor, list, command.change);
+  const prior = after.length ? await db.query(`select operation_id from fork_it.processed_operations
+    where workspace_id=$1 and actor_id=$2 and operation_id=any($3::uuid[]) and result->>'status'='applied'`, [ws, actor, after]) : undefined;
+  const result = prior && prior.rowCount !== after.length
+    ? review('An earlier offline edit could not sync. Review the current plan and grocery list.')
+    : await applyChange(db, ws, actor, list, command.change);
   await db.query('insert into fork_it.processed_operations(workspace_id, operation_id, actor_id, fingerprint, result) values($1,$2,$3,$4,$5)', [ws, command.operationId, actor, fingerprint, result]);
   if (result.status === 'applied' && command.change.type !== 'unit-display') {
     await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [ws]);

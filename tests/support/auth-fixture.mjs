@@ -13,7 +13,8 @@ const users = [
   { id: '79577dad-d7a4-4dbc-bb71-0bee92f4af25', email: 'csv-source@example.test' },
   { id: 'e147589c-16fa-4d44-9718-f1544977051e', email: 'csv-target@example.test' },
   { id: '8386cb2d-9d0c-44df-a3b8-5fba4c420315', email: 'nutrition-owner@example.test' },
-  { id: 'a247f22a-e2fd-43d8-8e9e-b7c1de1d910e', email: 'nutrition-viewer@example.test' }
+  { id: 'a247f22a-e2fd-43d8-8e9e-b7c1de1d910e', email: 'nutrition-viewer@example.test' },
+  { id: 'e9fd0d41-3287-46f6-94cc-bda8a1246f94', email: 'offline-planner@example.test' }
 ].map((user) => ({ ...user, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }));
 const oauthCodes = new Map();
 const recoveryLinks = new Map();

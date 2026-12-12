@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
-  import { applyOffline, isOfflineChange } from '$lib/client/optimistic';
+  import { applyOffline, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { downloadCsv } from '$lib/client/csv';
@@ -30,7 +30,7 @@
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, displayDay, localDay, weekStart } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
-  import { formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
@@ -111,8 +111,11 @@
   const view = $derived(optimisticView(record));
   const metricUnits = $derived(view?.metricUnits ?? false);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
+  const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
+  const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
+  const editLibraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === editRecipeId && !recipe.onlyMe));
   const selected = $derived(recipeMeal?.recipe ?? libraryRecipe);
   const requestedServings = $derived(parseQuantity(scaleText));
   const previewServings = $derived(selected?.servings && requestedServings && requestedServings.numerator > 0 ? requestedServings : selected?.servings);
@@ -157,7 +160,7 @@
     close();
   }
 
-  async function refresh() {
+  async function refresh(onRejected?: (operationId: string) => void) {
     if (syncing) return;
     syncing = true;
     const stamp = sessionTabs?.current() ?? '';
@@ -197,10 +200,14 @@
         try {
           const result = await sendCommand(command, session.accountId);
           if (!isCurrent()) return;
-          if (result.status === 'review') message = result.message ?? 'A pending edit needs review.';
+          if (result.status === 'review') {
+            onRejected?.(command.operationId);
+            message = result.message ?? 'A pending edit needs review.';
+          }
         } catch (cause) {
           if (!isCurrent()) return;
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
+          onRejected?.(command.operationId);
           message = describe(cause);
         }
         settled.add(command.operationId);
@@ -311,7 +318,7 @@
       try {
         const pending = await updateOffline((saved) => saved?.pending.length ? saved : null);
         if (pending) {
-          if (!window.confirm('This device has unsynced shopping changes. Clear them and sign out?')) return;
+          if (!window.confirm('This device has unsynced changes. Clear them and sign out?')) return;
           await persist(null);
         } else record = null;
       }
@@ -353,17 +360,19 @@
     const sessionStamp = sessionTabs?.current() ?? '';
     if ((record.sessionStamp ?? '') !== sessionStamp) return false;
     const command: Command = { operationId, workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
+    const offlineChange = !!view && isOfflineChange(view, change);
     message = '';
     busy = true;
     try {
-      if (canStoreOffline && isOfflineChange(change)) {
+      if (canStoreOffline && offlineChange) {
         const owner = record.view.accountId;
         const workspace = record.view.workspaceId;
         try {
           const queued = await updateOffline((stored) => {
             if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace
               || (sessionTabs?.current() ?? '') !== sessionStamp || (stored.sessionStamp ?? '') !== sessionStamp) return stored;
-            return { ...stored, pending: [...stored.pending, command] };
+            const after = pendingDependencies(stored.view, stored.pending, command.change);
+            return { ...stored, pending: [...stored.pending, after.length ? { ...command, after } : command] };
           });
           if (!queued?.pending.some((item) => item.operationId === command.operationId)) {
             message = 'This device changed accounts or kitchens. Reload before editing.';
@@ -375,11 +384,12 @@
           message = isOnline ? 'Offline storage is unavailable. Try the edit again while online.' : 'Reconnect to make this change.';
           return false;
         }
-        if (isOnline) await refresh();
-        return true;
+        let accepted = true;
+        if (isOnline) await refresh((rejected) => { if (rejected === operationId) accepted = false; });
+        return accepted;
       }
       if (!isOnline) { message = 'Reconnect to make this change.'; return false; }
-      if (isOfflineChange(change) && !canStoreOffline && record.pending.length) { message = 'Sync pending grocery edits before changing the list.'; return false; }
+      if (offlineChange && !canStoreOffline && record.pending.length) { message = 'Sync pending edits before making another change.'; return false; }
       const result = await sendCommand(command, record.view.accountId);
       if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
       await refresh();
@@ -476,14 +486,14 @@
   }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
-    editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes[0]?.id ?? '';
+    editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes.find((item) => !item.onlyMe)?.id ?? '';
     servings = recipe ? scaleText : ''; dialog = 'add-plan';
   }
 
   function updatePlan(entry: PlanEntry) {
     editEntry = entry; editDay = entry.day; editSlot = entry.slot; useLatest = false;
     entryTitle = entry.title;
-    servings = entry.kind === 'recipe' && entry.servings ? formatQuantity(entry.servings) : '';
+    servings = entry.kind === 'recipe' && entry.servings ? formatExactQuantity(entry.servings) : '';
     dialog = 'edit-plan';
   }
 
@@ -504,13 +514,24 @@
 
   async function savePlan(event: SubmitEvent) {
     event.preventDefault();
+    if (!canSavePlan) return;
     const amount = servings.trim() ? parseQuantity(servings) : null;
     if (servings.trim() && (!amount || amount.numerator < 1)) { message = 'Enter a positive serving quantity.'; return; }
+    const chosen = dialog === 'edit-plan' ? editLibraryRecipe : view?.recipes.find((recipe) => recipe.id === chooseRecipe && !recipe.onlyMe);
+    if ((dialog === 'add-plan' && (editKind === 'recipe' || editKind === 'leftover')) || (dialog === 'edit-plan' && useLatest)) {
+      if (!chosen) { message = 'Choose an available recipe first.'; return; }
+    }
+    const baseRecipe = dialog === 'edit-plan' && editEntry && 'recipe' in editEntry && !useLatest ? editEntry.recipe : chosen;
+    if ((dialog === 'edit-plan' ? editEntry?.kind === 'recipe' : editKind === 'recipe') && amount && !baseRecipe?.servings) {
+      message = 'Save the original servings on the recipe before scaling this meal.';
+      return;
+    }
     const change: Change = dialog === 'edit-plan' && editEntry
       ? { type: 'plan-edit', id: editEntry.id, day: editDay, slot: editSlot, expectedVersion: editEntry.version, servings: amount, useLatestRecipe: useLatest,
+          ...(useLatest ? { recipeRevisionId: chosen?.revisionId } : {}),
           ...(editEntry.kind === 'note' || editEntry.kind === 'ingredient' ? { title: entryTitle } : {}) }
       : { type: 'plan-add', id: crypto.randomUUID(), day: editDay, slot: editSlot, kind: editKind,
-          ...(['recipe', 'leftover'].includes(editKind) ? { recipeId: chooseRecipe || undefined } : { title: entryTitle }),
+          ...(['recipe', 'leftover'].includes(editKind) ? { recipeId: chosen?.id, recipeRevisionId: chosen?.revisionId } : { title: entryTitle }),
           ...(editKind === 'recipe' ? { servings: amount } : {}) };
     if (await dispatch(change)) close();
   }
@@ -650,7 +671,7 @@
   }
 
   async function acceptHousehold() {
-    if (!joinToken || record?.pending.length) { message = 'Sync pending shopping changes before joining another kitchen.'; return; }
+    if (!joinToken || record?.pending.length) { message = 'Sync pending changes before joining another kitchen.'; return; }
     try {
       const result = await api<{ workspace: string }>('/api/households', 'POST', { action: 'accept', token: joinToken });
       joinToken = '';
@@ -697,7 +718,7 @@
     <aside class="navigation"><div class="brand"><ForkKnife size={29} /> <strong>Fork It</strong></div><nav aria-label="Main navigation">{#each tabItems as item (item.id)}<button class:active={panel === item.id} aria-current={panel === item.id ? 'page' : undefined} onclick={() => panel = item.id}><item.Icon size={21} /><span>{item.label}</span></button>{/each}</nav><button class="settings-link" onclick={() => dialog = 'settings'}><PanelTop size={20} /><span>Settings</span></button></aside>
     <main class="workspace" id="main-content">
       <div class="app-bar"><span class="mobile-brand"><ForkKnife size={18} /> Fork It</span><span class="connection">{#if view && (!isOnline || record?.pending.length)}<CloudOff size={16} /> {record?.pending.length ? `${record.pending.length} pending` : 'Offline'}{:else}<Wifi size={16} /> Synced{/if}</span></div>
-      {#if !canStoreOffline}<div class="notice app-message" role="status">Offline storage is unavailable on this device. {#if record?.pending.length}Pending edits will sync when storage is available again.{:else}Stay online to edit the grocery list.{/if}</div>{/if}
+      {#if !canStoreOffline}<div class="notice app-message" role="status">Offline storage is unavailable on this device. {#if record?.pending.length}Pending edits will sync when storage is available again.{:else}Stay online to make changes.{/if}</div>{/if}
       {#if joinToken}<div class="notice app-message"><span>You have a kitchen invitation.</span><button class="primary" disabled={!isOnline} onclick={acceptHousehold}>Accept invitation</button><button class="icon-button" aria-label="Dismiss invitation" onclick={() => joinToken = ''}><X size={17} /></button></div>{/if}
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
@@ -768,7 +789,7 @@
         const input = event.currentTarget;
         if (libraryRecipe && !await dispatch({ type: 'recipe-rate', id: libraryRecipe.id, rating: Number(input.value) || null })) input.value = String(libraryRecipe?.rating ?? 0);
       }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if libraryRecipe.lastPlanned}<p>Last planned {libraryRecipe.lastPlanned}</p>{/if}</div>
-      <div class="controls"><button class="primary" disabled={!isOnline || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <div class="controls"><button class="primary" disabled={!canShop || busy || syncing || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
       <label class="check-label"><input type="checkbox" checked={!!libraryRecipe.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
         if (libraryRecipe && !await dispatch({ type: 'recipe-privacy', id: libraryRecipe.id, onlyMe: input.checked })) input.checked = !!libraryRecipe?.onlyMe;
@@ -795,11 +816,12 @@
             <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openPlannedRecipe(editEntry); }}>View recipe</button>
             <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>
           {/if}
-          <button class="secondary" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
+          <button class="secondary" disabled={busy || syncing || !canSavePlan} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
         </div>{/if}
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
           <p>This reminder moves with the scheduled freezer meal.</p>
         {:else}
+        {#if !isOnline && dialog === 'edit-plan' && editEntry?.kind === 'frozen'}<p>Reconnect to change this freezer meal.</p>{/if}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
             {#if ['recipe', 'leftover'].includes(editKind)}<label>Recipe<select bind:value={chooseRecipe} required><option value="">Choose a recipe</option>{#each view.recipes.filter((recipe) => !recipe.onlyMe) as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label>{:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
@@ -807,8 +829,8 @@
           <div class="form-grid"><label>Date<input type="date" bind:value={editDay} required /></label><label>Mealtime<select bind:value={editSlot}>{#each view.mealSlots ?? slots as slot}<option>{slot}</option>{/each}</select></label></div>
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'note' || editEntry?.kind === 'ingredient')}<label>{editEntry.kind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {#if dialog === 'add-plan' ? editKind === 'recipe' : editEntry?.kind === 'recipe'}<label>Servings<input bind:value={servings} placeholder="Recipe yield" /></label>{/if}
-          {#if dialog === 'edit-plan' && (editEntry?.kind === 'recipe' || editEntry?.kind === 'leftover')}<label class="check-label"><input type="checkbox" bind:checked={useLatest} /> Use the latest saved recipe version</label>{/if}
-          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !isOnline} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !isOnline}>Save</button></div>
+          {#if dialog === 'edit-plan' && (editEntry?.kind === 'recipe' || editEntry?.kind === 'leftover')}<label class="check-label touch-check"><input type="checkbox" bind:checked={useLatest} disabled={!editLibraryRecipe} /> {isOnline ? 'Use the latest saved recipe version' : 'Use the latest recipe version saved on this device'}</label>{/if}
+          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !canSavePlan} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !canSavePlan}>Save</button></div>
         </form>
         {/if}
       {:else if dialog === 'paste'}

@@ -742,6 +742,104 @@ test('grocery sharing, print and offline exports keep aisles and remaining quant
   await downloadPdf(page, page.getByRole('main'), 'fork-it-groceries.pdf');
 });
 
+test('offline planner keeps the chosen recipe version and rejects edits based on a conflicting plan', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const id = crypto.randomUUID();
+  const marker = id.slice(0, 8);
+  const day = localDay();
+  const tomorrow = addDays(day, 1);
+  const title = `Lime chickpeas ${marker}`;
+  const chickpeas = `chickpeas ${marker}`;
+  const rice = `rice ${marker}`;
+  const note = `Old lunch note ${marker}`;
+  const manual = `napkins ${marker}`;
+  const riceId = crypto.randomUUID();
+  const noteId = crypto.randomUUID();
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '',
+    prepMinutes: 5, cookMinutes: null, prepNotes: '', steps: ['Toss with lime.'],
+    ingredients: [{ id: crypto.randomUUID(), original: `2 cups ${chickpeas}`, name: chickpeas, section: '', amount: { numerator: 2, denominator: 1 }, unit: 'cup' }]
+  };
+  const send = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'list-range', start: day, end: tomorrow });
+  await send({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: '' });
+  await send({ type: 'plan-add', id: riceId, day, slot: 'Dinner', kind: 'ingredient', title: `2 cups ${rice}` });
+  await send({ type: 'plan-add', id: noteId, day, slot: 'Lunch', kind: 'note', title: note });
+  const revision = (await load()).recipes.find((recipe) => recipe.id === id)!.revisionId;
+  const dialog = page.getByRole('dialog');
+  const save = () => dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const meal = (name: string) => page.locator('.plan-entry').filter({ hasText: name });
+  const groceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const row = (name: string) => page.locator('.grocery-row').filter({ hasText: name });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const desktop = await browser.newPage();
+  try {
+    await signIn(desktop, email);
+    await context.setOffline(true);
+    await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Recipe', exact: true }).selectOption(id);
+    await dialog.getByLabel('Servings').fill('2');
+    await save();
+    await expect(meal(title)).toContainText('Serves 2');
+    await meal(title).click();
+    await dialog.getByLabel('Date').fill(tomorrow);
+    await dialog.getByLabel('Servings').fill('6');
+    await save();
+    // The same planned playbook applies when tomorrow starts the following week.
+    if (weekStart(day) !== weekStart(tomorrow)) await page.getByRole('button', { name: 'Next week', exact: true }).click();
+    await meal(title).click();
+    await dialog.getByRole('button', { name: 'Mark as done', exact: true }).click();
+    await expect(meal(title)).toContainText('Done · Serves 6');
+    if (weekStart(day) !== weekStart(tomorrow)) await page.getByRole('button', { name: 'Previous week', exact: true }).click();
+    await meal(note).click();
+    await dialog.getByRole('button', { name: 'Remove meal', exact: true }).click();
+    await expect(meal(note)).toHaveCount(0);
+    for (const amount of [3, 4]) {
+      await meal(rice).click();
+      await dialog.getByLabel('Ingredient', { exact: true }).fill(`${amount} cups ${rice}`);
+      await save();
+      await expect(meal(rice)).toContainText(`${amount} cups`);
+    }
+    await groceries();
+    await expect(row(chickpeas)).toContainText('3 cup');
+    for (const name of [chickpeas, rice]) {
+      await row(name).getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+      await expect(row(name).getByRole('button', { name: `Uncheck ${name}`, exact: true })).toBeVisible();
+    }
+    await page.getByLabel('Add grocery item', { exact: true }).fill(manual);
+    await page.getByRole('button', { name: 'Add item', exact: true }).click();
+    await expect(page.getByText('9 pending', { exact: true })).toBeVisible();
+
+    await page.reload();
+    await expect(page.getByText('9 pending', { exact: true })).toBeVisible();
+    await expect(meal(note)).toHaveCount(0);
+    await groceries();
+    await expect(row(chickpeas).getByRole('button', { name: `Uncheck ${chickpeas}`, exact: true })).toBeVisible();
+    await send({ type: 'recipe-save', id, expectedRevision: revision, content: { ...content, title: `Updated ${title}` }, labels: [], personalNotes: '' }, desktop);
+    await send({ type: 'plan-edit', id: riceId, day, slot: 'Dinner', expectedVersion: 0, title: `5 cups ${rice}` }, desktop);
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    await expect(page.getByText('An earlier offline edit could not sync. Review the current plan and grocery list.')).toBeVisible();
+    const current = await load(desktop);
+    const added = current.plan.filter((entry) => entry.title === title);
+    expect(added).toEqual([expect.objectContaining({ day: tomorrow, completed: true, version: 2, revisionId: revision, servings: { numerator: 6, denominator: 1 } })]);
+    expect(current.plan.some((entry) => entry.id === noteId)).toBe(false);
+    expect(current.plan.find((entry) => entry.id === riceId)).toMatchObject({ title: `5 cups ${rice}`, version: 1 });
+    const checked = groceryRows(current).find((entry) => entry.name === chickpeas)!;
+    const conflicted = groceryRows(current).find((entry) => entry.name === rice)!;
+    expect(current.groceries.generatedState[checked.key].covered).toEqual({ numerator: 144, denominator: 1 });
+    expect(current.groceries.generatedState[conflicted.key]).toBeUndefined();
+    expect(current.groceries.manual.filter((entry) => entry.name === manual)).toHaveLength(1);
+  } finally { await desktop.close(); }
+});
+
 test('store filters and item search work offline with check-off and scoped exports', async ({ page, context }) => {
   await signIn(page);
   const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
@@ -1075,7 +1173,7 @@ test('sign-out warns about another tab’s queued groceries and locks its offlin
     const cancel = page.waitForEvent('dialog');
     const requestSignOut = signOut.click();
     const warning = await cancel;
-    expect(warning.message()).toContain('unsynced shopping changes');
+    expect(warning.message()).toContain('unsynced changes');
     await warning.dismiss();
     await requestSignOut;
     await expect(secondary.getByText(marker, { exact: true })).toBeVisible();
