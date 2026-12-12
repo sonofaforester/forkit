@@ -25,6 +25,7 @@
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
     "@tesseract.js-data/eng": "1.0.0",
     "@types/node": "^22.20.8",
+    "@types/pdfmake": "0.3.6",
     "@types/pg": "^8.23.1",
     "cf": "^1.1.0",
     "svelte": "^5.60.2",
@@ -37,6 +38,7 @@
     "@lucide/svelte": "^1.90.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
+    "pdfmake": "0.3.16",
     "pg": "^8.23.1",
     "tesseract.js": "^7.0.0",
     "zod": "^4.6.7"

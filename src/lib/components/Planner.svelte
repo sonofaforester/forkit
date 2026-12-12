@@ -15,6 +15,7 @@
   const count = $derived(view.plan.filter((entry) => entry.day >= start && entry.day <= dates[6] && entry.kind === 'recipe').length);
   let mode: 'week' | 'month' | 'history' = $state('week');
   let query = $state('');
+  let printDocument: HTMLElement | undefined = $state();
   let remoteRows: PlanEntry[] | null = $state(null);
   let searchStatus = $state('');
   const monthStart = $derived(`${day.slice(0, 7)}-01`);
@@ -78,7 +79,7 @@
   <button class="secondary small" aria-pressed={mode === 'month'} onclick={() => mode = 'month'}>Month</button>
   <button class="secondary small" aria-pressed={mode === 'history'} onclick={() => mode = 'history'}>History</button>
   <button class="secondary small" onclick={nutrition}>Food log</button>
-  {#if mode !== 'history'}<PrintButton label="Print plan" />{/if}
+  {#if mode !== 'history'}<PrintButton label="Print plan" getSource={() => printDocument} filename="fork-it-meal-plan.pdf" />{/if}
 </div>
 
 {#if mode === 'week'}
@@ -114,7 +115,7 @@
 {/if}
 
 {#if mode !== 'history'}
-  <section class="print-document planner-print" aria-label="Printable meal plan">
+  <section class="print-document planner-print" aria-label="Printable meal plan" bind:this={printDocument}>
     <h1>Fork It — Meal plan</h1>
     <p>{dateHeading}</p>
     {#each printableDays as { date, entries } (date)}

@@ -41,6 +41,7 @@
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
+  let recipePrintDocument: HTMLElement | undefined = $state();
   let record: OfflineRecord | null = $state(null);
   let email = $state('');
   let password = $state('');
@@ -721,7 +722,7 @@
 
 {#if dialog === 'recipe-detail' && selected && view && account === view.accountId && !record?.needsSignIn}
   {@const totalMinutes = totalRecipeMinutes(selected)}
-  <article class="print-document recipe-print" aria-label="Printable recipe">
+  <article class="print-document recipe-print" aria-label="Printable recipe" bind:this={recipePrintDocument}>
     <h1>{selected.title}</h1>
     {#if selected.description}<p>{selected.description}</p>{/if}
     {#if previewServings}<p>Serves {formatQuantity(previewServings)}</p>{:else if selected.yieldText}<p>{selected.yieldText}</p>{/if}
@@ -791,7 +792,7 @@
       {/if}
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
       <label class="check-label"><input type="checkbox" bind:checked={metricPreview} /> Show metric amounts</label>
-      <PrintButton label="Print recipe" />
+      <PrintButton label="Print recipe" getSource={() => recipePrintDocument} filename="fork-it-recipe.pdf" />
       {@render recipeSections(selected, recipeMeal ? undefined : libraryRecipe?.personalNotes)}
       {#if recipeMeal}
         <button class="secondary" onclick={() => { if (recipeMeal) openCooking(recipeMeal.recipe, recipeMeal.id, recipeMeal); }}><ChefHat size={17} /> Start cooking</button>

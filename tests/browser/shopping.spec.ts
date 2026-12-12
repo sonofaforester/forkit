@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { addDays, localDay, weekStart } from '../../src/lib/domain/dates';
@@ -22,6 +22,18 @@ function requestOn(page: Page, path: string, method = 'GET', body?: unknown) {
     const result = await fetch(path, { method, ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
     return { status: result.status, text: await result.text() };
   }, { path, method, body });
+}
+
+async function downloadPdf(page: Page, section: Locator, name: string) {
+  await section.getByRole('button', { name: 'Prepare PDF', exact: true }).click();
+  const event = page.waitForEvent('download');
+  await section.getByRole('button', { name: 'Download PDF', exact: true }).click();
+  const download = await event;
+  expect(download.suggestedFilename()).toBe(name);
+  const contents = await readFile((await download.path())!);
+  expect(contents.subarray(0, 5).toString()).toBe('%PDF-');
+  expect(contents.subarray(-12).toString()).toContain('%%EOF');
+  expect(contents.byteLength).toBeGreaterThan(1000);
 }
 
 function uploadTestPhoto(page: Page, workspace: string, color: string) {
@@ -636,7 +648,7 @@ test('moving a manual grocery item preserves its exact quantity and check state'
   });
 });
 
-test('grocery sharing, print and offline CSV keep aisles and remaining quantities', async ({ page, context }, testInfo) => {
+test('grocery sharing, print and offline exports keep aisles and remaining quantities', async ({ page, context }, testInfo) => {
   await page.addInitScript((shareSheet) => {
     const capture = (text: string) => { document.documentElement.dataset.sharedGroceries = text; };
     Object.defineProperty(navigator, 'share', {
@@ -726,6 +738,7 @@ test('grocery sharing, print and offline CSV keep aisles and remaining quantitie
   expect(rows).toContain(`"'@shop ${marker}","","","Unassigned","","${day}","${end}"`);
   expect(csv).not.toContain(`checked ${marker}`);
   expect(csv).not.toContain(`skipped ${marker}`);
+  await downloadPdf(page, page.getByRole('main'), 'fork-it-groceries.pdf');
 });
 
 test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {
@@ -988,6 +1001,7 @@ test('recipe and planner printouts preserve the active servings, recipe version 
   await expect(planPrint).not.toContainText(optionalNote);
   await expect(page.getByRole('button', { name: 'Planning tools' })).toHaveCount(0);
   await page.emulateMedia({ media: 'screen' });
+  await downloadPdf(page, page.getByRole('main'), 'fork-it-meal-plan.pdf');
   await page.getByRole('button', { name: 'Month', exact: true }).click();
   await page.emulateMedia({ media: 'print' });
   await expect(planPrint.locator('p').first()).toHaveText(new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(day)));
@@ -1027,7 +1041,22 @@ test('recipe and planner printouts preserve the active servings, recipe version 
     };
   });
   await dialog.getByRole('button', { name: 'Print recipe', exact: true }).click();
-  await expect(dialog.getByText('If the print sheet did not open, open Fork It in your browser to print.')).toBeVisible();
+  await expect(dialog.getByText('If the print sheet did not open, prepare a PDF to share or save.')).toBeVisible();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'canShare', { value: (data: ShareData) => data.files?.[0].type === 'application/pdf' });
+    Object.defineProperty(navigator, 'share', { value: async (data: ShareData) => {
+      const file = data.files?.[0];
+      if (file) document.body.dataset.sharedPdf = `${file.name} ${file.type} ${await file.slice(0, 5).text()}`;
+    } });
+  });
+  await dialog.getByRole('button', { name: 'Prepare PDF', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Share PDF', exact: true })).toBeVisible();
+  await dialog.getByLabel('Preview servings').fill('3');
+  // A changed preview must be prepared again before the file is shared.
+  await dialog.getByRole('button', { name: 'Share PDF', exact: true }).click();
+  await expect(page.locator('body')).not.toHaveAttribute('data-shared-pdf');
+  await dialog.getByRole('button', { name: 'Share PDF', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-shared-pdf', 'fork-it-recipe.pdf application/pdf %PDF-');
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {
