@@ -685,38 +685,81 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
-test('freezer reservations are bounded and calendar links are revocable', async ({ page }, testInfo) => {
+test('frozen meals keep their linked thaw reminders and release portions on cancellation', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Freezer soup ${testInfo.project.name}-${Date.now()}`;
   const request = (path: string, method = 'GET', body?: unknown) => requestOn(page, path, method, body);
   const apply = async (change: Record<string, unknown>) => {
     const response = await request('/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
     expect(response.status).toBe(200);
-    return JSON.parse(response.text) as { status: string };
+    return JSON.parse(response.text) as { status: string; message?: string };
   };
-  const snapshot = JSON.parse((await request('/api/workspace')).text);
-  const day = snapshot.groceries.start as string;
+  const readKitchen = async (): Promise<WorkspaceView> => JSON.parse((await request('/api/workspace')).text);
+  const day = (await readKitchen()).groceries.start;
+  const week = weekStart(addDays(day, 7));
+  const mealDay = addDays(week, 2);
   const recipeId = crypto.randomUUID();
   const batchId = crypto.randomUUID();
-  const freezerEntry = crypto.randomUUID();
   expect((await apply({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content: {
     title: marker, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '', prepMinutes: null, cookMinutes: null,
     ingredients: [{ id: crypto.randomUUID(), section: '', original: '2 cups broth', name: 'broth', amount: { numerator: 2, denominator: 1 }, unit: 'cup' }], steps: ['Warm the broth.'], prepNotes: ''
   } })).status).toBe('applied');
   expect((await apply({ type: 'freezer-prep', id: batchId, recipeId, day, slot: 'Dinner', portions: 3, addPrepMeal: false })).status).toBe('applied');
-  expect((await apply({ type: 'freezer-plan', id: freezerEntry, batchId, day, slot: 'Dinner', portions: 2 })).status).toBe('applied');
-  expect((await apply({ type: 'freezer-plan', id: crypto.randomUUID(), batchId, day, slot: 'Dinner', portions: 2 })).status).toBe('review');
-  const placed = JSON.parse((await request('/api/workspace')).text);
-  expect(placed.freezer.find((batch: { id: string }) => batch.id === batchId).available).toBe(1);
+  await page.reload();
+  await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Freezer', exact: true }).click();
+  await dialog.getByRole('combobox', { name: 'Batch', exact: true }).selectOption(batchId);
+  await expect(dialog.getByText(`Frozen on ${day}. 3 available, 0 reserved or used.`)).toBeVisible();
+  await dialog.getByLabel('Meal date', { exact: true }).fill(mealDay);
+  await dialog.getByLabel('Portions', { exact: true }).fill('2');
+  await dialog.getByRole('button', { name: 'Plan frozen meal' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const placed = await readKitchen();
+  const frozen = placed.plan.find((entry) => entry.kind === 'frozen' && entry.title === marker)!;
+  const reminder = placed.plan.find((entry) => entry.kind === 'note' && entry.thawFor === frozen.id)!;
+  expect(reminder.day).toBe(addDays(mealDay, -1));
+  expect(groceryRows({ ...placed, plan: [frozen, reminder], groceries: { ...placed.groceries, start: reminder.day, end: mealDay } })).toEqual([]);
+  expect(placed.freezer.find((batch) => batch.id === batchId)?.available).toBe(1);
+  expect((await apply({ type: 'freezer-plan', id: crypto.randomUUID(), batchId, day: mealDay, slot: 'Dinner', portions: 2 })).status).toBe('review');
+  expect((await apply({ type: 'plan-edit', id: reminder.id, day: addDays(mealDay, 1), slot: 'Dinner', expectedVersion: reminder.version })).message).toContain('move its scheduled freezer meal');
+  const earlier = addDays(week, -7);
+  expect((await apply({ type: 'plan-bulk', sourceStart: week, targetStart: earlier, action: 'move' })).message).toContain('before its batch was frozen');
+  expect((await apply({ type: 'plan-bulk', sourceStart: earlier, targetStart: week, action: 'swap' })).status).toBe('review');
+  expect((await readKitchen()).plan.find((entry) => entry.id === frozen.id)?.day).toBe(mealDay);
+
+  const meal = page.getByRole('button', { name: new RegExp(`^${marker}`) });
+  await meal.click();
+  const movedDay = addDays(mealDay, 1);
+  await dialog.getByLabel('Date', { exact: true }).fill(movedDay);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const moved = await readKitchen();
+  expect(moved.plan.find((entry) => entry.id === frozen.id)?.day).toBe(movedDay);
+  expect(moved.plan.find((entry) => entry.id === reminder.id)?.day).toBe(addDays(movedDay, -1));
+  await page.getByRole('button', { name: new RegExp(`^Thaw ${marker}`) }).click();
+  await expect(dialog.getByText('This reminder moves with the scheduled freezer meal.')).toBeVisible();
+  await expect(dialog.getByLabel('Date', { exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
   const share = await request('/api/calendar-feed', 'POST');
   const url = new URL(JSON.parse(share.text).url);
   expect((await request(url.pathname)).text).toContain(marker);
   expect((await request('/api/calendar-feed', 'DELETE')).status).toBe(200);
   expect((await request(url.pathname)).status).toBe(404);
-  expect((await apply({ type: 'plan-remove', id: freezerEntry, expectedVersion: 0 })).status).toBe('applied');
-  const removed = JSON.parse((await request('/api/workspace')).text);
-  expect(removed.freezer.find((batch: { id: string }) => batch.id === batchId).available).toBe(3);
-  expect(removed.plan.some((entry: { title: string }) => entry.title === `Thaw ${marker}`)).toBe(false);
+  await meal.click();
+  const remove = dialog.getByRole('button', { name: 'Remove meal', exact: true });
+  await Promise.all([page.waitForEvent('dialog').then(async (confirmation) => {
+    expect(confirmation.message()).toContain('returns 2 portions to the freezer');
+    await confirmation.dismiss();
+  }), remove.click()]);
+  expect((await readKitchen()).freezer.find((batch) => batch.id === batchId)?.available).toBe(1);
+  await Promise.all([page.waitForEvent('dialog').then((confirmation) => confirmation.accept()), remove.click()]);
+  await expect(dialog).toHaveCount(0);
+  const removed = await readKitchen();
+  expect(removed.freezer.find((batch) => batch.id === batchId)?.available).toBe(3);
+  expect(removed.plan.some((entry) => entry.id === reminder.id || entry.id === frozen.id)).toBe(false);
 });
 
 test('household invitation and explicit recipe sharing respect revocation and privacy', async ({ page, browser }, testInfo) => {

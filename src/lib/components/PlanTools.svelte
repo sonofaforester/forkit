@@ -82,13 +82,15 @@
     </section>
   {/if}
 {:else if tool === 'freezer'}
+  {@const batch = view.freezer.find((item) => item.id === batchId)}
   <form class="stack" onsubmit={async (event) => {
     event.preventDefault(); if (!portions) return;
     if (batchId ? await dispatch({ type: 'freezer-plan', id: crypto.randomUUID(), batchId, day: freezerDay, slot, portions }) : await dispatch({ type: 'freezer-prep', id: crypto.randomUUID(), recipeId: source, day: freezerDay, slot, portions, addPrepMeal: addPrep })) { jump(freezerDay); if (batchId) close(); }
   }}>
     <label>Batch<select bind:value={batchId}><option value="">Add a new freezer batch</option>{#each view.freezer as batch (batch.id)}<option value={batch.id} disabled={batch.available < 1}>{batch.name} — {batch.available} of {batch.total} portions available</option>{/each}</select></label>
+    {#if batch}<small>Frozen on {batch.frozenDay}. {batch.available} available, {batch.total - batch.available} reserved or used.</small>{/if}
     {#if !batchId}<label>Recipe<select bind:value={source} required><option value="">Choose a recipe</option>{#each view.recipes.filter((recipe) => !recipe.onlyMe) as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label><label class="check-label"><input type="checkbox" bind:checked={addPrep} /> Include a scaled prep meal on the plan</label>{/if}
-    <div class="form-grid"><label>{batchId ? 'Meal date' : 'Frozen on'}<input type="date" bind:value={freezerDay} required /></label><label>Portions<input type="number" min="1" max="1000" bind:value={portions} required /></label><label>Mealtime<select bind:value={slot}>{#each view.mealSlots ?? slots as value}<option>{value}</option>{/each}</select></label></div>
+    <div class="form-grid"><label>{batchId ? 'Meal date' : 'Frozen on'}<input type="date" bind:value={freezerDay} min={batch?.frozenDay} required /></label><label>Portions<input type="number" min="1" max={Math.min(1000, batch?.available ?? 1000)} bind:value={portions} required /></label><label>Mealtime<select bind:value={slot}>{#each view.mealSlots ?? slots as value}<option>{value}</option>{/each}</select></label></div>
     <button class="primary">{batchId ? 'Plan frozen meal' : 'Add batch'}</button>
   </form>
   {#if view.freezer.length}

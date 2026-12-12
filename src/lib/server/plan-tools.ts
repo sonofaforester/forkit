@@ -65,14 +65,20 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       const sourceEnd = addDays(change.sourceStart, 6);
       const targetEnd = addDays(change.targetStart, 6);
       if (change.sourceStart <= targetEnd && change.targetStart <= sourceEnd) return review('Choose two weeks that do not overlap.');
-      const { rows: [locked] } = await db.query(`select id from fork_it.plan_entries where workspace_id=$1 and kind='frozen' and completed and
-        (local_day between $2::date and $2::date + 6 or ($4 and local_day between $3::date and $3::date + 6)) limit 1`, [ws, change.sourceStart, change.targetStart, change.action === 'swap']);
-      if (locked) return review('A completed freezer meal cannot be moved.');
+      const affected = `(p.local_day between $2::date and $2::date + 6 or ($4 and p.local_day between $3::date and $3::date + 6))`;
+      const newDay = `case when p.local_day between $2::date and $2::date + 6 then p.local_day + ($3::date - $2::date) else p.local_day + ($2::date - $3::date) end`;
+      const parameters = [ws, change.sourceStart, change.targetStart, change.action === 'swap'];
+      const { rows: [locked] } = await db.query<{ completed: boolean }>(`select p.completed from fork_it.plan_entries p
+        left join fork_it.freezer_reservations r on (r.workspace_id,r.entry_id)=(p.workspace_id,p.id)
+        left join fork_it.freezer_batches b on (b.workspace_id,b.id)=(r.workspace_id,r.batch_id)
+        where p.workspace_id=$1 and p.kind='frozen' and ${affected} and (p.completed or (${newDay}) < b.frozen_day)
+        order by p.completed desc limit 1`, parameters);
+      if (locked) return review(locked.completed ? 'A completed freezer meal cannot be moved.' : 'A freezer meal cannot be moved to a date before its batch was frozen.');
       const { rows: moved } = await db.query<{ id: string; day: string }>(`update fork_it.plan_entries p
-        set local_day=case when local_day between $2::date and $2::date + 6 then local_day + ($3::date - $2::date) else local_day + ($2::date - $3::date) end,
-            version=version+1 where workspace_id=$1 and not exists (select 1 from fork_it.freezer_reservations r
-              where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id)) and (local_day between $2::date and $2::date + 6 or ($4 and local_day between $3::date and $3::date + 6))
-        returning id,local_day::text as day`, [ws, change.sourceStart, change.targetStart, change.action === 'swap']);
+        set local_day=${newDay}, version=version+1
+        where p.workspace_id=$1 and not exists (select 1 from fork_it.freezer_reservations r
+          where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id)) and ${affected}
+        returning p.id,p.local_day::text as day`, parameters);
       for (const entry of moved) await moveReminder(db, ws, entry.id, entry.day);
       return done;
     }

@@ -396,6 +396,15 @@
     if (await dispatch(change)) close();
   }
 
+  async function removePlan(entry: PlanEntry) {
+    if (entry.kind === 'frozen' && !entry.completed) {
+      const portions = entry.servings ? formatQuantity(entry.servings) : '';
+      const reserve = portions === '1' ? '1 portion' : portions ? `${portions} portions` : 'the reserved portions';
+      if (!confirm(`Remove this meal and its thaw reminder? This returns ${reserve} to the freezer.`)) return;
+    }
+    if (await dispatch({ type: 'plan-remove', id: entry.id, expectedVersion: entry.version })) close();
+  }
+
   async function paste(event: SubmitEvent) {
     event.preventDefault(); busy = true; message = ''; pendingDraft = undefined; pasteCandidates = [];
     const epoch = pasteEpoch;
@@ -579,6 +588,9 @@
           {#if 'recipe' in editEntry && editEntry.recipe}<button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>{/if}
           <button class="secondary" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
         </div>{/if}
+        {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
+          <p>This reminder moves with the scheduled freezer meal.</p>
+        {:else}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
             {#if ['recipe', 'leftover'].includes(editKind)}<label>Recipe<select bind:value={chooseRecipe} required><option value="">Choose a recipe</option>{#each view.recipes.filter((recipe) => !recipe.onlyMe) as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label>{:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
@@ -587,8 +599,9 @@
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'note' || editEntry?.kind === 'ingredient')}<label>{editEntry.kind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {#if dialog === 'add-plan' ? editKind === 'recipe' : editEntry?.kind === 'recipe'}<label>Servings<input bind:value={servings} placeholder="Recipe yield" /></label>{/if}
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'recipe' || editEntry?.kind === 'leftover')}<label class="check-label"><input type="checkbox" bind:checked={useLatest} /> Use the latest saved recipe version</label>{/if}
-          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-remove', id: editEntry.id, expectedVersion: editEntry.version })) close(); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || !isOnline}>Save</button></div>
+          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || !isOnline} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || !isOnline}>Save</button></div>
         </form>
+        {/if}
       {:else if dialog === 'paste'}
         {#if pendingDraft}
           {@const existing = view.recipes.find((recipe) => recipe.sourceUrl === pendingDraft?.sourceUrl)}

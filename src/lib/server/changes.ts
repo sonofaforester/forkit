@@ -120,12 +120,14 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return result.rowCount ? applied : changed;
     }
     case 'plan-edit': {
-      const { rows: [entry] } = await db.query<{ recipe_id: string | null; revision_id: string | null; kind: string; title: string; servings: unknown; content: RecipeContent | null; completed: boolean; frozen_day: string | null }>(`select p.recipe_id, p.revision_id, p.kind, p.title, p.servings, p.completed, v.content, b.frozen_day::text
+      const { rows: [entry] } = await db.query<{ recipe_id: string | null; revision_id: string | null; kind: string; title: string; servings: unknown; content: RecipeContent | null; completed: boolean; frozen_day: string | null; linked_reminder: boolean }>(`select p.recipe_id, p.revision_id, p.kind, p.title, p.servings, p.completed, v.content, b.frozen_day::text,
+        exists(select 1 from fork_it.freezer_reservations thaw where (thaw.workspace_id,thaw.thaw_note_id)=(p.workspace_id,p.id)) as linked_reminder
         from fork_it.plan_entries p left join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id) = (p.workspace_id,p.recipe_id,p.revision_id)
         left join fork_it.freezer_reservations r on (r.workspace_id,r.entry_id)=(p.workspace_id,p.id)
         left join fork_it.freezer_batches b on (b.workspace_id,b.id)=(r.workspace_id,r.batch_id)
         where p.workspace_id = $1 and p.id = $2 and p.version = $3`, [ws, change.id, change.expectedVersion]);
       if (!entry) return changed;
+      if (entry.linked_reminder) return review('To change this thaw reminder, move its scheduled freezer meal.');
       if (entry.kind === 'frozen' && (entry.completed || (entry.frozen_day && change.day < entry.frozen_day))) return review('Choose a date on or after the batch day for an upcoming frozen meal.');
       const latest = entry.recipe_id && change.useLatestRecipe ? await currentRecipe(db, ws, entry.recipe_id) : null;
       if (change.useLatestRecipe && !latest) return review('The original recipe is unavailable.');

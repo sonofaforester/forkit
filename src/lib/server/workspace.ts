@@ -37,9 +37,10 @@ export async function groceryList(db: Connection, workspaceId: string, lock = fa
 
 async function queryPlan(db: Connection, parameters: (string | null)[], predicate: string, order: string): Promise<PlanEntry[]> {
   const result = await db.query<PlanEntry>(`select p.id, p.local_day::text as day, p.slot, p.kind, p.title, p.version, p.completed,
-      p.recipe_id as "recipeId", p.revision_id as "revisionId", p.servings, p.ingredient, v.content as recipe
+      p.recipe_id as "recipeId", p.revision_id as "revisionId", p.servings, p.ingredient, v.content as recipe, thaw.entry_id as "thawFor"
     from fork_it.plan_entries p
     left join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (p.workspace_id, p.recipe_id, p.revision_id)
+    left join fork_it.freezer_reservations thaw on (thaw.workspace_id, thaw.thaw_note_id) = (p.workspace_id, p.id)
     where p.workspace_id = $1 and (${predicate}) order by ${order}`, parameters);
   return result.rows;
 }

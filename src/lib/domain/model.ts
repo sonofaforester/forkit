@@ -36,7 +36,7 @@ type PlanBase = { id: string; day: string; slot: MealSlot; title: string; versio
 export type PlanEntry = PlanBase & (
   | { kind: 'recipe' | 'leftover' | 'frozen'; recipeId: string; revisionId: string; recipe: RecipeContent; servings: Quantity | null }
   | { kind: 'ingredient'; ingredient: Ingredient }
-  | { kind: 'note' }
+  | { kind: 'note'; thawFor?: string | null }
 );
 
 export type ManualItem = {
