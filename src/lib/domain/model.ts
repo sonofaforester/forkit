@@ -76,6 +76,9 @@ export type RecipeFilters = {
   minimumMinutes?: number; maximumMinutes?: number; maximumPrepMinutes?: number; maximumIngredients?: typeof ingredientCountLimits[number];
   nutrition?: Partial<Record<keyof Nutrients, NutritionRange>>; sort?: RecipeSort;
 };
+export type ArchivedRecipeCursor = { id: string; archivedAt: string };
+export type ArchivedRecipe = ArchivedRecipeCursor & { title: string; revisionId: string };
+export type ArchivedRecipePage = { recipes: ArchivedRecipe[]; next: ArchivedRecipeCursor | null };
 export type SavedSearch = { id: string; name: string; filters: RecipeFilters };
 
 export type GroceryList = {

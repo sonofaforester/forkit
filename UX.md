@@ -48,6 +48,10 @@ Choose **First day of the week** in **Settings**. The calendar and week-based to
 
 In the desktop week view, drag an existing meal to a day and mealtime. The destination highlights while dragging. On touch or with a keyboard, open the meal, change its date or mealtime, and save. Ordinary moves sync after reconnecting.
 
+## Archived recipes
+
+Open **Archived recipes** from the library to see recent archives or load older ones. Choose **Restore** to return a recipe to the library. **Back to recipes** returns to the library with its filters.
+
 ## Recipe version history
 
 Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.

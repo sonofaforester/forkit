@@ -81,6 +81,11 @@ assert.equal(workspace.status, 401, 'Anonymous workspace status');
 assert.match(workspace.headers.get('cache-control') ?? '', /\bno-store\b/);
 await workspace.body.cancel();
 
+const archive = await request('/api/archived-recipes');
+assert.equal(archive.status, 401, 'Anonymous archived recipes status');
+assert.match(archive.headers.get('cache-control') ?? '', /\bno-store\b/);
+await archive.body.cancel();
+
 const recipeHistory = await request('/api/recipe-history');
 assert.equal(recipeHistory.status, 401, 'Anonymous recipe history status');
 assert.match(recipeHistory.headers.get('cache-control') ?? '', /\bno-store\b/);

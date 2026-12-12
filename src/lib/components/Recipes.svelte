@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { tick } from 'svelte';
+  import ArchivedRecipes from './ArchivedRecipes.svelte';
   import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
@@ -11,17 +13,25 @@
   const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
   type Nutrient = typeof nutrientKeys[number];
 
-  let { recipes, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
-    recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
+  let { recipes, workspace, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; workspace: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
     weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
   } = $props();
   let filters: RecipeFilters = $state({ ...defaultRecipeFilters });
   let showFilters = $state(false);
+  let showArchive = $state(false);
+  let archiveTrigger = $state<HTMLButtonElement>();
+
+  async function closeArchive() {
+    showArchive = false;
+    await tick();
+    archiveTrigger?.focus();
+  }
   let searchName = $state('');
   let selectedSavedSearch = $state('');
-  let queueFilter: HTMLButtonElement;
+  let queueFilter = $state<HTMLButtonElement>();
   let showQueueActions = $state(false);
   let clearingQueue = $state(false);
   let queueStart = $state('');
@@ -74,7 +84,7 @@
   }
 
   function toggleBookmark(recipe: Recipe, button: HTMLButtonElement) {
-    if (filters.queued && recipe.queued && document.activeElement === button) queueFilter.focus();
+    if (filters.queued && recipe.queued && document.activeElement === button) queueFilter?.focus();
     void dispatch({ type: 'recipe-queue', id: recipe.id, queued: !recipe.queued });
   }
 
@@ -97,6 +107,9 @@
   }
 </script>
 
+{#if showArchive}
+  <ArchivedRecipes {workspace} {online} {canEdit} {dispatch} back={closeArchive} />
+{:else}
 <header class="page-heading"><div><h1>Recipes</h1><p>Your favorite things to cook, all in one place.</p></div><button class="primary" disabled={!canEdit} onclick={add}><Plus size={19} /> New recipe</button></header>
 {#if recipeDrafts.length}
   <section class="recipe-filters stack" aria-labelledby="offline-recipe-drafts">
@@ -115,6 +128,7 @@
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
+  <button class="secondary" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
 </div>
 {#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}
 {#if filters.queued && queuedIds.length && online}
@@ -182,4 +196,5 @@
 {:else}
   {@const emptyQueue = filters.queued && !recipes.some((recipe) => recipe.queued)}
   <div class="empty"><BookOpen size={32} /><h2>{emptyQueue ? 'The queue is empty' : recipes.length ? 'No matching recipes' : 'Your recipe book is empty'}</h2><p>{emptyQueue ? 'Queue a recipe to keep it handy for later.' : recipes.length ? 'Adjust or clear your filters.' : 'Add a recipe by hand, paste a link, or bring your recipes over with a CSV.'}</p></div>
+{/if}
 {/if}

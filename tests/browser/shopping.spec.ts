@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { addDays, displayDay, localDay, weekStart } from '../../src/lib/domain/dates';
 import type { Change } from '../../src/lib/domain/commands';
-import { groceryRows, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
+import { groceryRows, type ArchivedRecipePage, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
 
 async function submitCredentials(page: Page, email: string) {
   await page.getByLabel('Email').fill(email);
@@ -967,6 +967,105 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
     await expect(mirroredRating).toHaveValue('0');
     await expect(mirror.getByRole('dialog').getByText('Serve warm with yogurt.')).toBeVisible();
   } finally { await mirror.close(); }
+});
+
+test('archived recipes can return to the library without reviving old links or losing versions', async ({ page, browser }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { workspaceId } = await load();
+  const id = crypto.randomUUID();
+  const title = `Cumin roasted cauliflower ${id.slice(0, 8)}`;
+  const recipe: RecipeContent = { title, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '',
+    prepMinutes: null, cookMinutes: null, ingredients: [], steps: ['Roast until browned.'], prepNotes: '' };
+  const revision = crypto.randomUUID();
+  const currentRevision = crypto.randomUUID();
+  const run = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { workspaceId, operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    return JSON.parse(response.text);
+  };
+  const save = async (change: Change) => expect(await run(change)).toEqual({ status: 'applied' });
+  await save({ type: 'recipe-save', id, revisionId: revision, expectedRevision: null, labels: [], personalNotes: '', content: recipe });
+  await save({ type: 'recipe-save', id, revisionId: currentRevision, expectedRevision: revision, labels: ['Sides'],
+    personalNotes: 'Serve with lime.', content: recipe });
+  await save({ type: 'recipe-queue', id, queued: true });
+  await save({ type: 'recipe-rate', id, rating: 4 });
+  const mealId = crypto.randomUUID();
+  await save({ type: 'plan-add', id: mealId, day: addDays(localDay(), 3), slot: 'Dinner', kind: 'recipe', recipeId: id, recipeRevisionId: revision });
+  const shared = await requestOn(page, '/api/shares', 'POST', { action: 'create', workspace: workspaceId, kind: 'recipe', id });
+  expect(shared.status).toBe(200);
+  const sharePath = `/api/shares?token=${new URL(JSON.parse(shared.text).url).searchParams.get('share')}`;
+  const archivePath = `/api/archived-recipes?workspace=${workspaceId}`;
+  const list = async (): Promise<ArchivedRecipePage> => {
+    const response = await page.request.get(archivePath);
+    expect(response.headers()['cache-control']).toContain('no-store');
+    return response.json();
+  };
+  await page.reload();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  const card = page.locator('.recipe-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await card.click();
+  page.once('dialog', (prompt) => prompt.accept());
+  await page.getByRole('dialog').getByRole('button', { name: 'Archive recipe', exact: true }).click();
+  await expect(card).toHaveCount(0);
+  const archived = (await list()).recipes.find((item) => item.id === id)!;
+  expect(archived.revisionId).toBe(currentRevision);
+  expect((await requestOn(page, sharePath)).status).toBe(404);
+  const change = { type: 'recipe-unarchive', id, expectedRevision: currentRevision, archivedAt: archived.archivedAt } as const;
+  await save(change);
+  await save({ type: 'recipe-archive', id, expectedRevision: currentRevision });
+  expect(await run(change)).toMatchObject({ status: 'review' });
+
+  const privateId = crypto.randomUUID();
+  const privateRevision = crypto.randomUUID();
+  const privateTitle = `Private ${title}`;
+  await save({ type: 'recipe-save', id: privateId, revisionId: privateRevision, expectedRevision: null, initiallyPrivate: true,
+    content: { ...recipe, title: privateTitle }, labels: [], personalNotes: '' });
+  await save({ type: 'recipe-archive', id: privateId, expectedRevision: privateRevision });
+  const privateArchive = (await list()).recipes.find((item) => item.id === privateId)!;
+  const cursor = new URLSearchParams({ before: privateArchive.archivedAt, beforeId: privateArchive.id });
+  const older = await page.request.get(`${archivePath}&${cursor}`);
+  expect((await older.json()).recipes).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+  const member = await browser.newPage();
+  let memberId: string | undefined;
+  try {
+    await signIn(member, 'other@example.test');
+    expect((await requestOn(member, archivePath)).status).toBe(403);
+    const invite = await requestOn(page, '/api/households', 'POST', { action: 'invite', workspace: workspaceId });
+    const token = new URL(JSON.parse(invite.text).url).searchParams.get('join');
+    expect((await requestOn(member, '/api/households', 'POST', { action: 'accept', token })).status).toBe(200);
+    memberId = JSON.parse((await requestOn(member, '/api/workspace')).text).accountId;
+    const allowed = await requestOn(member, archivePath);
+    expect(allowed.status).toBe(200);
+    expect(JSON.parse(allowed.text).recipes).toEqual(expect.arrayContaining([expect.objectContaining({ id })]));
+    expect(JSON.parse(allowed.text).recipes).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: privateId })]));
+    expect(await run({ type: 'recipe-unarchive', id: privateId, expectedRevision: privateRevision, archivedAt: privateArchive.archivedAt }, member))
+      .toMatchObject({ status: 'review' });
+  } finally {
+    if (memberId) await requestOn(page, '/api/households', 'POST', { action: 'remove-member', workspace: workspaceId, member: memberId });
+    await member.close();
+  }
+
+  const archive = page.getByRole('button', { name: 'Archived recipes', exact: true });
+  await archive.click();
+  const heading = page.getByRole('heading', { name: 'Archived recipes', exact: true });
+  await expect(heading).toBeFocused();
+  const restore = page.getByRole('button', { name: `Restore ${title}`, exact: true });
+  await restore.focus();
+  await restore.press('Enter');
+  await expect(page.getByRole('status').filter({ hasText: `${title} returned to your library.` })).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  await expect(heading).toBeFocused();
+  await page.getByRole('button', { name: 'Back to recipes' }).click();
+  await expect(archive).toBeFocused();
+  await expect(card).toBeVisible();
+  const updated = await load();
+  expect(updated.recipes.find((item) => item.id === id)).toMatchObject({ revisionId: currentRevision, queued: true, rating: 4,
+    personalNotes: 'Serve with lime.', labels: ['Sides'] });
+  expect(updated.plan.find((entry) => entry.id === mealId)).toMatchObject({ revisionId: revision, title });
+  expect((await requestOn(page, sharePath)).status).toBe(404);
+  const historyPath = `/api/recipe-history?workspace=${workspaceId}&recipe=${id}&revision=${revision}`;
+  expect((await requestOn(page, historyPath)).status).toBe(200);
 });
 
 test('recipe version history previews the oldest version and restores it without changing pinned meals', async ({ page, browser }) => {

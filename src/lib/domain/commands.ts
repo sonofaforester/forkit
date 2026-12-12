@@ -61,6 +61,7 @@ export const commandSchema = z.object({
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-restore'), id, expectedRevision: id, sourceRevision: id }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
+    z.object({ type: z.literal('recipe-unarchive'), id, expectedRevision: id, archivedAt: z.iso.datetime() }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
     z.object({ type: z.literal('recipe-queue-clear'), ids: z.array(id).min(1), planned: z.object({ start: day, end: day }).nullable() }),
     z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),

@@ -978,9 +978,9 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} photos={record?.photos} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} editPrep={openPrepReminder}
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
+      {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
-        {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
+        {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
         groceryBatchDrafts={record?.groceryBatchDrafts ?? []} {discardGroceryBatch} />{/if}
     </main>
@@ -1078,7 +1078,7 @@
         <button class="secondary" type="button" disabled={!isOnline || busy || syncing}
           onclick={() => { message = ''; dialog = 'recipe-history'; void focusDialogHeading(); }}>Version history</button>
         {#if isOnline && !libraryRecipe.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={libraryRecipe.id} />{/if}
-        <button class="quiet" disabled={!isOnline} onclick={async () => { if (libraryRecipe && confirm(`Archive ${libraryRecipe.title}?`) && await dispatch({ type: 'recipe-archive', id: libraryRecipe.id, expectedRevision: libraryRecipe.revisionId })) close(); }}>Archive recipe</button>
+        <button class="quiet" disabled={!isOnline} onclick={async () => { if (libraryRecipe && confirm(`Archive ${libraryRecipe.title}? You can restore it from Archived recipes.`) && await dispatch({ type: 'recipe-archive', id: libraryRecipe.id, expectedRevision: libraryRecipe.revisionId })) close(); }}>Archive recipe</button>
       {/if}
     {:else}
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}

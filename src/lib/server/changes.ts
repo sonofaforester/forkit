@@ -269,6 +269,12 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (result.rowCount) await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
       return result.rowCount ? applied : changed;
     }
+    case 'recipe-unarchive': {
+      const result = await db.query(`update fork_it.recipes set archived_at=null where workspace_id=$1 and id=$2
+        and current_revision_id=$3 and archived_at=$4::timestamptz and (private_to is null or private_to=$5)`,
+      [ws, change.id, change.expectedRevision, change.archivedAt, actor]);
+      return result.rowCount ? applied : changed;
+    }
     case 'recipe-queue': {
       const result = await db.query(`insert into fork_it.recipe_user_details(workspace_id, recipe_id, user_id, queued)
         select $1, id, $3, $4 from fork_it.recipes where workspace_id = $1 and id = $2 and archived_at is null and (private_to is null or private_to=$3)
