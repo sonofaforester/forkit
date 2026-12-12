@@ -303,6 +303,17 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       await db.query('insert into fork_it.custom_meal_slots(workspace_id,name) values($1,$2)', [ws, change.name]);
       return applied;
     }
+    case 'meal-slot-color': {
+      if (change.color) {
+        await db.query(`insert into fork_it.meal_slot_colors(workspace_id,user_id,slot,color) values($1,$2,$3,$4)
+          on conflict(workspace_id,user_id,slot) do update set color=excluded.color`, [ws, actor, change.slot, change.color]);
+      } else await db.query('delete from fork_it.meal_slot_colors where workspace_id=$1 and user_id=$2 and slot=$3', [ws, actor, change.slot]);
+      return applied;
+    }
+    case 'meal-slot-color-reset': {
+      await db.query('delete from fork_it.meal_slot_colors where workspace_id=$1 and user_id=$2', [ws, actor]);
+      return applied;
+    }
     case 'plan-add': {
       const recipe = change.recipeId && (change.kind === 'recipe' || change.kind === 'leftover')
         ? await currentRecipe(db, ws, change.recipeId, undefined, change.recipeRevisionId) : null;
@@ -526,7 +537,7 @@ export async function applyCommand(db: Connection, ws: string, actor: string, co
     ? review('An earlier offline edit could not sync. Review the current plan and grocery list.')
     : await applyChange(db, ws, actor, list, command.change);
   await db.query('insert into fork_it.processed_operations(workspace_id, operation_id, actor_id, fingerprint, result) values($1,$2,$3,$4,$5)', [ws, command.operationId, actor, fingerprint, result]);
-  if (result.status === 'applied' && command.change.type !== 'unit-display' && command.change.type !== 'week-start') {
+  if (result.status === 'applied' && !['unit-display', 'week-start', 'meal-slot-color', 'meal-slot-color-reset'].includes(command.change.type)) {
     await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [ws]);
   }
   return result;

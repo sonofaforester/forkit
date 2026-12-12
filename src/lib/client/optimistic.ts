@@ -31,6 +31,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display' || change.type === 'week-start'
+    || change.type === 'meal-slot-color' || change.type === 'meal-slot-color-reset'
     || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
@@ -192,6 +193,13 @@ function applyManualOffline(view: WorkspaceView, change: ManualChange): Workspac
 export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView {
   if (change.type === 'unit-display') return { ...view, metricUnits: change.metric };
   if (change.type === 'week-start') return { ...view, weekStartsOn: change.day };
+  if (change.type === 'meal-slot-color-reset') return { ...view, mealSlotColors: {} };
+  if (change.type === 'meal-slot-color') {
+    const colors = { ...view.mealSlotColors };
+    if (change.color) colors[change.slot] = change.color;
+    else delete colors[change.slot];
+    return { ...view, mealSlotColors: colors };
+  }
   if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);

@@ -3,10 +3,11 @@
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
   import { addDays, displayDay } from '$lib/domain/dates';
+  import MealSlotLabel from './MealSlotLabel.svelte';
   import type { CopyWeekPreview } from '$lib/domain/model';
 
-  let { workspaceId, sourceStart, online, dispatch, copied }: {
-    workspaceId: string; sourceStart: string; online: boolean; dispatch: (change: Change) => Promise<boolean>; copied: (day: string) => void;
+  let { workspaceId, sourceStart, online, dispatch, copied, colors }: {
+    workspaceId: string; sourceStart: string; online: boolean; dispatch: (change: Change) => Promise<boolean>; copied: (day: string) => void; colors?: Record<string, string>;
   } = $props();
   const proposedDestination = () => addDays(sourceStart, 7);
   let targetStart = $state(proposedDestination());
@@ -54,7 +55,7 @@
       <p>{preview.additions.length} {preview.additions.length === 1 ? 'entry will' : 'entries will'} be copied. The destination has {preview.destinationCount} existing {preview.destinationCount === 1 ? 'entry' : 'entries'}.</p>
       {#if preview.overlaps.length}
         <h4>Already in these meal slots</h4>
-        <ul>{#each preview.overlaps as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · {entry.slot} · {entry.title}</li>{/each}</ul>
+        <ul>{#each preview.overlaps as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · <MealSlotLabel slot={entry.slot} color={colors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
         <p>Copies will be added alongside the existing entries.</p>
       {:else}<p>No existing entries overlap these meal slots.</p>{/if}
     {:else}<p>This week has no entries to copy.</p>{/if}

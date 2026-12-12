@@ -3,6 +3,7 @@
   import { canPlanOffline } from '$lib/client/optimistic';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
+  import MealSlotLabel from '$lib/components/MealSlotLabel.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import { addDays, defaultWeekStartsOn, displayDay, weekOffset, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
@@ -153,9 +154,10 @@
       {#each view.mealSlots ?? slots as slot}
         <div class="meal-slot" role="group" aria-label={slot} class:drop-target={dropTarget?.day === date && dropTarget.slot === slot}
           ondragover={(event) => considerDrop(event, date, slot)} ondragleave={(event) => leaveDrop(event, date, slot)} ondrop={(event) => dropMeal(event, date, slot)}>
-          <div class="slot-heading"><span>{slot}</span><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
+          <div class="slot-heading"><MealSlotLabel {slot} color={view.mealSlotColors?.[slot]} /><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
           {#each view.plan.filter((entry) => entry.day === date && entry.slot === slot) as entry (entry.id)}
             <button class="plan-entry" class:note={entry.kind === 'note'} class:dragging={dragged?.entry.id === entry.id}
+              style:--meal-color={view.mealSlotColors?.[slot]}
               draggable={movable(entry)} ondragstart={(event) => startDrag(event, entry)} ondragend={endDrag} onclick={() => edit(entry)}>
               <strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small>
             </button>
@@ -192,7 +194,7 @@
         {#if entries.length}
           <ul>
             {#each entries as entry (entry.id)}
-              <li><strong>{entry.slot} · {entry.title}</strong> <small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></li>
+              <li><strong><MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</strong> <small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></li>
             {/each}
           </ul>
         {:else}<p>No meals planned.</p>{/if}

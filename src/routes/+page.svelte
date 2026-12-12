@@ -12,6 +12,7 @@
   import Groceries from '$lib/components/Groceries.svelte';
   import AppUpdate from '$lib/components/AppUpdate.svelte';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
+  import MealSlotLabel from '$lib/components/MealSlotLabel.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CopyWeek from '$lib/components/CopyWeek.svelte';
   import CookMode from '$lib/components/CookMode.svelte';
@@ -31,6 +32,7 @@
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, defaultWeekStartsOn, displayDay, localDay, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
+  import { mealColors } from '$lib/domain/meal-colors';
   import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
@@ -928,7 +930,7 @@
       <FoodLog {view} startDay={focus} {dispatch} {close} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
       <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
-      <ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · {entry.slot} · {entry.title}</li>{/each}</ul>
+      <ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
       {#if sharedMenuIssue}<p role="alert">{sharedMenuIssue}</p>{/if}
       <button class="primary" disabled={savingSharedMenu} onclick={async () => {
         const token = shareToken;
@@ -1108,7 +1110,7 @@
         </form>
       {:else if dialog === 'copy'}
         {#key weekStart(focus, weekStartsOn)}
-          <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus, weekStartsOn)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
+          <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus, weekStartsOn)} colors={view.mealSlotColors} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
         {/key}
       {:else if dialog === 'pantry'}
         {#key view.workspaceId}<Staples staples={view.staples} stores={view.stores} listId={view.groceries.id} online={isOnline} {canShop} busy={busy || syncing} {dispatch} />{/key}
@@ -1149,6 +1151,25 @@
           const select = event.currentTarget;
           if (!await dispatch({ type: 'week-start', day: Number(select.value) })) select.value = String(weekStartsOn);
         }}>{#each weekdays as weekday, index (weekday)}<option value={index}>{weekday}</option>{/each}</select></label>
+        <details>
+          <summary>Mealtime colors</summary>
+          <div class="stack recipe-filters">
+            <div class="form-grid">
+              {#each view.mealSlots ?? slots as slot (slot)}
+                <label><MealSlotLabel slot={`${slot} color`} color={view.mealSlotColors?.[slot]} />
+                  <select value={view.mealSlotColors?.[slot] ?? ''} disabled={!canShop || busy || syncing} onchange={async (event) => {
+                    const select = event.currentTarget;
+                    if (!await dispatch({ type: 'meal-slot-color', slot, color: select.value || null })) select.value = view?.mealSlotColors?.[slot] ?? '';
+                  }}>
+                    <option value="">Default</option>{#each Object.entries(mealColors) as [name, color] (color)}<option value={color}>{name}</option>{/each}
+                  </select>
+                </label>
+              {/each}
+            </div>
+            <button class="secondary" type="button" disabled={!canShop || busy || syncing || !Object.keys(view.mealSlotColors ?? {}).length}
+              onclick={() => dispatch({ type: 'meal-slot-color-reset' })}>Reset mealtime colors</button>
+          </div>
+        </details>
         <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><AppUpdate disabled={busy || syncing} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}

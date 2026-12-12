@@ -102,6 +102,7 @@ export type WorkspaceView = {
   members: KitchenMember[];
   savedSearches: SavedSearch[];
   mealSlots: MealSlot[];
+  mealSlotColors?: Record<string, string>;
 };
 
 export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = [], placements: GroceryPlacement[] = [], defaultStoreId = ''): Contribution[] {

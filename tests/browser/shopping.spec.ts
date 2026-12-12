@@ -436,6 +436,75 @@ test('the personal week start applies offline and follows the account across dev
   expect(await command({ type: 'week-start', day: previous })).toEqual({ status: 'applied' });
 });
 
+test('mealtime colors sync across devices and stay personal in a shared kitchen', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, `/api/workspace?workspace=${snapshot.workspaceId}`)).text);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const slot = `Brunch ${marker}`;
+  const title = `Toast and tea ${marker}`;
+  const menu = `Brunch menu ${marker}`;
+  const day = localDay();
+  const start = weekStart(day, snapshot.weekStartsOn);
+  const teal = '#197a78';
+  const colorStyle = new RegExp(teal, 'i');
+  const command = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change
+  })).text);
+  expect(await command({ type: 'meal-slot-add', name: slot })).toEqual({ status: 'applied' });
+  expect(await command({ type: 'plan-add', id: crypto.randomUUID(), kind: 'note', title, day, slot })).toEqual({ status: 'applied' });
+  expect(await command({ type: 'menu-save', id: crypto.randomUUID(), name: menu, start })).toEqual({ status: 'applied' });
+  await page.reload();
+  const meal = page.getByRole('button', { name: new RegExp(title) });
+  await expect(meal).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  const settings = () => page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settings();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByText('Mealtime colors', { exact: true }).click();
+  await dialog.getByRole('combobox', { name: `${slot} color`, exact: true }).selectOption({ label: 'Teal' });
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(meal).toHaveAttribute('style', colorStyle);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+
+  const peer = await browser.newPage();
+  const member = await browser.newPage();
+  let memberId: string | undefined;
+  try {
+    await signIn(peer, email);
+    await expect(peer.getByRole('button', { name: new RegExp(title) })).toHaveAttribute('style', colorStyle);
+    expect((await load(peer)).mealSlotColors?.[slot]).toBe(teal);
+    const invite = await requestOn(page, '/api/households', 'POST', { action: 'invite', workspace: snapshot.workspaceId });
+    const token = new URL(JSON.parse(invite.text).url).searchParams.get('join');
+    await signIn(member, 'other@example.test');
+    const joined = await requestOn(member, '/api/households', 'POST', { action: 'accept', token });
+    expect(joined.status).toBe(200);
+    const memberView = await load(member);
+    memberId = memberView.accountId;
+    expect(memberView.workspaceId).toBe(snapshot.workspaceId);
+    expect(memberView.mealSlotColors?.[slot]).toBeUndefined();
+
+    await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+    await dialog.getByRole('button', { name: `Preview ${menu}`, exact: true }).click();
+    await expect(dialog.locator('.meal-slot-label').filter({ hasText: slot })).toHaveAttribute('style', colorStyle);
+    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await settings();
+    await dialog.getByText('Mealtime colors', { exact: true }).click();
+    await dialog.getByRole('button', { name: 'Reset mealtime colors', exact: true }).click();
+    await expect(dialog.getByRole('combobox', { name: `${slot} color`, exact: true })).toHaveValue('');
+    await expect.poll(async () => (await load(peer)).mealSlotColors?.[slot]).toBeUndefined();
+  } finally {
+    if (memberId) await requestOn(page, '/api/households', 'POST', { action: 'remove-member', workspace: snapshot.workspaceId, member: memberId });
+    await member.close();
+    await peer.close();
+  }
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

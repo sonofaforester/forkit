@@ -28,6 +28,10 @@ From **Add to plan**, choose **Plan multiple recipes**. Search the library or ch
 
 Open a planned meal and choose **Duplicate** or **Plan as leftover**. Select the destination date and mealtime. The duplicate starts unchecked with the original servings. Leftovers carry the pinned recipe and add no shopping demand. Both actions work offline on cached meals.
 
+## Mealtime colors
+
+Open **Mealtime colors** in **Settings** to choose a color for any built-in or custom mealtime. Week entries, mealtime labels, and menu previews show the selected colors alongside their text. Use **Default** for one mealtime or **Reset mealtime colors** for the kitchen.
+
 ## First day of the week
 
 Choose **First day of the week** in **Settings**. The calendar and week-based tools use that day, including while offline after the account has loaded. **This week** fills the grocery dates from the preferred day. Save the range to update the shared grocery list.

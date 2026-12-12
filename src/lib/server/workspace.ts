@@ -134,7 +134,9 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const { rows: members } = await db.query<KitchenMember>(`select user_id as id,label,role from fork_it.workspace_members where workspace_id=$1 order by (role='owner') desc,label,user_id`, [workspace.id]);
   const { rows: savedSearches } = await db.query<SavedSearch>('select id,name,filters from fork_it.recipe_searches where workspace_id=$1 and user_id=$2 order by name', [workspace.id, user]);
   const { rows: customSlots } = await db.query<{ name: string }>('select name from fork_it.custom_meal_slots where workspace_id=$1 order by created_at,name', [workspace.id]);
+  const { rows: slotColors } = await db.query<{ slot: string; color: string }>('select slot,color from fork_it.meal_slot_colors where workspace_id=$1 and user_id=$2', [workspace.id, user]);
   const accountPreferences = await loadAccountPreferences(db, user);
   return { accountId: user, workspaceId: workspace.id, timeZone: workspace.timeZone, ...accountPreferences,
-    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)] };
+    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
+    mealSlotColors: Object.fromEntries(slotColors.map(({ slot, color }) => [slot, color])) };
 }

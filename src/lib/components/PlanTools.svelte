@@ -2,6 +2,7 @@
   import { CalendarPlus, Snowflake, X } from '@lucide/svelte';
   import { tick } from 'svelte';
   import ShareContent from './ShareContent.svelte';
+  import MealSlotLabel from './MealSlotLabel.svelte';
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
   import { addDays, displayDay, weekStart } from '$lib/domain/dates';
@@ -72,10 +73,10 @@
       <p>{displayDay(preview.start, { dateStyle: 'medium' })} to {displayDay(addDays(preview.start, 6), { dateStyle: 'medium' })}</p>
       {#if preview.additions.length}
         <h4>Menu entries to add</h4>
-        <ul>{#each preview.additions as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · {entry.slot} · {entry.title}</li>{/each}</ul>
+        <ul>{#each preview.additions as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
         {#if preview.overlaps.length}
           <h4>Already in these meal slots</h4>
-          <ul>{#each preview.overlaps as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · {entry.slot} · {entry.title}</li>{/each}</ul>
+          <ul>{#each preview.overlaps as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
           <p>Menu entries will be added alongside the existing plan.</p>
         {:else}<p>No existing entries in these meal slots.</p>{/if}
       {:else}<p>This menu has no entries to apply.</p>{/if}

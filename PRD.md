@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Let members personalize mealtime colors for each kitchen. Use the selected colors on planner entries, mealtime labels, and menu previews. Sync across the member’s devices and offer a reset to defaults.
 - Let each account choose its first weekday. Use the preference in the week and month calendar, printed weeks, week-based planning actions, and the **This week** grocery preset. Sync the preference across devices.
 - Duplicate an ordinary plan entry to a new date or mealtime, keeping the original and using its pinned recipe version and servings. Schedule a planned recipe or freezer meal as leftovers without adding grocery demand or reserving freezer portions.
 - Plan multiple recipes on one date with a mealtime and servings for each recipe. Use the full recipe library or the Queue to build the selection. Save all meals together and support the same workflow offline with cached recipes.

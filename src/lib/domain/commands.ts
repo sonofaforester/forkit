@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { manualBatchLimit, recipeSorts } from './model.ts';
+import { mealColors } from './meal-colors.ts';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -49,6 +50,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), maximumMinutes: z.number().int().min(0).max(20_160).optional(), sort: z.enum(recipeSorts).optional() }) }),
     z.object({ type: z.literal('search-remove'), id }),
     z.object({ type: z.literal('meal-slot-add'), name: slot }),
+    z.object({ type: z.literal('meal-slot-color'), slot, color: z.enum(Object.values(mealColors)).nullable() }),
+    z.object({ type: z.literal('meal-slot-color-reset') }),
     z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), recipeRevisionId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
     z.object({ type: z.literal('plan-add-recipes'), day,
       items: z.array(z.object({ id, slot, recipeId: id, recipeRevisionId: id, servings: amount.nullable().optional() })).min(1) }),
