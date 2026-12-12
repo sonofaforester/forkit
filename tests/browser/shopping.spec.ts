@@ -1493,6 +1493,79 @@ test('food log loads older dates, uses pinned meal nutrition, and keeps logged f
   await expect(calories).toHaveText(['240 kcal', '125 kcal', '—']);
 });
 
+test('shopping screen wake follows visibility, pauses for dialogs, and works after an offline relaunch', async ({ page, context }) => {
+  type WakeFixture = { requested: number; released: number; deny: boolean; visible: (visible: boolean) => void; stop: () => void };
+  await page.addInitScript(() => {
+    let visibility = 'visible';
+    const wake = { requested: 0, released: 0, deny: false, visible: (visible: boolean) => {
+      visibility = visible ? 'visible' : 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    }, stop: () => {} };
+    Object.defineProperty(window, 'shoppingWakeFixture', { value: wake });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: async () => {
+      wake.requested++;
+      if (wake.deny) throw new DOMException('Device power setting', 'NotAllowedError');
+      const lock = Object.assign(new EventTarget(), { released: false, release: async () => {
+        lock.released = true;
+        wake.released++;
+        lock.dispatchEvent(new Event('release'));
+      } });
+      wake.stop = () => void lock.release();
+      return lock;
+    } } });
+  });
+  const state = () => page.evaluate(() => {
+    const { requested, released } = (window as Window & { shoppingWakeFixture?: WakeFixture }).shoppingWakeFixture!;
+    return { requested, released };
+  });
+  const visible = (value: boolean) => page.evaluate((showing) => (window as Window & { shoppingWakeFixture?: WakeFixture }).shoppingWakeFixture!.visible(showing), value);
+  const groceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const toggle = page.getByRole('checkbox', { name: 'Keep screen awake' });
+  const awake = page.getByText('Screen awake while shopping.', { exact: true });
+  const rejected = page.getByText('This device could not keep the screen awake.', { exact: true });
+  await signIn(page);
+  await groceries();
+  await expect(toggle).not.toBeChecked();
+  expect(await state()).toEqual({ requested: 0, released: 0 });
+  await toggle.check();
+  await expect(awake).toBeVisible();
+  await visible(false);
+  await expect.poll(state).toEqual({ requested: 1, released: 1 });
+  await expect(awake).toHaveCount(0);
+  await visible(true);
+  await expect(awake).toBeVisible();
+  await expect.poll(state).toEqual({ requested: 2, released: 1 });
+
+  await page.getByRole('button', { name: 'Change dates', exact: true }).click();
+  await expect.poll(state).toEqual({ requested: 2, released: 2 });
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(awake).toBeVisible();
+  await page.evaluate(() => (window as Window & { shoppingWakeFixture?: WakeFixture }).shoppingWakeFixture!.stop());
+  await expect(rejected).toBeVisible();
+  expect(await state()).toEqual({ requested: 3, released: 3 });
+  await visible(false);
+  await page.evaluate(() => (window as Window & { shoppingWakeFixture?: WakeFixture }).shoppingWakeFixture!.deny = true);
+  await visible(true);
+  await expect(rejected).toBeVisible();
+  await expect(toggle).toBeChecked();
+  expect(await state()).toEqual({ requested: 4, released: 3 });
+
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await groceries();
+  await expect(toggle).toBeChecked();
+  await expect(awake).toBeVisible();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await expect.poll(state).toEqual({ requested: 1, released: 1 });
+  await groceries();
+  await expect(awake).toBeVisible();
+  await toggle.uncheck();
+  await expect(awake).toHaveCount(0);
+  await expect.poll(state).toEqual({ requested: 2, released: 2 });
+});
+
 test('cook mode restores recipe progress and timer deadlines and releases a late wake lock', async ({ page }, testInfo) => {
   await page.addInitScript(() => {
     const wake = { requested: 0, released: 0, resolve: () => {} };

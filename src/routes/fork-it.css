@@ -151,6 +151,8 @@ textarea { resize: vertical; }
 .stack { display: grid; gap: .9rem; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .check-label { display: flex; align-items: center; gap: .5rem; }
+.touch-check { min-height: 44px; }
+.touch-check input { inline-size: 26px; block-size: 26px; flex: none; margin: 0; }
 .notice { padding: .7rem .85rem; border: 1px solid #e7d398; background: #fff3cf; color: #4e3d17; border-radius: 8px; margin-top: .75rem; }
 .app-message { display: flex; align-items: center; justify-content: space-between; }
 dialog { position: fixed; border: 1px solid var(--line); border-radius: 15px; width: min(100% - 1.5rem, 40rem); max-height: calc(100dvh - 1.5rem); overflow: auto; padding: clamp(1rem, 4vw, 1.55rem); background: var(--paper); color: var(--ink); box-shadow: 0 24px 100px #121f1a3d; }

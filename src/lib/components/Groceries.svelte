@@ -1,9 +1,10 @@
 <script lang="ts">
   import { Check, ChevronDown, Download, Link, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
-  import { flushSync } from 'svelte';
+  import { flushSync, onMount } from 'svelte';
   import { downloadCsv } from '$lib/client/csv';
   import { exportGroceries } from '$lib/client/grocery-csv';
   import { api } from '$lib/client/requests';
+  import { keepScreenAwake } from '$lib/client/screen-wake';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import GroceryOutput from '$lib/components/GroceryOutput.svelte';
   import GrocerySharing from '$lib/components/GrocerySharing.svelte';
@@ -14,7 +15,8 @@
   import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatExactQuantity } from '$lib/domain/quantities';
 
-  let { view, dispatch, editRange, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
+  let { view, dispatch, editRange, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
+  const wakePreference = 'fork-it-shopping-keep-awake';
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
@@ -32,6 +34,9 @@
   let editAisle = $state('');
   let selectedStore = $state('all');
   let search = $state('');
+  let wakeSupported = $state(false);
+  let wakeEnabled = $state(false);
+  let awake = $state<boolean | undefined>();
   const list = $derived(view.groceries);
   const metric = $derived(view.metricUnits ?? false);
   const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
@@ -53,6 +58,21 @@
   const selectedItems = $derived(storeFilter === undefined ? needed : needed.filter(({ storeId }) => storeId === storeFilter));
   const count = $derived(selectedItems.length);
   const shareGroups = $derived(groupGroceryItems(selectedItems, view.stores));
+
+  onMount(() => {
+    wakeSupported = typeof navigator.wakeLock?.request === 'function';
+    try { wakeEnabled = localStorage.getItem(wakePreference) === 'true'; } catch { /* The option still works for this visit. */ }
+  });
+
+  $effect(() => {
+    awake = undefined;
+    if (wakeEnabled && wakeSupported && wakeAllowed) return keepScreenAwake((active) => awake = active);
+  });
+
+  function setWake(enabled: boolean) {
+    wakeEnabled = enabled;
+    try { localStorage.setItem(wakePreference, String(enabled)); } catch { /* The option still works for this visit. */ }
+  }
 
   function visible(row: { storeId: string; name: string }) {
     return (storeFilter === undefined || row.storeId === storeFilter) && normalizeIngredient(row.name).includes(query);
@@ -172,7 +192,13 @@
     {#each stores as store (store.id)}<option value={store.id}>{store.name} ({storeCounts.get(store.id) ?? 0} left)</option>{/each}
   </select></label>
 </div>
-<MetricToggle {metric} disabled={!canShop || busy} change={(value) => dispatch({ type: 'unit-display', metric: value })} />
+<div class="controls">
+  <MetricToggle {metric} disabled={!canShop || busy} change={(value) => dispatch({ type: 'unit-display', metric: value })} />
+  {#if wakeSupported}
+    <label class="check-label touch-check"><input type="checkbox" checked={wakeEnabled} onchange={(event) => setWake(event.currentTarget.checked)} /> Keep screen awake</label>
+    {#if wakeEnabled && awake !== undefined}<small role="status">{awake ? 'Screen awake while shopping.' : 'This device could not keep the screen awake.'}</small>{/if}
+  {/if}
+</div>
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}

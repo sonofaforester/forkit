@@ -7,9 +7,4 @@
   }
 </script>
 
-<label class="check-label"><input type="checkbox" checked={metric} {disabled} onchange={toggle} /> Show metric amounts</label>
-
-<style>
-  label { min-height: 44px; }
-  input { inline-size: 26px; block-size: 26px; flex: none; margin: 0; }
-</style>
+<label class="check-label touch-check"><input type="checkbox" checked={metric} {disabled} onchange={toggle} /> Show metric amounts</label>

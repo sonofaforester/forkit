@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ChefHat, ChevronLeft, ChevronRight, Clock3, X } from '@lucide/svelte';
+  import { keepScreenAwake } from '$lib/client/screen-wake';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { displayRecipeAmount } from '$lib/domain/groceries';
   import type { RecipeContent } from '$lib/domain/model';
@@ -21,43 +22,26 @@
   let now = $state(Date.now());
   let overview = $state(false);
   let ready = $state(false);
-  let lock: WakeLockSentinel | null = null;
-  let mounted = false;
-  let wakePending = false;
   const opened = $derived(recipes.find((entry) => entry.key === (selected || activeKey)) ?? recipes[0]);
   const scale = $derived(opened?.recipe.servings && opened.servings ? divide(opened.servings, opened.recipe.servings) : null);
   const progressState = $derived((opened && progress[opened.key]) ?? { step: 0, ingredients: [], steps: [] });
 
   function update(change: Partial<Progress>) { if (opened) progress[opened.key] = { ...progressState, ...change }; }
 
-  async function wake() {
-    if (!mounted || wakePending || !('wakeLock' in navigator) || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
-    wakePending = true;
-    try {
-      const acquired = await navigator.wakeLock.request('screen');
-      if (mounted && document.visibilityState === 'visible') lock = acquired;
-      else await acquired.release();
-    } catch { /* Screen can still be used normally. */ }
-    finally { wakePending = false; }
-  }
-
   onMount(() => {
-    mounted = true;
     try {
       const stored = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
       if (stored) { progress = stored.progress ?? {}; timers = stored.timers ?? []; }
     } catch { /* Progress can start fresh when local data is unavailable. */ }
     ready = true;
     const tick = () => { now = Date.now(); };
-    const visible = () => { tick(); void wake(); };
     const interval = setInterval(tick, 500);
-    document.addEventListener('visibilitychange', visible);
-    void wake();
+    document.addEventListener('visibilitychange', tick);
+    const stopWake = keepScreenAwake();
     return () => {
-      mounted = false;
       clearInterval(interval);
-      document.removeEventListener('visibilitychange', visible);
-      void lock?.release().catch(() => {});
+      document.removeEventListener('visibilitychange', tick);
+      stopWake?.();
     };
   });
 
