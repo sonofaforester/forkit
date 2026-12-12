@@ -1,8 +1,9 @@
-import type { Command } from '$lib/domain/commands';
+import type { Change, Command } from '$lib/domain/commands';
 import type { WorkspaceView } from '$lib/domain/model';
 import type { CachedRecipePhoto } from './recipe-photo-cache.ts';
 
-export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string; photos?: CachedRecipePhoto[] };
+export type RecipeDraft = Extract<Change, { type: 'recipe-save' }>;
+export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string; photos?: CachedRecipePhoto[]; recipeDrafts?: RecipeDraft[] };
 
 function openStorage(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

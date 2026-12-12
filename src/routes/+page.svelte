@@ -6,7 +6,7 @@
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { downloadCsv } from '$lib/client/csv';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
-  import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
+  import { loadOffline, storeOffline, updateOffline, type OfflineRecord, type RecipeDraft } from '$lib/client/storage';
   import { watchSessionTabs } from '$lib/client/session-tabs';
   import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
@@ -66,6 +66,7 @@
   let recipeMealId = $state('');
   let editingRecipe: Recipe | undefined = $state(undefined);
   let initialRecipe: RecipeContent | undefined = $state(undefined);
+  let recoveringRecipe: RecipeDraft | undefined = $state();
   let originalNew = () => ({ title: '', description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: '' });
   let targetStart = $state('');
   let targetEnd = $state('');
@@ -185,7 +186,7 @@
         return;
       }
       if (record && record.view.accountId !== session.accountId) {
-        if (record.pending.length) {
+        if (record.pending.length || record.recipeDrafts?.length) {
           await lockOfflineAccess('Offline changes belong to a different account. Sign out and return to that account to sync them.');
           account = session.accountId;
           return;
@@ -196,18 +197,23 @@
       }
       account = session.accountId;
       const settled = new Set<string>();
+      const rejectedRecipes = new Map<string, RecipeDraft>();
       for (const command of canStoreOffline ? record?.pending.slice() ?? [] : []) {
+        const reject = () => {
+          onRejected?.(command.operationId);
+          if (command.change.type === 'recipe-save') rejectedRecipes.set(command.change.id, $state.snapshot(command.change));
+        };
         try {
           const result = await sendCommand(command, session.accountId);
           if (!isCurrent()) return;
           if (result.status === 'review') {
-            onRejected?.(command.operationId);
+            reject();
             message = result.message ?? 'A pending edit needs review.';
           }
         } catch (cause) {
           if (!isCurrent()) return;
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
-          onRejected?.(command.operationId);
+          reject();
           message = describe(cause);
         }
         settled.add(command.operationId);
@@ -226,10 +232,12 @@
         if (!isCurrent()) return draft;
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
         const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
+        const recipeDrafts = sameKitchen ? new Map((draft.recipeDrafts ?? []).map((recipe) => [recipe.id, recipe])) : new Map<string, RecipeDraft>();
+        if (sameKitchen) for (const [id, recipe] of rejectedRecipes) recipeDrafts.set(id, recipe);
         // Publish the server view and settle its queued edits together so the old
         // snapshot cannot briefly replace the optimistic shopping state.
         return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [],
-          photos: sameKitchen ? visibleRecipePhotos(draft.photos, loaded) : [], syncedAt: Date.now(), sessionStamp: stamp };
+          photos: sameKitchen ? visibleRecipePhotos(draft.photos, loaded) : [], recipeDrafts: [...recipeDrafts.values()], syncedAt: Date.now(), sessionStamp: stamp };
       };
       if (canStoreOffline) {
         try {
@@ -239,6 +247,7 @@
         }
         catch { canStoreOffline = false; record = nextSnapshot(record); }
       } else record = nextSnapshot(record);
+      if (rejectedRecipes.size) message = `${message ? `${message} ` : ''}Your unsynced recipe changes are saved under Offline recipe drafts in Recipes.`;
       isOnline = true;
     } catch (cause) {
       if (!isCurrent()) return;
@@ -316,7 +325,7 @@
     const active = record;
     try {
       try {
-        const pending = await updateOffline((saved) => saved?.pending.length ? saved : null);
+        const pending = await updateOffline((saved) => saved && (saved.pending.length || saved.recipeDrafts?.length) ? saved : null);
         if (pending) {
           if (!window.confirm('This device has unsynced changes. Clear them and sign out?')) return;
           await persist(null);
@@ -404,7 +413,28 @@
   }
 
   function showEditor(recipe?: Recipe, draft?: RecipeContent) {
-    editingRecipe = recipe; initialRecipe = draft; allowDuplicate = false; importNotes = []; dialog = 'recipe-editor';
+    editingRecipe = recipe; initialRecipe = draft; recoveringRecipe = undefined; allowDuplicate = false; importNotes = []; dialog = 'recipe-editor';
+  }
+
+  function reviewRecipeDraft(draft: RecipeDraft) {
+    const current = view?.recipes.find(({ id }) => id === draft.id);
+    showEditor(current, draft.content);
+    recoveringRecipe = draft;
+    importNotes = [current ? 'Review your offline changes and save them as a new version of this recipe.' : 'Review your offline changes and save them as a new recipe.'];
+    message = '';
+  }
+
+  async function clearRecipeDraft(draft: RecipeDraft) {
+    const active = record;
+    if (!active || active.needsSignIn) return;
+    const matches = (saved: OfflineRecord | null): saved is OfflineRecord => !!saved && saved.sessionStamp === active.sessionStamp && !saved.needsSignIn
+      && saved.view.accountId === active.view.accountId && saved.view.workspaceId === active.view.workspaceId;
+    try {
+      const saved = await updateOffline((snapshot) => matches(snapshot) ? {
+        ...snapshot, recipeDrafts: snapshot.recipeDrafts?.filter((entry) => entry.id !== draft.id || entry.revisionId !== draft.revisionId)
+      } : snapshot);
+      if (matches(saved) && matches(record) && (sessionTabs?.current() ?? '') === (active.sessionStamp ?? '')) record = { ...record, recipeDrafts: saved.recipeDrafts };
+    } catch { message = 'This device could not clear the offline recipe draft.'; }
   }
 
   function startPaste(url = '') {
@@ -666,12 +696,14 @@
 
   async function switchWorkspace(workspaceId: string) {
     if (record?.pending.length) { message = 'Sync this kitchen’s pending changes before switching.'; return; }
+    if (record?.recipeDrafts?.length) { message = 'Review or discard this kitchen’s offline recipe drafts before switching.'; return; }
     requestedWorkspace = workspaceId;
     await refresh();
   }
 
   async function acceptHousehold() {
     if (!joinToken || record?.pending.length) { message = 'Sync pending changes before joining another kitchen.'; return; }
+    if (record?.recipeDrafts?.length) { message = 'Review or discard this kitchen’s offline recipe drafts before joining another kitchen.'; return; }
     try {
       const result = await api<{ workspace: string }>('/api/households', 'POST', { action: 'accept', token: joinToken });
       joinToken = '';
@@ -724,7 +756,9 @@
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} />
+      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
+        discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
+        {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
@@ -763,11 +797,15 @@
         } finally { savingSharedMenu = false; }
       }}>{savingSharedMenu ? 'Saving menu…' : 'Save menu and recipes'}</button>
     {:else if dialog === 'recipe-editor'}
-      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} {importNotes} workspace={view.workspaceId} save={async (content, labels, personalNotes) => {
+      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} recovered={recoveringRecipe} {importNotes} workspace={view.workspaceId} online={isOnline} canSave={canShop && !busy && !syncing} save={async (content, labels, personalNotes) => {
         if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
           message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
         }
-        return dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null, content, labels, personalNotes });
+        const recovered = recoveringRecipe;
+        const saved = await dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null,
+          revisionId: crypto.randomUUID(), ...(recovered && !editingRecipe ? { initiallyPrivate: true } : {}), content, labels, personalNotes });
+        if (saved && recovered) await clearRecipeDraft(recovered);
+        return saved;
       }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
       {@const totalMinutes = totalRecipeMinutes(selected)}
@@ -789,7 +827,7 @@
         const input = event.currentTarget;
         if (libraryRecipe && !await dispatch({ type: 'recipe-rate', id: libraryRecipe.id, rating: Number(input.value) || null })) input.value = String(libraryRecipe?.rating ?? 0);
       }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if libraryRecipe.lastPlanned}<p>Last planned {libraryRecipe.lastPlanned}</p>{/if}</div>
-      <div class="controls"><button class="primary" disabled={!canShop || busy || syncing || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <div class="controls"><button class="primary" disabled={!canShop || busy || syncing || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!canShop || busy || syncing} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!canShop || busy || syncing} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
       <label class="check-label"><input type="checkbox" checked={!!libraryRecipe.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
         if (libraryRecipe && !await dispatch({ type: 'recipe-privacy', id: libraryRecipe.id, onlyMe: input.checked })) input.checked = !!libraryRecipe?.onlyMe;

@@ -742,6 +742,109 @@ test('grocery sharing, print and offline exports keep aisles and remaining quant
   await downloadPdf(page, page.getByRole('main'), 'fork-it-groceries.pdf');
 });
 
+test('offline recipe revisions can be scheduled and conflicted text stays available for review', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const id = crypto.randomUUID();
+  const marker = id.slice(0, 8);
+  const existingTitle = `Pesto toast ${marker}`;
+  const draftedTitle = `Chive toast ${marker}`;
+  const createdTitle = `Citrus lentils ${marker}`;
+  const carrots = `carrots ${marker}`;
+  const peppers = `peppers ${marker}`;
+  const chives = `chives ${marker}`;
+  const note = `Try this with seed bread ${marker}.`;
+  const original: RecipeContent = {
+    title: existingTitle, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null,
+    ingredients: [], steps: ['Toast the bread.'], prepNotes: ''
+  };
+  const send = async (change: Change, tab = page) => {
+    const result = await requestOn(tab, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'list-range', start: localDay(), end: localDay() });
+  await send({ type: 'recipe-save', id, expectedRevision: null, content: original, labels: [], personalNotes: '' });
+  const prior = (await load()).recipes.find((recipe) => recipe.id === id)!;
+  const dialog = page.getByRole('dialog');
+  const recipes = () => page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  const open = (name: string) => page.locator('.recipe-card').filter({ has: page.getByRole('heading', { name, exact: true }) }).click();
+  const edit = () => dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+  const save = () => dialog.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  const addToPlan = async (slot: string) => {
+    await dialog.getByRole('button', { name: 'Add to plan', exact: true }).click();
+    await dialog.getByRole('combobox', { name: 'Mealtime' }).selectOption(slot);
+    await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+  };
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const desktop = await browser.newPage();
+  try {
+    await signIn(desktop, email);
+    await context.setOffline(true);
+    await recipes();
+    await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+    await expect(dialog.getByLabel('Upload photo')).toBeDisabled();
+    await dialog.getByLabel('Recipe name').fill(createdTitle);
+    await dialog.getByLabel('Servings').fill('2');
+    await dialog.getByLabel('Ingredients').fill(`1 cup ${carrots}`);
+    await dialog.getByLabel('Directions').fill('Toss with lemon.');
+    await save();
+    await open(createdTitle);
+    await addToPlan('Lunch');
+    await open(createdTitle);
+    await edit();
+    await dialog.getByLabel('Ingredients').fill(`2 cups ${peppers}`);
+    await save();
+    await open(createdTitle);
+    await addToPlan('Dinner');
+
+    await open(existingTitle);
+    await edit();
+    await dialog.getByLabel('Recipe name').fill(draftedTitle);
+    await dialog.getByLabel('Ingredients').fill(`1 cup ${chives}`);
+    await dialog.getByLabel('Personal notes').fill(note);
+    await dialog.getByLabel('Labels', { exact: true }).fill('Toast ideas');
+    await save();
+    await open(draftedTitle);
+    await addToPlan('Snack');
+    await page.reload();
+    await expect(page.getByText('6 pending', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+    await expect(page.getByRole('button', { name: `Sources for ${peppers}` })).toBeVisible();
+    await page.getByRole('button', { name: `Check off ${carrots}`, exact: true }).click();
+    await expect(page.getByText('7 pending', { exact: true })).toBeVisible();
+
+    const desktopTitle = `Garlic pesto toast ${marker}`;
+    await send({ type: 'recipe-save', id, expectedRevision: prior.revisionId, content: { ...original, title: desktopTitle }, labels: [], personalNotes: '' }, desktop);
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: `Sources for ${chives}` })).toHaveCount(0);
+    const synced = await load(desktop);
+    const planned = synced.plan.filter((entry) => entry.title === createdTitle);
+    expect(planned).toEqual([
+      expect.objectContaining({ slot: 'Lunch', recipe: expect.objectContaining({ ingredients: [expect.objectContaining({ name: carrots })] }) }),
+      expect.objectContaining({ slot: 'Dinner', recipe: expect.objectContaining({ ingredients: [expect.objectContaining({ name: peppers })] }) })
+    ]);
+    const check = groceryRows(synced).find(({ name }) => name === carrots)!;
+    expect(synced.groceries.generatedState[check.key].covered).toEqual({ numerator: 48, denominator: 1 });
+    expect(synced.recipes.find((recipe) => recipe.id === id)?.title).toBe(desktopTitle);
+    expect(synced.plan.some((entry) => entry.title === draftedTitle)).toBe(false);
+
+    await page.reload();
+    await recipes();
+    await page.getByRole('button', { name: `Review draft for ${draftedTitle}`, exact: true }).click();
+    await expect(dialog.getByLabel('Recipe name')).toHaveValue(draftedTitle);
+    await expect(dialog.getByLabel('Labels', { exact: true })).toHaveValue('Toast ideas');
+    await expect(dialog.getByLabel('Personal notes')).toHaveValue(note);
+    await save();
+    await expect(page.getByRole('button', { name: `Review draft for ${draftedTitle}`, exact: true })).toHaveCount(0);
+    expect((await load(desktop)).recipes.find((recipe) => recipe.id === id)).toMatchObject({ title: draftedTitle, labels: ['Toast ideas'], personalNotes: note });
+  } finally { await desktop.close(); }
+});
+
 test('offline planner keeps the chosen recipe version and rejects edits based on a conflicting plan', async ({ page, context, browser }) => {
   const email = 'offline-planner@example.test';
   await signIn(page, email);

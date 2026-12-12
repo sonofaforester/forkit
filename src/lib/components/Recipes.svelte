@@ -1,11 +1,13 @@
 <script lang="ts">
   import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
+  import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
 
-  let { recipes, open, add, paste, importCsv, online, savedSearches, dispatch }: {
-    recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean;
+  let { recipes, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
+    recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
   } = $props();
   let filters: RecipeFilters = $state({ ...defaultRecipeFilters });
@@ -36,7 +38,18 @@
   }
 </script>
 
-<header class="page-heading"><div><h1>Recipes</h1><p>Your favorite things to cook, all in one place.</p></div><button class="primary" disabled={!online} onclick={add}><Plus size={19} /> New recipe</button></header>
+<header class="page-heading"><div><h1>Recipes</h1><p>Your favorite things to cook, all in one place.</p></div><button class="primary" disabled={!canEdit} onclick={add}><Plus size={19} /> New recipe</button></header>
+{#if recipeDrafts.length}
+  <section class="recipe-filters stack" aria-labelledby="offline-recipe-drafts">
+    <h2 id="offline-recipe-drafts">Offline recipe drafts</h2>
+    {#each recipeDrafts as draft (draft.id)}
+      <div class="controls"><strong>{draft.content.title}</strong>
+        <button class="secondary small" aria-label={`Review draft for ${draft.content.title}`} disabled={!canEdit} onclick={() => reviewDraft(draft)}>Review draft</button>
+        <button class="quiet" aria-label={`Discard draft for ${draft.content.title}`} disabled={!canEdit} onclick={() => discardDraft(draft)}>Discard draft</button>
+      </div>
+    {/each}
+  </section>
+{/if}
 <div class="library-controls">
   <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
   <button class="secondary" class:selected={filters.queued} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>

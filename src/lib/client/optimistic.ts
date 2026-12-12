@@ -4,6 +4,7 @@ import { parseIngredient } from '$lib/domain/ingredients';
 import { groceryRows, manualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
 type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
+type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
 
 function isPlanChange(change: Change): change is PlanChange {
   return change.type === 'plan-add' || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
@@ -19,7 +20,21 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     const entry = view.plan.find(({ id }) => id === change.id);
     return !!entry && canPlanOffline(entry);
   }
-  return change.type === 'unit-display' || change.type === 'manual-add' || change.type === 'manual-state' || change.type === 'grocery-intent';
+  return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
+    || change.type === 'manual-add' || change.type === 'manual-state' || change.type === 'grocery-intent';
+}
+
+function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceView {
+  const current = view.recipes.find(({ id }) => id === change.id);
+  if (!change.revisionId || (current?.revisionId ?? null) !== change.expectedRevision) return view;
+  const recipe = {
+    ...current, ...change.content,
+    totalMinutes: change.content.totalMinutes === undefined ? current?.totalMinutes : change.content.totalMinutes,
+    id: change.id, revisionId: change.revisionId, labels: [...new Set(change.labels)], queued: current?.queued ?? false,
+    personalNotes: change.personalNotes, onlyMe: current?.onlyMe ?? !!change.initiallyPrivate,
+    rating: current ? current.rating : change.initialRating ?? null
+  };
+  return { ...view, recipes: current ? view.recipes.map((item) => item.id === current.id ? recipe : item) : [...view.recipes, recipe] };
 }
 
 function chosenRecipe(view: WorkspaceView, id: string | undefined, revisionId: string | undefined) {
@@ -74,9 +89,13 @@ function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceVie
 
 export function pendingDependencies(view: WorkspaceView, pending: Command[], change: Change): string[] {
   if (!pending.length) return [];
+  const selectedRevision = change.type === 'recipe-save' ? change.expectedRevision
+    : change.type === 'plan-add' || (change.type === 'plan-edit' && change.useLatestRecipe) ? change.recipeRevisionId : undefined;
+  const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
+  if (change.type === 'recipe-save') return recipeChange ? [recipeChange.operationId] : [];
   if (isPlanChange(change)) {
     const previous = pending.findLast(({ change: edit }) => isPlanChange(edit) && edit.id === change.id);
-    return previous ? [previous.operationId] : [];
+    return [recipeChange, previous].flatMap((command) => command ? [command.operationId] : []);
   }
   if (change.type !== 'grocery-intent') return [];
   // Retain the edits that changed this row's demand so a rejected plan edit cannot
@@ -85,6 +104,10 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
   const dependencies: string[] = [];
   let signatureBefore = signature(view);
   for (const command of pending) {
+    if (command.change.type === 'recipe-save') {
+      view = applyRecipeOffline(view, command.change);
+      continue;
+    }
     if (!isPlanChange(command.change)) continue;
     view = applyPlanOffline(view, command.change);
     const nextSignature = signature(view);
@@ -99,6 +122,7 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
 
 export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView {
   if (change.type === 'unit-display') return { ...view, metricUnits: change.metric };
+  if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   const groceries = view.groceries;
   if (change.type === 'manual-add' && change.listId === groceries.id && !groceries.manual.some((item) => item.id === change.id)) {
