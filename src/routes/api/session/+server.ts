@@ -1,4 +1,5 @@
 import { env } from 'cloudflare:workers';
+import { googleEnabled } from '$lib/server/auth-settings';
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
@@ -7,7 +8,8 @@ const credentials = z.object({ email: z.email(), password: z.string().min(8).max
 
 export const GET: RequestHandler = async ({ locals }) => {
   const user = await locals.getVerifiedUser();
-  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null, deliveryAvailable: !!env.INSTACART_API_KEY });
+  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null,
+    googleAvailable: !user && !!locals.supabase && await googleEnabled(), deliveryAvailable: !!env.INSTACART_API_KEY });
 };
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {

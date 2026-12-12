@@ -24,7 +24,7 @@
   import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
 
-  type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean };
+  type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type Panel = 'recipes' | 'plan' | 'groceries';
   type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
@@ -37,6 +37,9 @@
   let configured = $state(true);
   let ready = $state(false);
   let isOnline = $state(false);
+  let browserConnected = $state(true);
+  let googleAvailable = $state(false);
+  let authReturning = false;
   let deliveryAvailable = $state(false);
   let busy = $state(false);
   let syncing = $state(false);
@@ -110,6 +113,8 @@
       const session = await api<Session>('/api/session');
       configured = session.configured ?? true;
       deliveryAvailable = session.deliveryAvailable ?? false;
+      googleAvailable = session.googleAvailable ?? false;
+      authReturning = false;
       if (!session.accountId) {
         isOnline = false;
         account = null;
@@ -152,6 +157,7 @@
       isOnline = true;
     } catch (cause) {
       isOnline = false;
+      if (!account && record && !authReturning && !(cause instanceof RequestFailure)) account = record.view.accountId;
       if (cause instanceof RequestFailure || !record) message = describe(cause);
     } finally { syncing = false; ready = true; }
   }
@@ -161,6 +167,15 @@
     const token = link.searchParams.get('join');
     const share = link.searchParams.get('share');
     const capture = link.searchParams.get('import');
+    const authResult = link.searchParams.get('auth_result');
+    browserConnected = navigator.onLine;
+    if (authResult) {
+      authReturning = true;
+      if (authResult === 'canceled') message = 'Google sign-in was canceled. You can try again.';
+      if (authResult === 'failed') message = 'Sign-in could not be completed. Try again or use your email and password.';
+      link.searchParams.delete('auth_result');
+      history.replaceState(history.state, '', link);
+    }
     clipper = `javascript:void(window.open(${JSON.stringify(`${link.origin}/?import=`)}+encodeURIComponent(location.href),'_blank','noopener'))`;
     if (capture && /^https?:\/\//i.test(capture) && capture.length <= 2000) {
       clippedUrl = capture;
@@ -178,16 +193,17 @@
       history.replaceState(history.state, '', link);
     }
     void (async () => {
-      try { record = await loadOffline(); if (record) account = record.view.accountId; }
+      try { record = await loadOffline(); if (record && !browserConnected && !authReturning) account = record.view.accountId; }
       catch { message = 'Offline storage could not be opened on this device.'; }
       await refresh();
     })();
-    const gone = () => { isOnline = false; };
+    const gone = () => { browserConnected = false; isOnline = false; };
+    const connected = () => { browserConnected = true; void refresh(); };
     const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
-    window.addEventListener('online', refresh);
+    window.addEventListener('online', connected);
     window.addEventListener('offline', gone);
     document.addEventListener('visibilitychange', visible);
-    return () => { window.removeEventListener('online', refresh); window.removeEventListener('offline', gone); document.removeEventListener('visibilitychange', visible); };
+    return () => { window.removeEventListener('online', connected); window.removeEventListener('offline', gone); document.removeEventListener('visibilitychange', visible); };
   });
 
   async function authenticate(event: SubmitEvent) {
@@ -209,6 +225,22 @@
       await persist(null); account = null; requestedWorkspace = undefined; isOnline = false; close();
     }
     catch (cause) { message = describe(cause); }
+  }
+
+  async function switchSignedInAccount() {
+    try {
+      await api('/api/session', 'DELETE');
+      account = null; isOnline = false; message = 'Sign back into the original account to sync this device.';
+      await refresh();
+    } catch (cause) { message = describe(cause); }
+  }
+
+  async function signInWithGoogle() {
+    busy = true; message = '';
+    try {
+      const { url } = await api<{ url: string }>('/auth/google', 'POST', { join: joinToken || undefined, share: shareToken || undefined });
+      location.assign(url);
+    } catch (cause) { message = describe(cause); busy = false; }
   }
 
   async function dispatch(change: Change): Promise<boolean> {
@@ -392,8 +424,13 @@
     <section class="welcome-content"><div class="auth-box"><h2>{authMode === 'signup' ? 'Create your account' : 'Welcome to Fork It'}</h2>
       {#if joinToken}<p>Sign in or create an account to accept a household invitation.</p>{/if}
       {#if shareToken}<p>Sign in to review a recipe or menu someone shared with you.</p>{/if}
-      {#if !ready}<p>Opening your kitchen…</p>{:else}
+      {#if !ready}<p>Opening your kitchen…</p>
+      {:else if account && record && account !== record.view.accountId}
+        <button class="secondary" disabled={!browserConnected} onclick={switchSignedInAccount}>Sign out and switch accounts</button>
+      {:else}
         <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || !configured}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
+        {#if googleAvailable}<button class="secondary google-sign-in" disabled={busy || !browserConnected} onclick={signInWithGoogle}>Continue with Google</button>{/if}
+        {#if !browserConnected}<p class="notice" role="status">Connect to the internet to sign in.</p>{/if}
         <button class="quiet auth-toggle" onclick={() => authMode = authMode === 'signin' ? 'signup' : 'signin'}>{authMode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}</button>
         {#if !configured}<p class="notice" role="status">This installation is waiting for its Supabase sign-in settings.</p>{/if}
       {/if}

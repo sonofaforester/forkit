@@ -41,6 +41,40 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
   await check('Grocery list');
 });
 
+test('Google sign-in handles cancel and retry, retains intended links, and uses the verified account', async ({ page, browser }) => {
+  const emailPage = await browser.newPage();
+  await signIn(emailPage);
+  const emailWorkspace = JSON.parse((await requestOn(emailPage, '/api/workspace')).text);
+  await emailPage.close();
+
+  await page.goto(`/?join=${'a'.repeat(64)}&share=${'b'.repeat(64)}`);
+  const google = page.getByRole('button', { name: 'Continue with Google' });
+  await google.click();
+  await expect(page.getByRole('heading', { name: 'Google test provider' })).toBeVisible();
+  await page.getByRole('link', { name: 'Cancel Google sign-in' }).click();
+  await expect(page.getByText('Google sign-in was canceled. You can try again.')).toBeVisible();
+  await expect(page.getByText('Sign in or create an account to accept a household invitation.')).toBeVisible();
+
+  await google.click();
+  await page.getByRole('link', { name: 'Return an invalid code' }).click();
+  await expect(page.getByText('Sign-in could not be completed. Try again or use your email and password.')).toBeVisible();
+
+  await google.click();
+  await page.getByRole('link', { name: 'Continue as the test cook' }).click();
+  await expect(page.getByRole('heading', { name: 'Meal plan' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accept invitation' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Review shared item' })).toBeVisible();
+  const workspace = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(workspace.accountId).toBe(emailWorkspace.accountId);
+  expect(workspace.workspaceId).toBe(emailWorkspace.workspaceId);
+  const sessionCookies = (await page.context().cookies()).filter(({ name }) => /-auth-token(?:\.\d+)?$/.test(name));
+  expect(sessionCookies.length).toBeGreaterThan(0);
+  for (const { value, httpOnly } of sessionCookies) {
+    expect(httpOnly).toBe(true);
+    expect(Buffer.from(value.replace(/^base64-/, ''), 'base64url').toString()).not.toContain('fixture-google');
+  }
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

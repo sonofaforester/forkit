@@ -1,11 +1,12 @@
 import { createServer } from 'node:http';
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 
 const users = [
   { id: 'a34cbbb5-ad7c-4240-83d8-7f10ccedc5ac', email: 'cook@example.test' },
   { id: '5fb077c8-2c61-4605-8db7-2c6e34328afd', email: 'other@example.test' },
   { id: '8573cc68-d18e-46ad-abe5-5e78f82c6314', email: 'planner@example.test' }
 ].map((user) => ({ ...user, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }));
+const oauthCodes = new Map();
 
 /** @param {(typeof users)[number]} user */
 function issue(user) {
@@ -19,11 +20,34 @@ function issue(user) {
 
 createServer(async (request, response) => {
   response.setHeader('content-type', 'application/json');
-  const path = new URL(request.url ?? '/', 'http://127.0.0.1').pathname;
+  const url = new URL(request.url ?? '/', 'http://127.0.0.1');
+  const path = url.pathname;
+  if (path === '/auth/v1/settings') return response.end(JSON.stringify({ external: { google: true } }));
+  if (path === '/auth/v1/authorize' && url.searchParams.get('provider') === 'google') {
+    const callback = url.searchParams.get('redirect_to');
+    const challenge = url.searchParams.get('code_challenge');
+    if (callback === 'http://127.0.0.1:4173/auth/confirm' && challenge && url.searchParams.get('code_challenge_method') === 's256') {
+      const code = randomUUID();
+      oauthCodes.set(code, challenge);
+      response.setHeader('content-type', 'text/html; charset=utf-8');
+      return response.end(`<!doctype html><html lang="en"><title>Google test provider</title>
+        <h1>Google test provider</h1>
+        <a href="${callback}?error=access_denied">Cancel Google sign-in</a>
+        <a href="${callback}?code=invalid">Return an invalid code</a>
+        <a href="${callback}?code=${code}">Continue as the test cook</a></html>`);
+    }
+  }
   if (path === '/auth/v1/token' && request.method === 'POST') {
     let body = '';
     for await (const chunk of request) body += chunk;
-    const { email, password } = JSON.parse(body);
+    const { email, password, auth_code: code, code_verifier: verifier } = JSON.parse(body);
+    if (url.searchParams.get('grant_type') === 'pkce' && typeof code === 'string' && typeof verifier === 'string') {
+      const challenge = oauthCodes.get(code);
+      oauthCodes.delete(code);
+      if (challenge === createHash('sha256').update(verifier).digest('base64url')) {
+        return response.end(JSON.stringify({ ...issue(users[0]), provider_token: 'fixture-google-access', provider_refresh_token: 'fixture-google-refresh' }));
+      }
+    }
     const user = users.find((entry) => entry.email === email);
     if (user && password === 'test-password') return response.end(JSON.stringify(issue(user)));
   } else if (path === '/auth/v1/user') {
