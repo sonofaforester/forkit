@@ -105,30 +105,42 @@
     record = next;
   }
 
+  async function lockOfflineAccess(reason?: string) {
+    account = null;
+    isOnline = false;
+    close();
+    try {
+      if (record && !record.needsSignIn) {
+        const { accountId, workspaceId } = record.view;
+        record = { ...record, needsSignIn: true };
+        record = await updateOffline((stored) => stored?.view.accountId === accountId && stored.view.workspaceId === workspaceId
+          ? { ...stored, needsSignIn: true } : stored);
+      }
+      if (reason) message = reason;
+    } catch (cause) { message = describe(cause); }
+  }
+
   async function refresh() {
     if (syncing) return;
     syncing = true;
     try {
-      const latest = await loadOffline();
-      if (latest) record = latest;
+      record = await loadOffline();
       const session = await api<Session>('/api/session');
       configured = session.configured ?? true;
       deliveryAvailable = session.deliveryAvailable ?? false;
       googleAvailable = session.googleAvailable ?? false;
       authReturning = false;
       if (!session.accountId) {
-        isOnline = false;
-        account = null;
-        if (record) message = 'Sign back into the same account to sync this device.';
+        await lockOfflineAccess(record ? 'Sign back into the same account to sync this device.' : undefined);
         return;
       }
       if (record && record.view.accountId !== session.accountId) {
         if (record.pending.length) {
-          message = 'Offline changes belong to a different account. Sign out and return to that account to sync them.';
+          await lockOfflineAccess('Offline changes belong to a different account. Sign out and return to that account to sync them.');
           account = session.accountId;
-          isOnline = false;
           return;
         }
+        close();
         await persist(null);
       }
       account = session.accountId;
@@ -158,8 +170,10 @@
       isOnline = true;
     } catch (cause) {
       isOnline = false;
-      if (!account && record && !authReturning && !(cause instanceof RequestFailure)) account = record.view.accountId;
-      if (cause instanceof RequestFailure || !record) message = describe(cause);
+      if (cause instanceof RequestFailure && cause.status === 401) {
+        await lockOfflineAccess('Sign back into the same account to sync this device.');
+      } else if (cause instanceof RequestFailure || !record) message = describe(cause);
+      else if (!account && !record.needsSignIn && !authReturning) account = record.view.accountId;
     } finally { syncing = false; ready = true; }
   }
 
@@ -193,11 +207,7 @@
       link.searchParams.delete('join');
       history.replaceState(history.state, '', link);
     }
-    void (async () => {
-      try { record = await loadOffline(); if (record && !browserConnected && !authReturning) account = record.view.accountId; }
-      catch { message = 'Offline storage could not be opened on this device.'; }
-      await refresh();
-    })();
+    void refresh();
     const gone = () => { browserConnected = false; isOnline = false; };
     const connected = () => { browserConnected = true; void refresh(); };
     const visible = () => { if (document.visibilityState === 'visible') void refresh(); };
@@ -245,7 +255,7 @@
   }
 
   async function dispatch(change: Change): Promise<boolean> {
-    if (!record || account !== record.view.accountId || busy || syncing) return false;
+    if (!record || record.needsSignIn || account !== record.view.accountId || busy || syncing) return false;
     const command: Command = { operationId: crypto.randomUUID(), workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
     message = '';
     busy = true;
@@ -254,7 +264,7 @@
         const owner = record.view.accountId;
         const workspace = record.view.workspaceId;
         record = await updateOffline((stored) => {
-          if (!stored || stored.view.accountId !== owner || stored.view.workspaceId !== workspace) throw new Error('This device changed accounts. Reload before editing.');
+          if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace) throw new Error('This device changed accounts. Reload before editing.');
           return { ...stored, pending: [...stored.pending, command] };
         });
         if (isOnline) await refresh();
@@ -265,7 +275,12 @@
       if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
       await refresh();
       return true;
-    } catch (cause) { message = describe(cause); return false; }
+    } catch (cause) {
+      if (cause instanceof RequestFailure && cause.status === 401) {
+        await lockOfflineAccess('Sign back into the same account to sync this device.');
+      } else message = describe(cause);
+      return false;
+    }
     finally { busy = false; }
   }
 
@@ -422,7 +437,7 @@
 
 <svelte:head><title>Fork It — Meal planning and recipes</title><meta name="description" content="Plan your meals, save your recipes, and shop from one list." /><meta name="referrer" content="no-referrer" /></svelte:head>
 
-{#if !view || !account || account !== view.accountId}
+{#if !view || record?.needsSignIn || !account || account !== view.accountId}
   <main class="welcome">
     <div class="welcome-art"><div class="welcome-brand"><ForkKnife size={34} strokeWidth={1.6} /> Fork It</div><div class="welcome-copy"><h1>Why subscribe<br />when you can<br /><em>build it?</em></h1><p>Recipes, meal plans, and groceries in one kitchen.</p></div><div class="welcome-decoration" aria-hidden="true"><ChefHat size={170} strokeWidth={0.55} /></div></div>
     <section class="welcome-content"><div class="auth-box"><h2>{authMode === 'signup' ? 'Create your account' : 'Welcome to Fork It'}</h2>
@@ -432,8 +447,8 @@
       {:else if account && record && account !== record.view.accountId}
         <button class="secondary" disabled={!browserConnected} onclick={switchSignedInAccount}>Sign out and switch accounts</button>
       {:else}
-        <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || !configured}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
-        {#if googleAvailable}<button class="secondary google-sign-in" disabled={busy || !browserConnected} onclick={signInWithGoogle}>Continue with Google</button>{/if}
+        <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || syncing || !configured || !browserConnected}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
+        {#if googleAvailable}<button class="secondary google-sign-in" disabled={busy || syncing || !browserConnected} onclick={signInWithGoogle}>Continue with Google</button>{/if}
         {#if !browserConnected}<p class="notice" role="status">Connect to the internet to sign in.</p>{/if}
         <button class="quiet auth-toggle" onclick={() => authMode = authMode === 'signin' ? 'signup' : 'signin'}>{authMode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}</button>
         {#if !configured}<p class="notice" role="status">This installation is waiting for its Supabase sign-in settings.</p>{/if}
@@ -457,7 +472,7 @@
   </div>
 {/if}
 
-{#if dialog && view}
+{#if dialog && view && account === view.accountId && !record?.needsSignIn}
   <dialog bind:this={dialogElement} use:showDialog oncancel={close} aria-label={dialog.replaceAll('-', ' ')}>
     {#if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />

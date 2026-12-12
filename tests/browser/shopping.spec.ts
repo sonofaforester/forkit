@@ -4,11 +4,15 @@ import { addDays, localDay, weekStart } from '../../src/lib/domain/dates';
 import type { Change } from '../../src/lib/domain/commands';
 import { groceryRows, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
 
-async function signIn(page: Page, email = 'cook@example.test') {
-  await page.goto('/');
+async function submitCredentials(page: Page, email: string) {
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Password').fill('test-password');
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+async function signIn(page: Page, email = 'cook@example.test') {
+  await page.goto('/');
+  await submitCredentials(page, email);
   await expect(page.getByRole('heading', { name: 'Meal plan' })).toBeVisible();
 }
 
@@ -282,6 +286,56 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
     const afterPlacement = JSON.parse((await requestOn(other, '/api/workspace')).text);
     expect(afterPlacement.recipes.find((item: { title: string }) => item.title === recipe).ingredients[0].original).toBe(`1 cup ${ingredient}`);
   } finally { await other.close(); }
+});
+
+test('an expired shopping session keeps the queue locked until the original account returns', async ({ page, context }, testInfo) => {
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = (input, options) => {
+      if (input === '/api/workspace' && options?.method === 'POST' && sessionStorage.getItem('expire-on-replay')) {
+        sessionStorage.removeItem('expire-on-replay');
+        return Promise.resolve(Response.json({ message: 'Sign in to open this kitchen.' }, { status: 401 }));
+      }
+      return request(input, options);
+    };
+  });
+  await signIn(page);
+  const marker = `Sesame noodles ${testInfo.project.name}-${Date.now()}`;
+  const groceries = page.getByRole('button', { name: 'Groceries', exact: true });
+  const signInButton = page.getByRole('button', { name: 'Sign in', exact: true });
+  await groceries.click();
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+  await page.getByLabel('Add grocery item').fill(marker);
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await page.evaluate(() => sessionStorage.setItem('expire-on-replay', '1'));
+  await context.setOffline(false);
+  await expect(page.getByText('Sign back into the same account to sync this device.')).toBeVisible();
+  await expect(groceries).toHaveCount(0);
+  await expect(page.getByText(marker, { exact: true })).toHaveCount(0);
+
+  await context.clearCookies();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(signInButton).toBeDisabled();
+  await expect(page.getByText('Connect to the internet to sign in.')).toBeVisible();
+  await expect(groceries).toHaveCount(0);
+
+  await context.setOffline(false);
+  await submitCredentials(page, 'other@example.test');
+  await expect(page.getByText(/Offline changes belong to a different account/)).toBeVisible();
+  await expect(groceries).toHaveCount(0);
+  const otherKitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(otherKitchen.groceries.manual.some((item) => item.name === marker)).toBe(false);
+  await page.getByRole('button', { name: 'Sign out and switch accounts' }).click();
+  await submitCredentials(page, 'cook@example.test');
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  await groceries.click();
+  await expect(page.getByText(marker, { exact: true })).toHaveCount(1);
+  const originalKitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(originalKitchen.groceries.manual.filter((item) => item.name === marker)).toHaveLength(1);
 });
 
 test('workspace content is private to the signed-in account', async ({ page, browser }, testInfo) => {

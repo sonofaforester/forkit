@@ -1,7 +1,7 @@
 import type { Command } from '$lib/domain/commands';
 import type { WorkspaceView } from '$lib/domain/model';
 
-export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number };
+export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean };
 
 function openStorage(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
