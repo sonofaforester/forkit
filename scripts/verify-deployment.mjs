@@ -11,8 +11,9 @@ async function requireHealthyDatabase() {
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await request('/api/health');
-      assert.equal(response.status, 200, 'Worker health status');
-      assert.deepEqual(await response.json(), { database: 'ready', auth: true });
+      const payload = await response.json();
+      assert.equal(response.status, 200, `Worker health status (${payload.failure ?? 'unknown'})`);
+      assert.deepEqual(payload, { database: 'ready', auth: true });
       return;
     } catch (error) {
       if (attempt === 6) throw error;
