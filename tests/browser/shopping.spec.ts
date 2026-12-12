@@ -390,6 +390,40 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
     await expect(relocated.locator('.grocery-row').filter({ hasText: ingredient })).toContainText('1 cup');
     const afterPlacement = JSON.parse((await requestOn(other, '/api/workspace')).text);
     expect(afterPlacement.recipes.find((item: { title: string }) => item.title === recipe).ingredients[0].original).toBe(`1 cup ${ingredient}`);
+
+    const pantryItem = afterPlacement.groceries.manual.find((item: { name: string }) => item.name === manual);
+    const stapleId = crypto.randomUUID();
+    for (const change of [
+      { type: 'manual-edit', listId: afterPlacement.groceries.id, id: pantryItem.id, expectedVersion: pantryItem.version, input: manual, storeId, aisle: 'Pantry' },
+      { type: 'staple-add', id: stapleId, name: manual, storeId, aisle: 'Pantry' },
+      { type: 'preference-save', ingredient, storeId, aisle: 'Pantry' }
+    ]) {
+      const seed = await requestOn(other, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change });
+      expect(JSON.parse(seed.text)).toEqual({ status: 'applied' });
+    }
+    await other.reload();
+    await other.getByRole('button', { name: 'Groceries', exact: true }).click();
+    await relocated.getByRole('button', { name: `Check off ${ingredient}`, exact: true }).click();
+    await expect(relocated.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
+    await other.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+    const organizer = other.getByRole('dialog');
+    await organizer.getByRole('combobox', { name: 'Store to edit', exact: true }).selectOption(storeId);
+    const newStore = `Corner shop ${marker}`;
+    await organizer.getByLabel('Store name', { exact: true }).fill(newStore);
+    await organizer.getByLabel('Aisle 1', { exact: true }).fill('Dry goods');
+    await organizer.getByLabel('Additional aisles', { exact: true }).fill('Bakery');
+    await organizer.getByRole('button', { name: 'Save store', exact: true }).click();
+    await expect(organizer.getByRole('combobox', { name: 'Store to edit', exact: true }).getByRole('option', { name: newStore, exact: true })).toBeAttached();
+    await organizer.getByRole('button', { name: 'Close', exact: true }).click();
+    const shop = other.locator('.store-list').filter({ has: other.getByRole('heading', { name: newStore, exact: true }) });
+    await expect(shop.getByRole('heading', { name: 'Dry goods', exact: true })).toBeVisible();
+    await expect(shop.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
+    await expect(shop.getByText(manual, { exact: true })).toBeVisible();
+    const renamed: WorkspaceView = JSON.parse((await requestOn(other, '/api/workspace')).text);
+    expect(renamed.stores.find((item) => item.id === storeId)?.aisles).toEqual(['Dry goods', 'Bakery']);
+    expect(renamed.groceries.manual.find((item) => item.id === pantryItem.id)?.aisle).toBe('Dry goods');
+    expect(renamed.preferences.find((item) => item.ingredientId === ingredient)?.aisle).toBe('Dry goods');
+    expect(renamed.staples.find((item) => item.id === stapleId)?.aisle).toBe('Dry goods');
   } finally { await other.close(); }
 });
 

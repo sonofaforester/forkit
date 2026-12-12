@@ -20,7 +20,7 @@
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
   import { displayRecipeAmount } from '$lib/domain/groceries';
-  import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent } from '$lib/domain/model';
+  import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
   import { divide, formatQuantity, multiply, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
@@ -80,6 +80,8 @@
   let stapleText = $state('');
   let storeName = $state('');
   let aisles = $state('');
+  let editedStore: Store | undefined = $state();
+  let editedAisles: string[] = $state([]);
   let placementIngredient = $state('');
   let placementStore = $state('');
   let placementAisle = $state('');
@@ -406,6 +408,25 @@
     if (await dispatch({ type: 'plan-remove', id: entry.id, expectedVersion: entry.version })) close();
   }
 
+  function editStore(store?: Store) {
+    editedStore = store;
+    storeName = store?.name ?? '';
+    editedAisles = [...(store?.aisles ?? [])];
+    aisles = '';
+  }
+
+  async function saveStore(event: SubmitEvent) {
+    event.preventDefault();
+    const previous = editedStore;
+    const names = [...editedAisles, ...aisles.split(',').filter((name) => name.trim())].map((name) => name.trim());
+    if (names.some((name) => !name) || new Set(names).size !== names.length) { message = 'Give each aisle a distinct name.'; return; }
+    if (await dispatch({ type: 'store-save', id: previous?.id ?? crypto.randomUUID(), name: storeName, aisles: names,
+      previous: previous && { name: previous.name, aisles: [...previous.aisles] } })) {
+      if (previous?.id === placementStore) placementAisle = '';
+      editStore();
+    }
+  }
+
   async function paste(event: SubmitEvent) {
     event.preventDefault(); busy = true; message = ''; pendingDraft = undefined; pasteCandidates = [];
     const epoch = pasteEpoch;
@@ -528,7 +549,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} canShop={canStoreOffline || (isOnline && !record?.pending.length)} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} canShop={canStoreOffline || (isOnline && !record?.pending.length)} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}
@@ -642,7 +663,17 @@
       {:else if dialog === 'pantry'}
         <h3>Staples</h3><form class="quick-add" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'staple-add', id: crypto.randomUUID(), name: stapleText, storeId: '', aisle: '' })) stapleText = ''; }}><label class="sr-only" for="new-staple">New staple</label><input id="new-staple" bind:value={stapleText} required maxlength="250" placeholder="Save a frequent purchase" /><button class="primary" disabled={busy}>Save staple</button></form>
         {#each view.staples as staple (staple.id)}<div class="controls"><strong>{staple.name}</strong><button class="secondary small" onclick={() => dispatch({ type: 'manual-add', listId: view.groceries.id, id: crypto.randomUUID(), input: staple.name, storeId: staple.storeId, aisle: staple.aisle })}>Add to list</button><button class="quiet" onclick={() => dispatch({ type: 'staple-remove', id: staple.id })}>Remove</button></div>{/each}
-        <h3>Stores</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'store-save', id: crypto.randomUUID(), name: storeName, aisles: aisles.split(',').map((item) => item.trim()).filter(Boolean) })) { storeName = ''; aisles = ''; } }}><div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>Aisles<input bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div><button class="secondary" disabled={busy}>Add store</button></form>
+        <h3>Stores</h3>
+        <form class="stack" onsubmit={saveStore}>
+          {#if view.stores.length}<label>Store to edit<select value={editedStore?.id ?? ''} onchange={(event) => editStore(view.stores.find((store) => store.id === event.currentTarget.value))}>
+            <option value="">Add a new store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}
+          </select></label>{/if}
+          <div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>{editedStore ? 'Additional aisles' : 'Aisles'}<input bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div>
+          {#if editedAisles.length}<div class="form-grid">{#each editedAisles as _, index}
+            <label>Aisle {index + 1}<input bind:value={editedAisles[index]} required maxlength="100" /></label>
+          {/each}</div>{/if}
+          <button class="secondary" disabled={busy || !isOnline}>{editedStore ? 'Save store' : 'Add store'}</button>
+        </form>
         {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary">Save placement</button></form>{/if}
       {:else if dialog === 'settings'}
         <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><div><h3>Install on iPhone</h3><p>Open Fork It in Safari, tap Share, then Add to Home Screen. Open your groceries while online before heading to the store.</p></div><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>

@@ -2,7 +2,7 @@ import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, normalizeIngredient, projectGroceries, unchecked, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { listContributions, manualItem, slots, type ManualItem, type RecipeContent } from '$lib/domain/model';
+import { listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
 import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
@@ -39,6 +39,39 @@ async function generatedState(db: Connection, ws: string, list: ListRecord, key:
 async function writeGeneratedState(db: Connection, ws: string, list: ListRecord, key: string, state: GroceryState) {
   await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state) values($1,$2,$3,$4)
     on conflict (workspace_id,range_revision,row_key) do update set state = excluded.state`, [ws, list.rangeRevision, key, state]);
+}
+
+async function renameAisles(db: Connection, ws: string, list: ListRecord, storeId: string, renames: Map<string, string>) {
+  const oldNames = [...renames.keys()];
+  const newNames = [...renames.values()];
+  const parameters = [ws, storeId, oldNames, newNames];
+  const { rows: states } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
+    where workspace_id=$1 and range_revision=$2 and row_key::jsonb->>0=$3 and row_key::jsonb->>3=any($4::text[])`,
+  [ws, list.rangeRevision, storeId, [...oldNames, ...newNames]]);
+
+  for (const table of ['grocery_preferences', 'grocery_placements', 'staples']) {
+    await db.query(`update fork_it.${table} t set aisle=rename.destination from unnest($3::text[],$4::text[]) as rename(source,destination)
+      where t.workspace_id=$1 and t.store_id=$2 and t.aisle=rename.source`, parameters);
+  }
+  await db.query(`update fork_it.grocery_manual_items m
+    set item=m.item || jsonb_build_object('aisle',rename.destination,'version',(m.item->>'version')::int+1)
+    from unnest($3::text[],$4::text[]) as rename(source,destination)
+    where m.workspace_id=$1 and m.item->>'storeId'=$2 and m.item->>'aisle'=rename.source`, parameters);
+
+  const originals = new Map(states.map(({ row_key, state }) => [row_key, state]));
+  const next = new Map<string, GroceryState>();
+  for (const [key, state] of originals) {
+    const parts: string[] = JSON.parse(key);
+    if (renames.has(parts[3])) next.set(key, { ...unchecked, version: state.version + 1 });
+  }
+  for (const [key, state] of originals) {
+    const parts: string[] = JSON.parse(key);
+    const destination = renames.get(parts[3]);
+    if (!destination) continue;
+    const newKey = JSON.stringify([...parts.slice(0, 3), destination]);
+    next.set(newKey, { ...state, version: Math.max(state.version, originals.get(newKey)?.version ?? 0) + 1 });
+  }
+  for (const [key, state] of next) await writeGeneratedState(db, ws, list, key, state);
 }
 
 async function applyChange(db: Connection, ws: string, actor: string, list: ListRecord, change: Change): Promise<CommandResult> {
@@ -249,6 +282,13 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'store-save': {
+      if (change.previous) {
+        const { rows: [store] } = await db.query<Store>('select id,name,aisles from fork_it.stores where workspace_id=$1 and id=$2', [ws, change.id]);
+        if (!store || store.name !== change.previous.name || JSON.stringify(store.aisles) !== JSON.stringify(change.previous.aisles)) return changed;
+        if (change.aisles.length < store.aisles.length || new Set(change.aisles).size !== change.aisles.length) return review('Enter a distinct name for each aisle.');
+        const renames = new Map(store.aisles.flatMap((name, index) => name === change.aisles[index] ? [] : [[name, change.aisles[index]] as const]));
+        if (renames.size) await renameAisles(db, ws, list, store.id, renames);
+      }
       await db.query(`insert into fork_it.stores(workspace_id,id,name,aisles) values($1,$2,$3,$4)
         on conflict (workspace_id,id) do update set name=excluded.name, aisles=excluded.aisles`, [ws, change.id, change.name, [...new Set(change.aisles)]]);
       return applied;
