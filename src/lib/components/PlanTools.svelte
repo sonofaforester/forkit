@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { CalendarPlus, Snowflake, X } from '@lucide/svelte';
+  import { CalendarPlus, Snowflake } from '@lucide/svelte';
   import { tick } from 'svelte';
   import ShareContent from './ShareContent.svelte';
   import MealSlotLabel from './MealSlotLabel.svelte';
@@ -57,7 +57,6 @@
   }
 </script>
 
-<div class="dialog-heading"><h2>Planning tools</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
 <div class="controls"><button class="secondary small" aria-pressed={tool === 'menus'} onclick={() => tool = 'menus'}><CalendarPlus size={16} /> Menus</button><button class="secondary small" aria-pressed={tool === 'freezer'} onclick={() => tool = 'freezer'}><Snowflake size={16} /> Freezer</button><button class="secondary small" aria-pressed={tool === 'bulk'} onclick={() => tool = 'bulk'}>Move or swap weeks</button></div>
 
 {#if tool === 'menus'}

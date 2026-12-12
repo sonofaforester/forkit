@@ -132,6 +132,18 @@
   const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
   const editLibraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === editRecipeId && !recipe.onlyMe));
   const selected = $derived(recipeMeal?.recipe ?? libraryRecipe);
+  const dialogTitle = $derived.by(() => ({
+    'recipe-editor': editingRecipe ? 'Edit recipe' : initialRecipe ? 'Review recipe' : 'New recipe',
+    'recipe-detail': selected?.title ?? 'Recipe unavailable',
+    'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan',
+    'edit-plan': editEntry?.title ?? 'Edit plan',
+    'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
+    'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
+    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV',
+    settings: 'Settings', 'plan-tools': 'Planning tools', 'food-log': 'Food log',
+    cook: (cooking.find(({ key }) => key === cookingKey) ?? cooking[0])?.recipe.title ?? 'Cook mode',
+    'shared-menu': incomingMenu?.title ?? 'Shared menu'
+  })[dialog ?? 'settings']);
   const requestedServings = $derived(parseQuantity(scaleText));
   const previewServings = $derived(selected?.servings && requestedServings && requestedServings.numerator > 0 ? requestedServings : selected?.servings);
   const currentDate = $derived(localDay(new Date(), view?.timeZone));
@@ -143,11 +155,28 @@
     dialogElement?.close();
     dialog = null;
   }
-  function showDialog(node: HTMLDialogElement) { node.showModal(); }
+  function showDialog(node: HTMLDialogElement) {
+    node.showModal();
+    node.querySelector<HTMLElement>('#active-dialog-title')?.focus({ preventScroll: true });
+    const viewport = window.visualViewport;
+    function fitViewport() {
+      if (!viewport || viewport.scale !== 1) return;
+      node.style.setProperty('--dialog-viewport-height', `${viewport.height}px`);
+      node.style.setProperty('--dialog-viewport-top', `${viewport.offsetTop}px`);
+    }
+    fitViewport();
+    viewport?.addEventListener('resize', fitViewport);
+    viewport?.addEventListener('scroll', fitViewport);
+    return { destroy() {
+      viewport?.removeEventListener('resize', fitViewport);
+      viewport?.removeEventListener('scroll', fitViewport);
+    } };
+  }
 
   async function focusDialogHeading() {
     await tick();
-    dialogElement?.querySelector<HTMLElement>('.dialog-heading h2[tabindex="-1"]')?.focus();
+    dialogElement?.querySelector<HTMLElement>('.dialog-scroll')?.scrollTo({ top: 0 });
+    dialogElement?.querySelector<HTMLElement>('#active-dialog-title')?.focus({ preventScroll: true });
   }
 
   async function persist(next: OfflineRecord | null) {
@@ -942,15 +971,20 @@
 {/if}
 
 {#if dialog && view && account === view.accountId && !record?.needsSignIn}
-  <dialog bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-label={dialog.replaceAll('-', ' ')}>
+  <dialog bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
+    <header class="dialog-heading">
+      <h2 id="active-dialog-title" tabindex="-1">{dialogTitle}</h2>
+      <button class="icon-button" type="button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button>
+    </header>
+    {#key dialog}
+    <div class="dialog-scroll">
     {#if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}
-      <CookMode recipes={cooking} activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} {close} />
+      <CookMode recipes={cooking} bind:activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} />
     {:else if dialog === 'food-log'}
-      <FoodLog {view} startDay={focus} {dispatch} {close} online={isOnline} busy={busy || syncing} />
+      <FoodLog {view} startDay={focus} {dispatch} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
-      <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       <ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
       {#if sharedMenuIssue}<p role="alert">{sharedMenuIssue}</p>{/if}
       <button class="primary" disabled={savingSharedMenu} onclick={async () => {
@@ -980,7 +1014,6 @@
     {:else if dialog === 'recipe-detail' && selected}
       {@const totalMinutes = totalRecipeMinutes(selected)}
       {@const imageSource = selected.imageUrl}
-      <div class="dialog-heading"><h2 tabindex="-1">{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if imageSource}
         {#key imageSource}
           <RecipePhoto source={imageSource} cached={record?.photos?.find((photo) => photo.source === imageSource)?.bytes}
@@ -1014,10 +1047,7 @@
         {#if isOnline && !libraryRecipe.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={libraryRecipe.id} />{/if}
         <button class="quiet" disabled={!isOnline} onclick={async () => { if (libraryRecipe && confirm(`Archive ${libraryRecipe.title}?`) && await dispatch({ type: 'recipe-archive', id: libraryRecipe.id, expectedRevision: libraryRecipe.revisionId })) close(); }}>Archive recipe</button>
       {/if}
-    {:else if dialog === 'recipe-detail'}
-      <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', 'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry', 'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -1204,6 +1234,8 @@
         <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><AppUpdate disabled={busy || syncing} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}
-    {#if message}<p class="notice" role="status">{message}</p>{/if}
+    </div>
+    {/key}
+    {#if message}<p class="notice dialog-status" role="status">{message}</p>{/if}
   </dialog>
 {/if}

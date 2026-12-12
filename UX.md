@@ -57,6 +57,7 @@ In the planner’s **Add to plan** form, use **Recipe collection** to choose fro
 
 ## Interaction and accessibility
 
+- Use a rounded dialog with an inset scroll area on desktop. On phones, use a full-screen view with a persistent title and Close button, one content scroll area, and form actions within reach. Group optional recipe fields under **Timing and yield** and **Notes and nutrition**.
 - Use semantic controls with a visible keyboard focus order, and provide button or menu equivalents for dragging and gestures. Announce sync failures and meaningful list updates through accessible status text. Use text and icons for checked, skipped, pending, and review states.
 - Preserve focus when lists update. Keep item names readable at larger iPhone text sizes and avoid horizontal scrolling in the agenda and grocery list. Support VoiceOver for recipe scaling, meal placement, and grocery check-off. Verify physical-device layouts in both Safari and standalone mode.
 - Keep labels close to the affected content. For date-range changes, make the new range obvious and preserve manual items. For stale checks, show **Still needed** or **Review change** where the issue occurs.

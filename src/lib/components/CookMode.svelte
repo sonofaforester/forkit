@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ChefHat, ChevronLeft, ChevronRight, Clock3, X } from '@lucide/svelte';
+  import { ChevronLeft, ChevronRight, Clock3 } from '@lucide/svelte';
   import { keepScreenAwake } from '$lib/client/screen-wake';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { displayRecipeAmount } from '$lib/domain/groceries';
@@ -10,11 +10,10 @@
   type CookRecipe = { key: string; recipe: RecipeContent; servings: Quantity | null };
   type Progress = { step: number; ingredients: string[]; steps: number[] };
   type Timer = { id: string; name: string; deadline: number };
-  let { recipes, activeKey, storageKey, metric, setMetric, unitControlDisabled, close }: {
+  let { recipes, activeKey = $bindable(), storageKey, metric, setMetric, unitControlDisabled }: {
     recipes: CookRecipe[]; activeKey: string; storageKey: string; metric: boolean;
-    setMetric: (metric: boolean) => Promise<boolean>; unitControlDisabled: boolean; close: () => void;
+    setMetric: (metric: boolean) => Promise<boolean>; unitControlDisabled: boolean;
   } = $props();
-  let selected = $state('');
   let progress: Record<string, Progress> = $state({});
   let timers: Timer[] = $state([]);
   let timerName = $state('');
@@ -22,7 +21,7 @@
   let now = $state(Date.now());
   let overview = $state(false);
   let ready = $state(false);
-  const opened = $derived(recipes.find((entry) => entry.key === (selected || activeKey)) ?? recipes[0]);
+  const opened = $derived(recipes.find((entry) => entry.key === activeKey) ?? recipes[0]);
   const scale = $derived(opened?.recipe.servings && opened.servings ? divide(opened.servings, opened.recipe.servings) : null);
   const progressState = $derived((opened && progress[opened.key]) ?? { step: 0, ingredients: [], steps: [] });
 
@@ -64,8 +63,7 @@
 </script>
 
 {#if opened}
-  <div class="dialog-heading"><h2><ChefHat size={25} /> {opened.recipe.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
-  {#if recipes.length > 1}<label>Recipe<select bind:value={selected}><option value="">{recipes.find((entry) => entry.key === activeKey)?.recipe.title}</option>{#each recipes.filter((entry) => entry.key !== activeKey) as entry (entry.key)}<option value={entry.key}>{entry.recipe.title}</option>{/each}</select></label>{/if}
+  {#if recipes.length > 1}<label>Recipe<select bind:value={activeKey}>{#each recipes as entry (entry.key)}<option value={entry.key}>{entry.recipe.title}</option>{/each}</select></label>{/if}
   <div class="controls"><button class="secondary small" aria-pressed={!overview} onclick={() => overview = false}>Step by step</button><button class="secondary small" aria-pressed={overview} onclick={() => overview = true}>Overview</button></div>
   {#if overview}
     <ol>{#each opened.recipe.steps as step, index}<li><label class="check-label"><input type="checkbox" checked={progressState.steps.includes(index)} onchange={() => update({ steps: progressState.steps.includes(index) ? progressState.steps.filter((item) => item !== index) : [...progressState.steps, index] })} /> {step}</label></li>{/each}</ol>

@@ -90,4 +90,5 @@
   fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: .55rem; padding: .6rem .8rem; }
   legend { padding: 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
   .recipe-batch-picker { max-height: 15rem; overflow: auto; gap: .15rem; }
+  @media (max-width: 700px) { .recipe-batch-picker { max-height: none; overflow: visible; } }
 </style>

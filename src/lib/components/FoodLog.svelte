@@ -1,11 +1,10 @@
 <script lang="ts">
-  import { X } from '@lucide/svelte';
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
   import { slots, type MealSlot, type WorkspaceView } from '$lib/domain/model';
   import { emptyNutrients, nutritionTotal, plannedNutrition, scaleNutrition, type FoodLogDay, type Nutrients } from '$lib/domain/nutrition';
 
-  let { view, startDay, dispatch, close, online, busy }: { view: WorkspaceView; startDay: string; dispatch: (change: Change) => Promise<boolean>; close: () => void; online: boolean; busy: boolean } = $props();
+  let { view, startDay, dispatch, online, busy }: { view: WorkspaceView; startDay: string; dispatch: (change: Change) => Promise<boolean>; online: boolean; busy: boolean } = $props();
   const start = () => startDay;
   const goals = () => view.nutritionGoals ?? emptyNutrients;
   let day = $state(start());
@@ -72,7 +71,6 @@
   }
 </script>
 
-<div class="dialog-heading"><h2>Food log</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
 <label>Date<input type="date" value={day} disabled={busy} oninput={changeDay} required /></label>
 {#if !online}<p class="notice" role="status">Showing saved data. Reconnect to refresh totals or log food.</p>
 {:else if loadError}<div class="controls"><p role="status">{loadError}</p><button class="secondary small" onclick={() => revision++}>Retry</button></div>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { X } from '@lucide/svelte';
+  import { onMount } from 'svelte';
   import { ingredientsText } from '$lib/client/recipe-csv';
   import { uploadRecipePhoto } from '$lib/client/photo-upload';
   import { recipeContent, recipeLabels } from '$lib/domain/commands';
@@ -39,6 +39,15 @@
   let busy = $state(false);
   let uploading = $state(false);
   let issue = $state('');
+  let compact = $state(false);
+
+  onMount(() => { compact = matchMedia('(max-width: 700px)').matches; });
+
+  function revealInvalid(event: Event) {
+    if (!(event.target instanceof HTMLElement)) return;
+    const section = event.target.closest('details');
+    if (section) section.open = true;
+  }
 
   async function submit(event: SubmitEvent) {
     event.preventDefault();
@@ -68,44 +77,51 @@
   }
 </script>
 
-<form class="stack" onsubmit={submit}>
-  <div class="dialog-heading"><h2>{recipe ? 'Edit recipe' : initial ? 'Review recipe' : 'New recipe'}</h2><button type="button" class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+<form class="stack" onsubmit={submit} oninvalidcapture={revealInvalid}>
   {#if importNotes.length}
     <ul class="notice" aria-label="Fields to review">{#each importNotes as note}<li>{note}</li>{/each}</ul>
   {/if}
   <label>Recipe name<input bind:value={title} required maxlength="250" placeholder="Lemon and white bean salad" /></label>
   <label>Description<textarea bind:value={description} rows="2" maxlength="8000"></textarea></label>
-  <div class="form-grid">
-    <label>Servings<input bind:value={servings} placeholder="4" /></label>
-    <label>Yield notes<input bind:value={yieldText} placeholder="One 9-inch pie" maxlength="250" /></label>
-    <label>Prep minutes<input type="number" bind:value={prepMinutes} min="0" max="10080" /></label>
-    <label>Cook minutes<input type="number" bind:value={cookMinutes} min="0" max="10080" /></label>
-    <div><label>Total minutes<input type="number" bind:value={totalMinutes} min="0" max="20160" aria-describedby="elapsed-time-note" /></label><small id="elapsed-time-note">Include chilling or resting time.</small></div>
-  </div>
+  <label>Servings<input bind:value={servings} placeholder="4" /></label>
   <div><label>Ingredients<textarea bind:value={ingredients} rows="5" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
   <label>Directions<textarea bind:value={steps} rows="5" placeholder="One step per line"></textarea></label>
   <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo address<input type="text" inputmode="url" bind:value={imageUrl} placeholder="https://…" /></label></div>
   <label>Upload photo<input type="file" accept="image/*" disabled={!online || uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{:else if !online}<small>Reconnect to upload a photo.</small>{/if}
   <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
-  <label>Prep notes<textarea bind:value={prepNotes} rows="2"></textarea></label>
-  {#if reminders.length}
-    <div class="stack" aria-label="Prep reminders">
-      {#each reminders as reminder, index (reminder.id)}
-        <div class="form-grid">
-          <label>Prep task {index + 1}<input bind:value={reminder.text} maxlength="250" required /></label>
-          <label>Days before cooking<input type="number" bind:value={reminder.daysBefore} min="0" max={maxPrepDays} required /></label>
-          <button class="quiet" type="button" aria-label={`Remove prep task ${index + 1}`} onclick={() => reminders.splice(index, 1)}>Remove</button>
-        </div>
-      {/each}
+  <details class="editor-options" open={!compact}>
+    <summary>Timing and yield</summary>
+    <div class="form-grid">
+      <label>Yield notes<input bind:value={yieldText} placeholder="One 9-inch pie" maxlength="250" /></label>
+      <label>Prep minutes<input type="number" bind:value={prepMinutes} min="0" max="10080" /></label>
+      <label>Cook minutes<input type="number" bind:value={cookMinutes} min="0" max="10080" /></label>
+      <div><label>Total minutes<input type="number" bind:value={totalMinutes} min="0" max="20160" aria-describedby="elapsed-time-note" /></label><small id="elapsed-time-note">Include chilling or resting time.</small></div>
     </div>
-  {/if}
-  <button class="secondary" type="button" onclick={() => reminders.push({ id: crypto.randomUUID(), text: '', daysBefore: 1 })}>Add prep reminder</button>
-  <label>Personal notes<textarea bind:value={notes} rows="2" maxlength="8000"></textarea></label>
-  <label class="check-label"><input type="checkbox" bind:checked={hasNutrition} /> Add nutrition per serving</label>
-  {#if hasNutrition}
-    <div class="form-grid"><label>Calories<input type="number" bind:value={calories} min="0" max="100000" step="any" required /></label><label>Protein (g)<input type="number" bind:value={protein} min="0" max="10000" step="any" required /></label><label>Carbs (g)<input type="number" bind:value={carbs} min="0" max="10000" step="any" required /></label><label>Fat (g)<input type="number" bind:value={fat} min="0" max="10000" step="any" required /></label></div>
-    <label>Nutrition source<input bind:value={nutritionSource} required maxlength="250" /></label>
-  {/if}
+  </details>
+  <details class="editor-options" open={!compact}>
+    <summary>Notes and nutrition</summary>
+    <div class="stack">
+      <label>Prep notes<textarea bind:value={prepNotes} rows="2"></textarea></label>
+      {#if reminders.length}
+        <div class="stack" aria-label="Prep reminders">
+          {#each reminders as reminder, index (reminder.id)}
+            <div class="form-grid">
+              <label>Prep task {index + 1}<input bind:value={reminder.text} maxlength="250" required /></label>
+              <label>Days before cooking<input type="number" bind:value={reminder.daysBefore} min="0" max={maxPrepDays} required /></label>
+              <button class="quiet" type="button" aria-label={`Remove prep task ${index + 1}`} onclick={() => reminders.splice(index, 1)}>Remove</button>
+            </div>
+          {/each}
+        </div>
+      {/if}
+      <button class="secondary" type="button" onclick={() => reminders.push({ id: crypto.randomUUID(), text: '', daysBefore: 1 })}>Add prep reminder</button>
+      <label>Personal notes<textarea bind:value={notes} rows="2" maxlength="8000"></textarea></label>
+      <label class="check-label"><input type="checkbox" bind:checked={hasNutrition} /> Add nutrition per serving</label>
+      {#if hasNutrition}
+        <div class="form-grid"><label>Calories<input type="number" bind:value={calories} min="0" max="100000" step="any" required /></label><label>Protein (g)<input type="number" bind:value={protein} min="0" max="10000" step="any" required /></label><label>Carbs (g)<input type="number" bind:value={carbs} min="0" max="10000" step="any" required /></label><label>Fat (g)<input type="number" bind:value={fat} min="0" max="10000" step="any" required /></label></div>
+        <label>Nutrition source<input bind:value={nutritionSource} required maxlength="250" /></label>
+      {/if}
+    </div>
+  </details>
   {#if issue}<p class="notice" role="alert">{issue}</p>{/if}
   <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={!canSave || busy || uploading}>{busy ? 'Saving…' : 'Save recipe'}</button></div>
 </form>

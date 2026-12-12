@@ -24,6 +24,11 @@ function requestOn(page: Page, path: string, method = 'GET', body?: unknown) {
   }, { path, method, body });
 }
 
+async function openRecipeSection(target: Page | Locator, name: string) {
+  const summary = target.getByText(name, { exact: true });
+  if (!await summary.evaluate((element) => element.closest('details')?.open)) await summary.click();
+}
+
 async function downloadPdf(page: Page, section: Locator, name: string) {
   await section.getByRole('button', { name: 'Prepare PDF', exact: true }).click();
   const event = page.waitForEvent('download');
@@ -526,6 +531,7 @@ test('prep reminders follow a meal, appear in its feed and can be detached offli
   await page.getByRole('button', { name: 'New recipe', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByLabel('Recipe name').fill(title);
+  await openRecipeSection(dialog, 'Notes and nutrition');
   await dialog.getByRole('button', { name: 'Add prep reminder', exact: true }).click();
   await dialog.getByLabel('Prep task 1', { exact: true }).fill(task);
   await dialog.getByLabel('Days before cooking', { exact: true }).fill('2');
@@ -575,6 +581,55 @@ test('prep reminders follow a meal, appear in its feed and can be detached offli
   expect(after.some((entry) => entry.includes(`Prep: ${removed}`))).toBe(false);
   expect(after.find((entry) => entry.includes(detached))).toContain(`DTSTART;VALUE=DATE:${taskDay.replaceAll('-', '')}`);
   expect((await requestOn(page, '/api/calendar-feed', 'DELETE')).status).toBe(200);
+});
+
+test('dialogs keep a fixed header and a single content scroll region', async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  const trigger = page.getByRole('button', { name: 'New recipe', exact: true });
+  await trigger.focus();
+  await trigger.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'New recipe' });
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  const scroll = dialog.locator('.dialog-scroll');
+  const heading = dialog.getByRole('heading', { name: 'New recipe', exact: true });
+  await expect(heading).toBeFocused();
+  const compact = testInfo.project.name === 'iphone-webkit';
+  if (compact) {
+    await expect(dialog.getByLabel('Prep notes', { exact: true })).toBeHidden();
+    const save = dialog.getByRole('button', { name: 'Save recipe', exact: true });
+    await expect(save).toBeInViewport();
+    const layout = await dialog.evaluate((element) => ({ width: element.getBoundingClientRect().width, viewport: window.innerWidth, radius: getComputedStyle(element).borderRadius }));
+    expect(layout.width).toBeCloseTo(layout.viewport, 0);
+    expect(layout.radius).toBe('0px');
+    await openRecipeSection(dialog, 'Notes and nutrition');
+    await expect(dialog.getByLabel('Prep notes', { exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      const viewport = window.visualViewport!;
+      Object.defineProperty(viewport, 'height', { configurable: true, value: 425 });
+      viewport.dispatchEvent(new Event('resize'));
+    });
+    await expect.poll(() => dialog.evaluate((element) => Math.round(element.getBoundingClientRect().height))).toBe(425);
+    const saveBox = (await save.boundingBox())!;
+    expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(425);
+  } else {
+    const layout = await dialog.evaluate((element) => {
+      const shell = element.getBoundingClientRect();
+      const content = element.querySelector('.dialog-scroll')!.getBoundingClientRect();
+      return { radius: getComputedStyle(element).borderRadius, scrollbarInset: shell.right - content.right, bottom: shell.bottom - content.bottom };
+    });
+    expect(layout.radius).toBe('15px');
+    expect(layout.scrollbarInset).toBeGreaterThan(4);
+    expect(layout.bottom).toBeGreaterThan(4);
+  }
+  const closeY = (await close.boundingBox())!.y;
+  await scroll.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+  await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect((await close.boundingBox())!.y).toBeCloseTo(closeY, 0);
+  expect(await dialog.evaluate((element) => element.scrollTop)).toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
 
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
@@ -633,6 +688,7 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByLabel('Recipe name')).toHaveValue(first);
   await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await expect(page.getByLabel('Photo address')).toHaveValue('https://example.test/photos/soup.png');
+  await openRecipeSection(page, 'Timing and yield');
   await expect(page.getByLabel('Total minutes', { exact: true })).toHaveValue('75');
   await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
   await expect(page.getByRole('heading', { name: first, exact: true })).toBeVisible();
@@ -644,6 +700,7 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('dialog').getByRole('heading', { name: first, exact: true })).toBeVisible();
   await expect(page.getByRole('dialog').getByText('Total time 75 min', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await openRecipeSection(page, 'Timing and yield');
   await expect(page.getByLabel('Total minutes', { exact: true })).toHaveValue('75');
   await page.getByLabel('Total minutes', { exact: true }).fill('80');
   await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
@@ -723,6 +780,7 @@ test('the desktop clipper reviews markup from an open page without fetching the 
     await expect(clipped.getByLabel('Source link')).toHaveValue(sourceUrl);
     await expect(clipped.getByLabel('Photo address')).toHaveValue('https://example.test/chickpeas.jpg');
     await expect(clipped.getByLabel('Ingredients', { exact: true })).toHaveValue('1 cup chickpeas');
+    await openRecipeSection(clipped, 'Timing and yield');
     await expect(clipped.getByLabel('Total minutes', { exact: true })).toHaveValue('45');
     await clipped.getByRole('button', { name: 'Cancel', exact: true }).click();
     const outlook: WorkspaceView = JSON.parse((await requestOn(clipped, '/api/workspace')).text);
@@ -1308,6 +1366,7 @@ test('offline recipe revisions can be scheduled and conflicted text stays availa
     await edit();
     await dialog.getByLabel('Recipe name').fill(draftedTitle);
     await dialog.getByLabel('Ingredients').fill(`1 cup ${chives}`);
+    await openRecipeSection(dialog, 'Notes and nutrition');
     await dialog.getByLabel('Personal notes').fill(note);
     await dialog.getByLabel('Labels', { exact: true }).fill('Toast ideas');
     await save();
@@ -1341,6 +1400,7 @@ test('offline recipe revisions can be scheduled and conflicted text stays availa
     await page.getByRole('button', { name: `Review draft for ${draftedTitle}`, exact: true }).click();
     await expect(dialog.getByLabel('Recipe name')).toHaveValue(draftedTitle);
     await expect(dialog.getByLabel('Labels', { exact: true })).toHaveValue('Toast ideas');
+    await openRecipeSection(dialog, 'Notes and nutrition');
     await expect(dialog.getByLabel('Personal notes')).toHaveValue(note);
     await save();
     await expect(page.getByRole('button', { name: `Review draft for ${draftedTitle}`, exact: true })).toHaveCount(0);
