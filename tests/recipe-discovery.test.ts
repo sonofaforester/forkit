@@ -24,6 +24,22 @@ test('recipe discovery combines filters and excludes unknown durations and missi
   assert.deepEqual(filtered.map(({ title }) => title), ['Rice bowl', 'Rice with published total only']);
 });
 
+test('advanced filters combine timing, ingredient count, and inclusive nutrition per serving', () => {
+  const nutrition = { calories: 400, protein: 25.5, carbs: 20, fat: 0, source: 'Manual entry' };
+  const content = { nutrition, servings: { numerator: 4, denominator: 1 } };
+  const ingredients = Array.from({ length: 6 }, (_, index) => ({ ...recipe('base').ingredients[0], id: String(index), section: 'Sauce' }));
+  const entries = [recipe('Match', content), recipe('Missing nutrition', { ...content, nutrition: null }),
+    recipe('Too many ingredients', { ...content, ingredients }), recipe('Missing prep', { ...content, totalMinutes: 20, prepMinutes: null }),
+    recipe('Long prep', { ...content, prepMinutes: 11, cookMinutes: 9 }), recipe('Below minimum total', { ...content, cookMinutes: 9 }),
+    recipe('Low protein', { ...content, nutrition: { ...nutrition, protein: 25.49 } }),
+    recipe('High calories', { ...content, nutrition: { ...nutrition, calories: 401 } }),
+    recipe('Nonzero fat', { ...content, nutrition: { ...nutrition, fat: 0.1 } })];
+  const matches = discoverRecipes(entries, { ...defaultRecipeFilters, minimumMinutes: 20, maximumMinutes: 20, maximumPrepMinutes: 10,
+    maximumIngredients: 5, nutrition: { calories: { max: 400 }, protein: { min: 25.5 }, fat: { max: 0 } } });
+  assert.deepEqual(matches.map(({ title }) => title), ['Match']);
+  assert.equal(discoverRecipes(entries, { ...defaultRecipeFilters, nutrition: { fat: {} } }).length, entries.length);
+});
+
 test('recipe discovery sorts missing values last and breaks ties by title', () => {
   const entries = [recipe('Zephyr', { rating: null }), recipe('Delta', { rating: 3, lastPlanned: '2026-12-11' }),
     recipe('Basil', { rating: 5, lastPlanned: '2026-12-12' }), recipe('Anise', { rating: 5, lastPlanned: '2026-12-12' })];

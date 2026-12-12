@@ -1,5 +1,6 @@
 import type { MealSlot, PlanEntry } from './model.ts';
 
+export const nutrientKeys = ['calories', 'protein', 'carbs', 'fat'] as const;
 export type Nutrients = { calories: number; protein: number; carbs: number; fat: number };
 export type RecipeNutrition = Nutrients & { source: string };
 export type FoodLogEntry = { id: string; day: string; slot: MealSlot; label: string; nutrients: Nutrients };

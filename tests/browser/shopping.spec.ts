@@ -969,14 +969,21 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
   } finally { await mirror.close(); }
 });
 
-test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
+test('a saved recipe search restores ingredient, time, and nutrition filters and sorting', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;
-  for (const [suffix, rating, cookMinutes, totalMinutes] of [['A', 3, 15], ['B', 5, 15], ['C', 4, null], ['D', 5, 15, 90]] as const) {
+  const nutrition = { calories: 400, protein: 23.5, carbs: 38, fat: 12, source: 'Manual entry' };
+  const ingredients = ['Carrots', 'Parsnips', 'Leeks', 'Lemon', 'Pepper', 'Olive oil'].map((name) => ({
+    id: crypto.randomUUID(), name, original: name, section: 'For roasting', amount: null, unit: ''
+  }));
+  for (const [suffix, rating, cookMinutes, totalMinutes] of [
+    ['A', 3, 15], ['B', 5, 15], ['C', 4, null], ['D', 5, 15, 90], ['E', 4, 15], ['F', 5, 15], ['G', 5, 10]
+  ] as const) {
     const change: Change = {
       type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, initialRating: rating, labels: [], personalNotes: '',
       content: { title: `${marker} ${suffix}`, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '',
-        prepMinutes: 5, cookMinutes, totalMinutes, ingredients: [], steps: [], prepNotes: '' }
+        prepMinutes: suffix === 'G' ? 10 : 5, cookMinutes, totalMinutes, ingredients: suffix === 'F' ? ingredients : [],
+        nutrition: suffix === 'E' ? null : nutrition, steps: [], prepNotes: '' }
     };
     const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
     expect(response.status).toBe(200);
@@ -994,25 +1001,45 @@ test('a saved recipe search restores time filters and sorting after reload', asy
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   await page.getByPlaceholder('Search your recipes').fill(marker);
   const cards = page.locator('.recipe-card').filter({ hasText: marker });
-  await expect(cards).toHaveCount(4);
+  await expect(cards).toHaveCount(7);
   await expect(cards.filter({ hasText: `${marker} D` })).toContainText('90 min');
   await page.getByRole('combobox', { name: 'Sort recipes' }).selectOption('rating');
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Minimum total minutes').fill('20');
   await page.getByLabel('Maximum total minutes').fill('20');
+  await expect(cards).toHaveCount(5);
+  await page.getByLabel('Maximum prep minutes').fill('5');
+  await expect(cards).toHaveCount(4);
+  await page.getByLabel('Maximum ingredients').selectOption({ label: '5 or fewer' });
+  await expect(cards).toHaveCount(3);
+  await page.getByText('Nutrition per serving', { exact: true }).click();
+  await page.getByLabel('Minimum protein').fill('23.5');
+  await page.getByLabel('Maximum calories').fill('400');
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toContainText(`${marker} B`);
   await expect(cards.first()).toContainText('5 of 5 stars');
   await page.getByLabel('New search name').fill(marker);
-  await page.getByRole('button', { name: 'Save current search' }).click();
+  const saveSearch = page.getByRole('button', { name: 'Save current search' });
+  await page.getByLabel('Maximum protein').fill('20');
+  await expect(saveSearch).toBeDisabled();
+  await page.getByLabel('Maximum protein').fill('');
+  await saveSearch.click();
   await expect(page.getByRole('option', { name: marker, exact: true })).toBeAttached();
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(cards).toHaveCount(4);
+  await expect(cards).toHaveCount(7);
   await page.reload();
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByRole('combobox', { name: 'Saved search' }).selectOption({ label: marker });
   await expect(page.getByRole('combobox', { name: 'Sort recipes' })).toHaveValue('rating');
+  await expect(page.getByLabel('Minimum total minutes')).toHaveValue('20');
   await expect(page.getByLabel('Maximum total minutes')).toHaveValue('20');
+  await expect(page.getByLabel('Maximum prep minutes')).toHaveValue('5');
+  await expect(page.getByLabel('Maximum ingredients')).toHaveValue('5');
+  await page.getByText('Nutrition per serving', { exact: true }).click();
+  await expect(page.getByLabel('Minimum protein')).toHaveValue('23.5');
+  await expect(page.getByLabel('Maximum calories')).toHaveValue('400');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   await expect(cards).toHaveCount(2);
   await expect(cards.first()).toContainText(`${marker} B`);
 });

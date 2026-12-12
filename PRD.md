@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Filter the recipe library by total time range, maximum prep time, maximum ingredient count, and per-serving calories, protein, carbs, or fat. Limits are inclusive and combine with active filters. Exclude recipes with missing values for an active time or nutrition filter. Save and restore these limits with a named search.
 - Let the account choose which meal photos, servings, and nutrition facts appear in the planner. Show daily totals for selected nutrients when enabled, and identify days with missing meal nutrition.
 - Save dated prep reminders with the recipe version, from cooking day through 31 days before. Planning the recipe puts those reminders on the calendar and its feed without adding groceries. The linked reminders follow the meal until edited into independent notes or removed.
 - Let members personalize mealtime colors for each kitchen. Use the selected colors on planner entries, mealtime labels, and menu previews. Sync across the member’s devices and offer a reset to defaults.

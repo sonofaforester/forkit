@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { manualBatchLimit, recipeSorts } from './model.ts';
+import { ingredientCountLimits, manualBatchLimit, recipeSorts } from './model.ts';
 import { mealColors } from './meal-colors.ts';
 import { maxPrepDays } from './prep-reminders.ts';
+import { nutrientKeys } from './nutrition.ts';
 import { plannerDisplaySettings } from './planner-display.ts';
 
 const id = z.uuid();
@@ -23,6 +24,17 @@ const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
 const recipeImage = z.union([webUrl, z.string().regex(/^\/api\/recipe-photo\?workspace=[a-f0-9-]{36}&id=[a-f0-9-]{36}$/i)]);
 const ingredient = z.object({ id, original: name, name, section: z.string().max(250), amount: amount.nullable(), unit: z.string().max(60) });
 const nutrients = z.object({ calories: z.number().nonnegative().max(100_000), protein: z.number().nonnegative().max(10_000), carbs: z.number().nonnegative().max(10_000), fat: z.number().nonnegative().max(10_000) });
+const durationFilter = z.number().int().min(0).max(20_160).optional();
+const nutritionBound = z.number().nonnegative().optional();
+const nutritionRange = z.object({ min: nutritionBound, max: nutritionBound })
+  .refine(({ min, max }) => min === undefined || max === undefined || min <= max, 'Choose a maximum at or above the minimum.');
+const recipeFilters = z.object({
+  query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250),
+  minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), sort: z.enum(recipeSorts).optional(),
+  minimumMinutes: durationFilter, maximumMinutes: durationFilter, maximumPrepMinutes: durationFilter,
+  maximumIngredients: z.literal(ingredientCountLimits).optional(), nutrition: z.partialRecord(z.enum(nutrientKeys), nutritionRange).optional()
+}).refine(({ minimumMinutes, maximumMinutes }) => minimumMinutes === undefined || maximumMinutes === undefined || minimumMinutes <= maximumMinutes,
+  'Choose a maximum total time at or above the minimum.');
 export const recipeLabels = z.array(name).max(30);
 
 export const recipeContent = z.object({
@@ -52,7 +64,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('recipe-queue-clear'), ids: z.array(id).min(1), planned: z.object({ start: day, end: day }).nullable() }),
     z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),
     z.object({ type: z.literal('recipe-privacy'), id, onlyMe: z.boolean() }),
-    z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), maximumMinutes: z.number().int().min(0).max(20_160).optional(), sort: z.enum(recipeSorts).optional() }) }),
+    z.object({ type: z.literal('search-save'), id, name, filters: recipeFilters }),
     z.object({ type: z.literal('search-remove'), id }),
     z.object({ type: z.literal('meal-slot-add'), name: slot }),
     z.object({ type: z.literal('meal-slot-color'), slot, color: z.enum(Object.values(mealColors)).nullable() }),

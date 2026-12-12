@@ -2,9 +2,14 @@
   import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
+  import { ingredientCountLimits } from '$lib/domain/model';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
+  import { nutrientKeys } from '$lib/domain/nutrition';
+
+  const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
+  type Nutrient = typeof nutrientKeys[number];
 
   let { recipes, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
     recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
@@ -31,9 +36,32 @@
     filters.includes.trim() && `Includes ${filters.includes.trim()}`,
     filters.excludes.trim() && `Excludes ${filters.excludes.trim()}`,
     filters.minimumRating > 0 && `${filters.minimumRating}+ stars`,
-    filters.maximumMinutes !== undefined && `${filters.maximumMinutes} min or less`,
+    filters.minimumMinutes !== undefined && `Total time ≥ ${filters.minimumMinutes} min`,
+    filters.maximumMinutes !== undefined && `Total time ≤ ${filters.maximumMinutes} min`,
+    filters.maximumPrepMinutes !== undefined && `Prep time ≤ ${filters.maximumPrepMinutes} min`,
+    filters.maximumIngredients !== undefined && `${filters.maximumIngredients} ingredients or fewer`,
+    ...nutrientKeys.map((key) => {
+      const range = filters.nutrition?.[key];
+      if (range?.min === undefined && range?.max === undefined) return '';
+      const bounds = [range.min !== undefined && `≥ ${range.min}`, range.max !== undefined && `≤ ${range.max}`].filter(Boolean);
+      return `${nutrientLabels[key]} ${bounds.join(' and ')} ${key === 'calories' ? 'kcal' : 'g'}`;
+    }),
     filters.neverPlanned && 'Never planned'
   ].filter((value): value is string => typeof value === 'string' && !!value));
+
+  const invalidFilters = $derived(
+    [filters.minimumMinutes, filters.maximumMinutes, filters.maximumPrepMinutes]
+      .some((value) => value !== undefined && (!Number.isInteger(value) || value < 0 || value > 20_160))
+    || (filters.minimumMinutes ?? 0) > (filters.maximumMinutes ?? Infinity)
+    || nutrientKeys.some((key) => {
+      const range = filters.nutrition?.[key];
+      return (range?.min ?? 0) < 0 || (range?.max ?? 0) < 0 || (range?.min ?? 0) > (range?.max ?? Infinity);
+    })
+  );
+
+  function setNutritionBound(key: Nutrient, bound: 'min' | 'max', value: number) {
+    filters.nutrition = { ...filters.nutrition, [key]: { ...filters.nutrition?.[key], [bound]: Number.isFinite(value) ? value : undefined } };
+  }
 
   function openSavedSearch(id: string) {
     const saved = savedSearches.find((item) => item.id === id);
@@ -105,9 +133,29 @@
   {/if}
 {/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
-  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
+  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum ingredients<select bind:value={filters.maximumIngredients}><option value={undefined}>Any number</option>{#each ingredientCountLimits as count (count)}<option value={count}>{count} or fewer</option>{/each}</select></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
+  <div class="form-grid">
+    <label>Minimum total minutes<input type="number" min="0" max="20160" bind:value={filters.minimumMinutes} /></label>
+    <label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label>
+    <label>Maximum prep minutes<input type="number" min="0" max="20160" bind:value={filters.maximumPrepMinutes} /></label>
+  </div>
+  <details class="nutrition-filters">
+    <summary>Nutrition per serving</summary>
+    <div class="form-grid">
+      {#each nutrientKeys as key (key)}
+        <fieldset class="form-grid">
+          <legend>{nutrientLabels[key]} ({key === 'calories' ? 'kcal' : 'g'})</legend>
+          <label>Minimum<input type="number" min="0" step="any" aria-label={`Minimum ${key}`} value={filters.nutrition?.[key]?.min ?? ''}
+            oninput={(event) => setNutritionBound(key, 'min', event.currentTarget.valueAsNumber)} /></label>
+          <label>Maximum<input type="number" min="0" step="any" aria-label={`Maximum ${key}`} value={filters.nutrition?.[key]?.max ?? ''}
+            oninput={(event) => setNutritionBound(key, 'max', event.currentTarget.valueAsNumber)} /></label>
+        </fieldset>
+      {/each}
+    </div>
+  </details>
+  {#if invalidFilters}<p role="status">Enter valid nonnegative limits with each maximum at or above the minimum.</p>{/if}
   <div class="form-grid"><label>Saved search<select aria-label="Saved search" bind:value={selectedSavedSearch} onchange={(event) => openSavedSearch(event.currentTarget.value)}><option value="">Choose a search</option>{#each savedSearches as saved (saved.id)}<option value={saved.id}>{saved.name}</option>{/each}</select></label><label>New search name<input bind:value={searchName} maxlength="250" placeholder="Weeknight staples" /></label></div>
-  <div class="controls"><button class="secondary" disabled={!online || !searchName.trim()} onclick={async () => { if (await dispatch({ type: 'search-save', id: crypto.randomUUID(), name: searchName, filters: $state.snapshot(filters) })) searchName = ''; }}>Save current search</button>{#if selectedSavedSearch}<button class="quiet" disabled={!online} onclick={async () => { if (await dispatch({ type: 'search-remove', id: selectedSavedSearch })) selectedSavedSearch = ''; }}>Remove saved search</button>{/if}</div>
+  <div class="controls"><button class="secondary" disabled={!online || !searchName.trim() || invalidFilters} onclick={async () => { if (await dispatch({ type: 'search-save', id: crypto.randomUUID(), name: searchName, filters: $state.snapshot(filters) })) searchName = ''; }}>Save current search</button>{#if selectedSavedSearch}<button class="quiet" disabled={!online} onclick={async () => { if (await dispatch({ type: 'search-remove', id: selectedSavedSearch })) selectedSavedSearch = ''; }}>Remove saved search</button>{/if}</div>
 </section>{/if}
 {#if visible.length}
   <div class="recipe-grid">

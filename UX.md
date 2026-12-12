@@ -48,6 +48,10 @@ Choose **First day of the week** in **Settings**. The calendar and week-based to
 
 In the desktop week view, drag an existing meal to a day and mealtime. The destination highlights while dragging. On touch or with a keyboard, open the meal, change its date or mealtime, and save. Ordinary moves sync after reconnecting.
 
+## Recipe filter limits
+
+Open **Filters** to set a total time range, maximum prep time, or ingredient limit. Expand **Nutrition per serving** for optional minimum and maximum values. Active limits appear above the results. **Clear filters** removes the limits, and saved searches restore them.
+
 ## Recipe Queue
 
 Use the bookmark in the upper-right corner of a recipe card or the Queue action in recipe detail. A filled bookmark shows that the recipe is in the Queue. Both controls work offline for recipes on this device.

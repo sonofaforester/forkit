@@ -1,4 +1,5 @@
 import type { Recipe, RecipeContent, RecipeFilters } from './model.ts';
+import { nutrientKeys } from './nutrition.ts';
 
 export const defaultRecipeFilters = {
   query: '', label: '', queued: false, includes: '', excludes: '', minimumRating: 0, neverPlanned: false, sort: 'title'
@@ -15,6 +16,11 @@ export function totalRecipeMinutes(recipe: RecipeContent): number | null {
   return totalMinutes ?? (prepMinutes === null || cookMinutes === null ? null : prepMinutes + cookMinutes);
 }
 
+function within(value: number | null | undefined, min?: number, max?: number): boolean {
+  if (min === undefined && max === undefined) return true;
+  return value != null && (min === undefined || value >= min) && (max === undefined || value <= max);
+}
+
 export function discoverRecipes(recipes: Recipe[], filters: RecipeFilters): Recipe[] {
   const query = filters.query.trim().toLowerCase();
   const included = terms(filters.includes);
@@ -23,10 +29,13 @@ export function discoverRecipes(recipes: Recipe[], filters: RecipeFilters): Reci
     if (!recipe.title.toLowerCase().includes(query) || (filters.label && !recipe.labels.includes(filters.label))) return false;
     if ((filters.queued && !recipe.queued) || (filters.neverPlanned && recipe.lastPlanned)) return false;
     if ((recipe.rating ?? 0) < filters.minimumRating) return false;
-    if (filters.maximumMinutes !== undefined) {
-      const total = totalRecipeMinutes(recipe);
-      if (total === null || total > filters.maximumMinutes) return false;
-    }
+    if (!within(totalRecipeMinutes(recipe), filters.minimumMinutes, filters.maximumMinutes)) return false;
+    if (!within(recipe.prepMinutes, undefined, filters.maximumPrepMinutes)) return false;
+    if (!within(recipe.ingredients.length, undefined, filters.maximumIngredients)) return false;
+    if (!nutrientKeys.every((key) => {
+      const range = filters.nutrition?.[key];
+      return within(recipe.nutrition?.[key], range?.min, range?.max);
+    })) return false;
     const ingredients = recipe.ingredients.map(({ name }) => name.toLowerCase());
     const hasIngredient = (term: string) => ingredients.some((ingredient) => ingredient.includes(term));
     return included.every(hasIngredient) && !excluded.some(hasIngredient);
