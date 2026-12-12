@@ -48,6 +48,10 @@ Choose **First day of the week** in **Settings**. The calendar and week-based to
 
 In the desktop week view, drag an existing meal to a day and mealtime. The destination highlights while dragging. On touch or with a keyboard, open the meal, change its date or mealtime, and save. Ordinary moves sync after reconnecting.
 
+## Recipe version history
+
+Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.
+
 ## Recipe filter limits
 
 Open **Filters** to set a total time range, maximum prep time, or ingredient limit. Expand **Nutrition per serving** for optional minimum and maximum values. Active limits appear above the results. **Clear filters** removes the limits, and saved searches restore them.

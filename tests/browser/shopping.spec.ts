@@ -969,6 +969,96 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
   } finally { await mirror.close(); }
 });
 
+test('recipe version history previews the oldest version and restores it without changing pinned meals', async ({ page, browser }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { workspaceId } = await load();
+  const id = crypto.randomUUID();
+  const title = `Orange roast squash ${id.slice(0, 8)}`;
+  const currentTitle = `${title} with thyme`;
+  const content: RecipeContent = { title, description: '', imageUrl: '', sourceUrl: '', servings: null, yieldText: '',
+    prepMinutes: 10, cookMinutes: 30, ingredients: [], steps: ['Roast with orange zest.'], prepNotes: '' };
+  const command = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { workspaceId, operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    return JSON.parse(response.text);
+  };
+  const saved = async (change: Change) => expect(await command(change)).toEqual({ status: 'applied' });
+  const original = crypto.randomUUID();
+  await saved({ type: 'recipe-save', id, revisionId: original, expectedRevision: null, labels: [], personalNotes: '', content });
+  let latest = original;
+  for (let index = 1; index <= 10; index++) {
+    const revisionId = crypto.randomUUID();
+    await saved({ type: 'recipe-save', id, revisionId, expectedRevision: latest, labels: ['Sunday'], personalNotes: 'Serve with grains.',
+      content: { ...content, title: currentTitle, steps: ['Roast with thyme.'], totalMinutes: 40 + index } });
+    latest = revisionId;
+  }
+  await saved({ type: 'recipe-queue', id, queued: true });
+  await saved({ type: 'recipe-rate', id, rating: 5 });
+  const mealId = crypto.randomUUID();
+  await saved({ type: 'plan-add', id: mealId, day: localDay(), slot: 'Dinner', kind: 'recipe', recipeId: id, recipeRevisionId: latest });
+  expect(await command({ type: 'recipe-restore', id, sourceRevision: original, expectedRevision: crypto.randomUUID() })).toMatchObject({ status: 'review' });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.locator('.recipe-card').filter({ has: page.getByRole('heading', { name: currentTitle, exact: true }) }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Version history' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Recipe version history' })).toBeVisible();
+  const versions = dialog.locator('.recipe-versions button');
+  await expect(versions).toHaveCount(10);
+  await expect(versions.first()).toContainText('Current version');
+  await dialog.getByRole('button', { name: 'Older versions' }).click();
+  await expect(versions).toHaveCount(1);
+  await versions.first().click();
+  await expect(dialog.getByText('Roast with orange zest.', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back to versions' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Saved versions' })).toBeFocused();
+  await versions.first().click();
+  await dialog.getByRole('button', { name: 'Restore this version' }).click();
+  await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(dialog.getByText('Recipe version restored.')).toBeVisible();
+
+  const restored = await load();
+  const recipe = restored.recipes.find((item) => item.id === id)!;
+  expect(recipe).toMatchObject({ title, steps: content.steps, labels: ['Sunday'], personalNotes: 'Serve with grains.', queued: true, rating: 5 });
+  expect([original, latest]).not.toContain(recipe.revisionId);
+  expect(recipe.totalMinutes).toBeUndefined();
+  expect(restored.plan.find((entry) => entry.id === mealId)).toMatchObject({ revisionId: latest, title: currentTitle });
+  const history = (revision: string) => `/api/recipe-history?${new URLSearchParams({ workspace: workspaceId, recipe: id, revision })}`;
+  const previous = await page.request.get(history(latest));
+  expect(previous.headers()['cache-control']).toContain('no-store');
+  expect(await previous.json()).toMatchObject({ current: false, title: currentTitle });
+
+  const member = await browser.newPage();
+  let memberId: string | undefined;
+  try {
+    await signIn(member, 'other@example.test');
+    expect((await requestOn(member, history(original))).status).toBe(403);
+    const invite = await requestOn(page, '/api/households', 'POST', { action: 'invite', workspace: workspaceId });
+    const token = new URL(JSON.parse(invite.text).url).searchParams.get('join');
+    expect((await requestOn(member, '/api/households', 'POST', { action: 'accept', token })).status).toBe(200);
+    memberId = JSON.parse((await requestOn(member, '/api/workspace')).text).accountId;
+    expect((await requestOn(member, history(original))).status).toBe(200);
+    const privateId = crypto.randomUUID();
+    const privateRevision = crypto.randomUUID();
+    await saved({ type: 'recipe-save', id: privateId, revisionId: privateRevision, expectedRevision: null, initiallyPrivate: true,
+      content, labels: [], personalNotes: '' });
+    const privateCurrentRevision = crypto.randomUUID();
+    await saved({ type: 'recipe-save', id: privateId, revisionId: privateCurrentRevision, expectedRevision: privateRevision,
+      content, labels: [], personalNotes: '' });
+    const privateHistory = `/api/recipe-history?${new URLSearchParams({ workspace: workspaceId, recipe: privateId, revision: privateRevision })}`;
+    expect((await requestOn(member, privateHistory)).status).toBe(404);
+    expect(await command({ type: 'recipe-restore', id: privateId, sourceRevision: privateRevision, expectedRevision: privateCurrentRevision }, member))
+      .toMatchObject({ status: 'review' });
+    expect(await command({ type: 'recipe-restore', id, sourceRevision: privateRevision, expectedRevision: recipe.revisionId }, member))
+      .toMatchObject({ status: 'review' });
+  } finally {
+    if (memberId) await requestOn(page, '/api/households', 'POST', { action: 'remove-member', workspace: workspaceId, member: memberId });
+    await member.close();
+  }
+});
+
 test('a saved recipe search restores ingredient, time, and nutrition filters and sorting', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;

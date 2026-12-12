@@ -81,6 +81,11 @@ assert.equal(workspace.status, 401, 'Anonymous workspace status');
 assert.match(workspace.headers.get('cache-control') ?? '', /\bno-store\b/);
 await workspace.body.cancel();
 
+const recipeHistory = await request('/api/recipe-history');
+assert.equal(recipeHistory.status, 401, 'Anonymous recipe history status');
+assert.match(recipeHistory.headers.get('cache-control') ?? '', /\bno-store\b/);
+await recipeHistory.body.cancel();
+
 const foodLog = await request('/api/food-log');
 assert.equal(foodLog.status, 401, 'Anonymous food log status');
 assert.match(foodLog.headers.get('cache-control') ?? '', /\bno-store\b/);
@@ -98,4 +103,4 @@ assert.equal(recovery.status, 200, 'Password recovery status');
 assert.match(recovery.headers.get('cache-control') ?? '', /\bno-store\b/);
 assert.match(await recovery.text(), /Reset your password/);
 
-console.log('Verified database readiness, workspace and food log protection, password recovery, and installable app and photo scanner assets.');
+console.log('Verified database readiness, workspace, recipe history, and food log protection, password recovery, and installable app and photo scanner assets.');

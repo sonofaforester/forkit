@@ -59,6 +59,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('planner-display'), setting: z.enum(plannerDisplaySettings), enabled: z.boolean() }),
     z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), revisionId: id.optional(), content: recipeContent, labels: recipeLabels, personalNotes: text,
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
+    z.object({ type: z.literal('recipe-restore'), id, expectedRevision: id, sourceRevision: id }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
     z.object({ type: z.literal('recipe-queue-clear'), ids: z.array(id).min(1), planned: z.object({ start: day, end: day }).nullable() }),

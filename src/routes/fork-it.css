@@ -117,6 +117,9 @@ a svg { vertical-align: -.1em; }
 .search input:focus-visible { outline: none; }
 .search:focus-within { outline: 3px solid #bb6f26; outline-offset: 3px; }
 .recipe-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr)); gap: 1rem; }
+.recipe-versions { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.recipe-versions button { width: 100%; display: grid; justify-content: stretch; gap: .25rem; text-align: left; }
+.recipe-versions span { font-size: .88rem; }
 .recipe-card-shell { position: relative; display: grid; min-width: 0; }
 .recipe-card { text-align: left; color: var(--ink); overflow: hidden; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 0; }
 .recipe-card:hover { border-color: #829e79; }

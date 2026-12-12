@@ -28,6 +28,7 @@
   import RecipePhoto from '$lib/components/RecipePhoto.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
+  import RecipeHistory from '$lib/components/RecipeHistory.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, defaultWeekStartsOn, displayDay, localDay, weekStart, weekdays } from '$lib/domain/dates';
@@ -44,7 +45,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -136,6 +137,7 @@
   const dialogTitle = $derived.by(() => ({
     'recipe-editor': editingRecipe ? 'Edit recipe' : initialRecipe ? 'Review recipe' : 'New recipe',
     'recipe-detail': selected?.title ?? 'Recipe unavailable',
+    'recipe-history': 'Recipe version history',
     'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan',
     'edit-plan': editEntry?.title ?? 'Edit plan',
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
@@ -579,6 +581,23 @@
     dialog = 'recipe-detail';
   }
 
+  function returnToRecipe() {
+    if (!libraryRecipe) { close(); return; }
+    openRecipe(libraryRecipe);
+    void focusDialogHeading();
+  }
+
+  async function restoreRecipe(sourceRevision: string, expectedRevision: string) {
+    if (!view || !libraryRecipe) return;
+    const { workspaceId } = view;
+    const { id } = libraryRecipe;
+    const restored = await dispatch({ type: 'recipe-restore', id, sourceRevision, expectedRevision });
+    if (restored && dialog === 'recipe-history' && view?.workspaceId === workspaceId && selectedRecipeId === id) {
+      message = 'Recipe version restored.';
+      returnToRecipe();
+    }
+  }
+
   function openPlannedRecipe(entry: PlannedRecipe) {
     selectedRecipeId = '';
     recipeMealId = entry.id;
@@ -983,7 +1002,14 @@
     </header>
     {#key dialog}
     <div class="dialog-scroll">
-    {#if dialog === 'plan-tools'}
+    {#if dialog === 'recipe-history'}
+      {#if libraryRecipe}
+        {#key `${view.accountId}:${view.workspaceId}:${libraryRecipe.id}`}
+          <RecipeHistory workspace={view.workspaceId} recipeId={libraryRecipe.id} online={isOnline} metric={metricUnits}
+            restoreDisabled={!canShop || busy || syncing} back={returnToRecipe} restore={restoreRecipe} />
+        {/key}
+      {:else}<p>Recipe versions are unavailable.</p>{/if}
+    {:else if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}
       <CookMode recipes={cooking} bind:activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} />
@@ -1049,6 +1075,8 @@
         <button class="secondary" onclick={() => { if (recipeMeal) openCooking(recipeMeal.recipe, recipeMeal.id, recipeMeal); }}><ChefHat size={17} /> Start cooking</button>
       {:else if libraryRecipe}
         <button class="secondary" onclick={() => { if (libraryRecipe) openCooking(libraryRecipe, libraryRecipe.revisionId); }}><ChefHat size={17} /> Start cooking</button>
+        <button class="secondary" type="button" disabled={!isOnline || busy || syncing}
+          onclick={() => { message = ''; dialog = 'recipe-history'; void focusDialogHeading(); }}>Version history</button>
         {#if isOnline && !libraryRecipe.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={libraryRecipe.id} />{/if}
         <button class="quiet" disabled={!isOnline} onclick={async () => { if (libraryRecipe && confirm(`Archive ${libraryRecipe.title}?`) && await dispatch({ type: 'recipe-archive', id: libraryRecipe.id, expectedRevision: libraryRecipe.revisionId })) close(); }}>Archive recipe</button>
       {/if}

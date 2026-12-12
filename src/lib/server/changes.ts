@@ -251,6 +251,19 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       [actor, change.setting, change.enabled]);
       return applied;
     }
+    case 'recipe-restore': {
+      const { id, expectedRevision, sourceRevision } = change;
+      if (expectedRevision === sourceRevision) return review('Choose an earlier version to restore.');
+      const revision = crypto.randomUUID();
+      const inserted = await db.query(`insert into fork_it.recipe_revisions(workspace_id, recipe_id, id, content)
+        select r.workspace_id, r.id, $6, v.content from fork_it.recipes r
+        join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(r.workspace_id,r.id,$5)
+        where r.workspace_id=$1 and r.id=$2 and r.current_revision_id=$3 and r.archived_at is null
+        and (r.private_to is null or r.private_to=$4)`, [ws, id, expectedRevision, actor, sourceRevision, revision]);
+      if (!inserted.rowCount) return changed;
+      await db.query('update fork_it.recipes set current_revision_id=$3 where workspace_id=$1 and id=$2', [ws, id, revision]);
+      return applied;
+    }
     case 'recipe-archive': {
       const result = await db.query('update fork_it.recipes set archived_at = now() where workspace_id = $1 and id = $2 and current_revision_id = $3 and archived_at is null and (private_to is null or private_to=$4)', [ws, change.id, change.expectedRevision, actor]);
       if (result.rowCount) await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
