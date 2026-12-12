@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { appendFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 const project = 'ywgnjpzbgwsutuutgtuy';
@@ -18,7 +19,8 @@ if (!account || !/^[a-f0-9]{32}$/i.test(account) || !token || !dbPassword || !pr
 const migrationUrl = new URL(`postgresql://postgres.${project}@${host}:5432/postgres`);
 // The URL password setter treats existing percent escapes as already encoded.
 migrationUrl.password = encodeURIComponent(dbPassword);
-migrationUrl.searchParams.set('sslmode', 'require');
+migrationUrl.searchParams.set('sslmode', 'verify-full');
+migrationUrl.searchParams.set('sslrootcert', fileURLToPath(new URL('./supabase-production-root.crt', import.meta.url)));
 process.stdout.write(`::add-mask::${migrationUrl.href}\n`);
 await appendFile(process.env.GITHUB_ENV, `FORK_IT_MIGRATION_URL=${migrationUrl.href}\n`);
 
