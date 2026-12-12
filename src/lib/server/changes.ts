@@ -2,6 +2,7 @@ import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, reassignGroceryStates, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
 import { mergeManualItems, selectedManualItems } from '$lib/domain/manual-grocery-merge';
+import { compatibleGroceryKeys, currentGroceryDemand, currentGroceryIntent, currentGroceryKey, currentGroceryStates } from '$lib/domain/grocery-volume-state';
 import { projectGroceryItems, reviseGroceryItem } from '$lib/domain/grocery-item-overrides';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
@@ -41,7 +42,7 @@ async function generatedRows(db: Connection, ws: string, list: ListRecord) {
 async function readGroceryStates(db: Connection, ws: string, list: ListRecord) {
   const { rows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
     where workspace_id=$1 and range_revision=$2`, [ws, list.rangeRevision]);
-  return Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state]));
+  return currentGroceryStates(Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state])));
 }
 
 async function storeGroceryStates(db: Connection, ws: string, list: ListRecord, reassigned: Map<string, GroceryState>) {
@@ -93,8 +94,9 @@ async function removeStore(db: Connection, ws: string, list: ListRecord, change:
 }
 
 async function generatedState(db: Connection, ws: string, list: ListRecord, key: string) {
-  const { rows: [saved] } = await db.query<{ state: GroceryState }>('select state from fork_it.grocery_generated_state where workspace_id=$1 and range_revision=$2 and row_key=$3', [ws, list.rangeRevision, key]);
-  return saved?.state;
+  const { rows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
+    where workspace_id=$1 and range_revision=$2 and row_key=any($3::text[])`, [ws, list.rangeRevision, compatibleGroceryKeys(key)]);
+  return currentGroceryStates(Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state])))[key];
 }
 
 async function writeGeneratedState(db: Connection, ws: string, list: ListRecord, key: string, state: GroceryState) {
@@ -449,18 +451,22 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
     }
     case 'grocery-intent': {
       if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset while this edit was pending.');
-      const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
-      const saved = await generatedState(db, ws, list, change.rowKey);
-      const state = applyGroceryIntent(row, saved ?? unchecked, change.intent);
+      const rowKey = currentGroceryKey(change.rowKey);
+      const intent = currentGroceryIntent(change.rowKey, change.intent);
+      const row = (await generatedRows(db, ws, list)).find((item) => item.key === rowKey);
+      const saved = await generatedState(db, ws, list, rowKey);
+      const state = intent && applyGroceryIntent(row, saved ?? unchecked, intent);
       if (!state) return review('The grocery demand or check-off changed. Review the current list.');
-      await writeGeneratedState(db, ws, list, change.rowKey, state);
+      await writeGeneratedState(db, ws, list, rowKey, state);
       return applied;
     }
     case 'grocery-item-edit': {
       if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset before this edit could sync.');
       const project = await loadGroceryProjection(db, ws, list);
       const states = await readGroceryStates(db, ws, list);
-      const revised = reviseGroceryItem(project(), list.itemOverrides, states, change, change.edit);
+      const demandSignature = currentGroceryDemand(change.rowKey, change.demandSignature);
+      const revised = demandSignature && reviseGroceryItem(project(), list.itemOverrides, states,
+        { ...change, rowKey: currentGroceryKey(change.rowKey), demandSignature }, change.edit);
       if (!revised) return review('Review the item’s current name and quantity and try the edit again.');
       await db.query('update fork_it.grocery_lists set item_overrides=$2 where workspace_id=$1', [ws, revised.overrides]);
       await storeGroceryStates(db, ws, list, revised.states);
@@ -470,7 +476,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset before this item could be moved.');
       const { destination } = change;
       if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
-      const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
+      const row = (await generatedRows(db, ws, list)).find((item) => item.key === currentGroceryKey(change.rowKey));
       if (!row || row.sourceSignature !== change.sourceSignature) return review('This shopping item changed. Review the current list and try again.');
       await placeGeneratedRows(db, ws, list, [row], destination);
       return applied;

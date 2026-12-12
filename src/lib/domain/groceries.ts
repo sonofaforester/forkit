@@ -24,13 +24,15 @@ export type GroceryRow = {
 };
 
 type Unit = { family: string; canonical: string; factor: Quantity };
+const millilitersPerTeaspoon = quantity(157_725_491, 32_000_000);
+const teaspoonsPerMilliliter = quantity(32_000_000, 157_725_491);
 
 const units: Record<string, Unit> = {
-  tsp: { family: 'us-volume', canonical: 'tsp', factor: quantity(1) },
-  tbsp: { family: 'us-volume', canonical: 'tsp', factor: quantity(3) },
-  cup: { family: 'us-volume', canonical: 'tsp', factor: quantity(48) },
-  ml: { family: 'metric-volume', canonical: 'ml', factor: quantity(1) },
-  l: { family: 'metric-volume', canonical: 'ml', factor: quantity(1000) },
+  tsp: { family: 'volume', canonical: 'tsp', factor: quantity(1) },
+  tbsp: { family: 'volume', canonical: 'tsp', factor: quantity(3) },
+  cup: { family: 'volume', canonical: 'tsp', factor: quantity(48) },
+  ml: { family: 'volume', canonical: 'tsp', factor: teaspoonsPerMilliliter },
+  l: { family: 'volume', canonical: 'tsp', factor: multiply(quantity(1000), teaspoonsPerMilliliter) },
   g: { family: 'weight', canonical: 'g', factor: quantity(1) },
   kg: { family: 'weight', canonical: 'g', factor: quantity(1000) },
   oz: { family: 'weight', canonical: 'g', factor: quantity(45_359_237, 1_600_000) },
@@ -38,6 +40,10 @@ const units: Record<string, Unit> = {
 };
 
 const unitAliases: Record<string, string> = { teaspoon: 'tsp', teaspoons: 'tsp', tablespoon: 'tbsp', tablespoons: 'tbsp', cups: 'cup', gram: 'g', grams: 'g', ounces: 'oz', ounce: 'oz', pound: 'lb', pounds: 'lb', lbs: 'lb', milliliter: 'ml', milliliters: 'ml', liter: 'l', liters: 'l' };
+
+export function volumeInTeaspoons(amount: Quantity): Quantity {
+  return multiply(amount, teaspoonsPerMilliliter);
+}
 
 export function normalizeIngredient(name: string): string {
   return name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -55,14 +61,21 @@ export function projectGroceries(contributions: Contribution[]): GroceryRow[] {
     const unit = units[name] ?? { family: name || 'count', canonical: name, factor: quantity(1) };
     const aisle = source.aisle ?? '';
     const key = JSON.stringify([source.storeId, source.ingredientId || normalizeIngredient(source.name), source.amount ? unit.family : 'unquantified', ...(aisle ? [aisle] : [])]);
-    const amount = source.amount ? multiply(source.amount, unit.factor) : null;
-    const canonicalSource = { ...source, amount, unit: source.amount ? unit.canonical : source.unit };
-    const row = grouped.get(key);
-    if (row) {
-      if (row.amount && amount) row.amount = add(row.amount, amount);
-      row.sources.push(canonicalSource);
-    } else {
-      grouped.set(key, { key, name: source.name, storeId: source.storeId, aisle, amount, unit: amount ? unit.canonical : '', sources: [canonicalSource], sourceSignature: '', demandSignature: '' });
+    try {
+      const amount = source.amount ? multiply(source.amount, unit.factor) : null;
+      const canonicalSource = { ...source, amount, unit: amount ? unit.canonical : source.unit };
+      const row = grouped.get(key);
+      if (row) {
+        if (row.amount && amount) row.amount = add(row.amount, amount);
+        row.sources.push(canonicalSource);
+      } else {
+        grouped.set(key, { key, name: source.name, storeId: source.storeId, aisle, amount, unit: amount ? unit.canonical : '', sources: [canonicalSource], sourceSignature: '', demandSignature: '' });
+      }
+    } catch (cause) {
+      if (unit.family !== 'volume' || !(cause instanceof RangeError)) throw cause;
+      const separateKey = JSON.stringify([source.storeId, source.ingredientId || normalizeIngredient(source.name), 'volume-source', source.id, aisle]);
+      grouped.set(separateKey, { key: separateKey, name: source.name, storeId: source.storeId, aisle, amount: source.amount,
+        unit: source.unit, sources: [source], sourceSignature: '', demandSignature: '' });
     }
   }
   return [...grouped.values()].map((row) => {
@@ -154,10 +167,13 @@ export function reassignGroceryStates(previous: GroceryRow[], next: GroceryRow[]
 }
 
 function metricMeasurement(amount: Quantity, rawUnit: string) {
-  const definition = units[normalizeUnit(rawUnit)];
+  const unit = normalizeUnit(rawUnit);
+  if (unit === 'ml') return { amount, unit };
+  if (unit === 'l') return { amount: multiply(amount, quantity(1000)), unit: 'ml' };
+  const definition = units[unit];
   if (!definition) return { amount, unit: rawUnit };
   const canonical = multiply(amount, definition.factor);
-  if (definition.family === 'us-volume') return { amount: multiply(canonical, quantity(157_725_491, 32_000_000)), unit: 'ml' };
+  if (definition.family === 'volume') return { amount: multiply(canonical, millilitersPerTeaspoon), unit: 'ml' };
   return { amount: canonical, unit: definition.canonical };
 }
 

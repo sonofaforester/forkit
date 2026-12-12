@@ -3592,6 +3592,54 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
+test('mixed US and metric grocery volumes share coverage and sync after a plan grows', async ({ page, context, browser }) => {
+  const account = 'offline-planner@example.test';
+  await signIn(page, account);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const day = localDay(new Date(), initial.timeZone);
+  const metricEntry = crypto.randomUUID();
+  const name = `vegetable stock ${metricEntry.slice(0, 8)}`;
+  const apply = async (change: Change, tab = page) => {
+    const result = await requestOn(tab, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await apply({ type: 'list-range', start: day, end: day });
+  await apply({ type: 'unit-display', metric: true });
+  await apply({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `1 cup ${name}` });
+  await apply({ type: 'plan-add', id: metricEntry, day, slot: 'Dinner', kind: 'ingredient', title: `250 ml ${name}` });
+  await apply({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `200 g ${name}` });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const rows = page.locator('.grocery-row').filter({ has: page.getByRole('button', { name: `Sources for ${name}`, exact: true }) });
+  await expect(rows).toHaveCount(2);
+  const volume = rows.filter({ hasText: '486.59 ml' });
+  await expect(volume).toBeVisible();
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, account);
+    await context.setOffline(true);
+    await volume.getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+    await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+    // Keep the same contribution ID while increasing the planned quantity.
+    const base = (await load(peer)).plan.find(({ id }) => id === metricEntry)!;
+    expect(base.kind).toBe('ingredient');
+    await apply({ type: 'plan-edit', id: metricEntry, expectedVersion: base.version, day, slot: 'Dinner', title: `500 ml ${name}` }, peer);
+    await context.setOffline(false);
+    await page.reload();
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+    const remaining = rows.filter({ hasText: '250 ml' });
+    await expect(remaining.getByText('Still needed', { exact: true })).toBeVisible();
+    await expect(rows.filter({ hasText: '200 g' })).toBeVisible();
+    const synced = await load();
+    const measured = groceryRows(synced).find((item) => item.name === name && item.unit === 'tsp')!;
+    expect(measured.sources).toHaveLength(2);
+    expect(synced.groceries.generatedState[measured.key].covered).toEqual({ numerator: 15_570_823_568, denominator: 157_725_491 });
+  } finally { await peer.close(); }
+});
+
 test('planned grocery edits merge matching names offline and preserve the original recipe', async ({ page, context }) => {
   await signIn(page, 'offline-planner@example.test');
   const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);

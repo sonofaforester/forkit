@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Combine US and metric volumes for the same ingredient, store, and aisle using an exact conversion before applying display units. Carry forward measured purchase coverage from the earlier separate rows. Keep weight separate from volume.
 - Edit a planned grocery item’s name, quantity, or unit for the active shopping list while keeping the pinned recipe intact. Matching compatible rows combine in the same store and aisle. Use plan details to clear an edit. Resetting the list or changing its dates clears shopping overrides.
 - Combine duplicate manual grocery rows online or offline. Require compatible measurements, the same normalized ingredient name, store, aisle, and shopping status. Preserve the exact total and status. Sync the combination atomically and keep the undo action for ordinary removals.
 - Use planning history to sort recipes by planning frequency, filter by a minimum count or last planned date, or hide recipes scheduled in the past two weeks or any upcoming date. Count scheduled recipe and freezer meals by recipe across all revisions. Include those limits in saved searches, and update the results as pending planner edits change the offline snapshot.

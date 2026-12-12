@@ -1,6 +1,7 @@
 import type { Change, Command } from '$lib/domain/commands';
 import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { mergeManualItems, selectedManualItems } from '$lib/domain/manual-grocery-merge';
+import { currentGroceryDemand, currentGroceryIntent, currentGroceryKey, currentGroceryStates } from '$lib/domain/grocery-volume-state';
 import { reviseGroceryItem } from '$lib/domain/grocery-item-overrides';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryRows, listContributions, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
@@ -163,8 +164,9 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
   if (change.type !== 'grocery-intent' && change.type !== 'grocery-item-edit') return [];
   // Retain the edits that changed this row's demand so a rejected plan edit cannot
   // turn a check-off against the optimistic amount into a purchase on the old plan.
+  const rowKey = currentGroceryKey(change.rowKey);
   const signature = (snapshot: WorkspaceView) => {
-    const row = groceryRows(snapshot).find(({ key }) => key === change.rowKey);
+    const row = groceryRows(snapshot).find(({ key }) => key === rowKey);
     return row && JSON.stringify([row.demandSignature, row.name, snapshot.groceries.generatedState[row.key]?.version]);
   };
   const dependencies: string[] = [];
@@ -181,7 +183,7 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
     signatureBefore = nextSignature;
   }
   const previous = pending.findLast(({ change: edit }) => edit.type === 'grocery-intent' && edit.listId === change.listId
-    && edit.rangeRevision === change.rangeRevision && edit.rowKey === change.rowKey);
+    && edit.rangeRevision === change.rangeRevision && currentGroceryKey(edit.rowKey) === rowKey);
   if (previous) dependencies.push(previous.operationId);
   return dependencies;
 }
@@ -263,14 +265,19 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
   }
   if (change.type === 'grocery-item-edit' && change.listId === groceries.id && change.rangeRevision === groceries.rangeRevision) {
     const raw = listContributions(view.plan, groceries.start, groceries.end, view.preferences, view.placements, groceries.defaultStoreId);
-    const revised = reviseGroceryItem(raw, groceries.itemOverrides ?? {}, groceries.generatedState, change, change.edit);
+    const demandSignature = currentGroceryDemand(change.rowKey, change.demandSignature);
+    const revised = demandSignature && reviseGroceryItem(raw, groceries.itemOverrides ?? {}, currentGroceryStates(groceries.generatedState),
+      { ...change, rowKey: currentGroceryKey(change.rowKey), demandSignature }, change.edit);
     if (revised) return { ...view, groceries: { ...groceries, itemOverrides: revised.overrides,
       generatedState: { ...groceries.generatedState, ...Object.fromEntries(revised.states) } } };
   }
   if (change.type === 'grocery-intent' && change.listId === groceries.id && change.rangeRevision === groceries.rangeRevision) {
-    const row = groceryRows(view).find((item) => item.key === change.rowKey);
-    const result = applyGroceryIntent(row, groceries.generatedState[change.rowKey] ?? unchecked, change.intent);
-    if (result) return { ...view, groceries: { ...groceries, generatedState: { ...groceries.generatedState, [change.rowKey]: result } } };
+    const rowKey = currentGroceryKey(change.rowKey);
+    const intent = currentGroceryIntent(change.rowKey, change.intent);
+    const row = groceryRows(view).find((item) => item.key === rowKey);
+    const states = currentGroceryStates(groceries.generatedState);
+    const result = intent && applyGroceryIntent(row, states[rowKey] ?? unchecked, intent);
+    if (result) return { ...view, groceries: { ...groceries, generatedState: { ...states, [rowKey]: result } } };
   }
   return view;
 }

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, reassignGroceryStates, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
 import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
 import { projectGroceryItems, reviseGroceryItem } from '../src/lib/domain/grocery-item-overrides.ts';
+import { currentGroceryIntent, currentGroceryKey, currentGroceryStates } from '../src/lib/domain/grocery-volume-state.ts';
 import { mergeManualItems, selectedManualItems } from '../src/lib/domain/manual-grocery-merge.ts';
 import { manualItem } from '../src/lib/domain/model.ts';
 import { parseIngredient } from '../src/lib/domain/ingredients.ts';
@@ -73,6 +74,41 @@ test('groups compatible units and keeps other demand independently visible', () 
   ]);
   assert.equal(rows.length, 3);
   assert.deepEqual(rows.find((row) => row.unit === 'tsp')?.amount, quantity(108));
+});
+
+test('US and metric volumes share one grocery row and retain exact canonical coverage', () => {
+  const us = { ...rice, amount: quantity(1), unit: 'cup' };
+  const metric = { ...rice, id: 'meal-b/rice', amount: quantity(250), unit: 'ml' };
+  const [combined] = projectGroceries([us, metric]);
+  assert.equal(combined.sources.length, 2);
+  assert.equal(combined.unit, 'tsp');
+  assert.deepEqual(groceryMeasurement(combined.amount!, combined.unit, true).amount, quantity(973_176_473, 2_000_000));
+  const legacyUs = JSON.stringify(['', 'rice', 'us-volume']);
+  const legacyMetric = JSON.stringify(['', 'rice', 'metric-volume']);
+  const covered = { ...unchecked, version: 3, covered: quantity(48) };
+  const saved = currentGroceryStates({ [legacyUs]: covered, [legacyMetric]: { ...unchecked, version: 1, covered: quantity(125) } });
+  const state = saved[combined.key];
+  assert.equal(state.version, 3);
+  assert.deepEqual(groceryMeasurement(groceryStatus(combined, state).remaining!, 'tsp', true).amount, quantity(125));
+  assert.deepEqual(currentGroceryStates({ ...saved, [legacyUs]: covered, [legacyMetric]: covered })[combined.key], state);
+  const [metricOnly] = projectGroceries([metric]);
+  const oldIntent = { ...unchecked, action: 'check' as const, sourceSignature: JSON.stringify([metric.id]),
+    demandSignature: JSON.stringify([[metric.id, 250, 1, 'ml']]), amount: quantity(250) };
+  const converted = currentGroceryIntent(legacyMetric, oldIntent)!;
+  assert.equal(currentGroceryKey(legacyMetric), metricOnly.key);
+  assert.equal(applyGroceryIntent(combined, unchecked, converted), null);
+  assert.deepEqual(applyGroceryIntent(metricOnly, unchecked, converted)?.covered, metricOnly.amount);
+  const oldSkip = currentGroceryStates({ [legacyMetric]: { ...unchecked, skippedSignature: oldIntent.demandSignature } });
+  assert.equal(groceryStatus(metricOnly, oldSkip[metricOnly.key]).status, 'skipped');
+  assert.equal(groceryStatus(combined, oldSkip[combined.key]).status, 'needed');
+});
+
+test('volume conversion keeps amounts visible if an exact combined fraction exceeds the numeric range', () => {
+  const milliliters = { ...rice, id: 'large-ml', amount: quantity(10_000_001_000), unit: 'ml' };
+  const rows = projectGroceries([rice, milliliters]);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.find(({ unit }) => unit === 'ml')?.amount, milliliters.amount);
+  assert.deepEqual(groceryMeasurement(milliliters.amount, 'ml', true), { amount: quantity(10_000_001, 1), unit: 'l' });
 });
 
 test('an offline check covers the observed amount when the same demand grew', () => {

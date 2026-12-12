@@ -3,6 +3,7 @@ import { addDays, defaultWeekStartsOn, localDay } from '$lib/domain/dates';
 import { maxPrepDays, prepReminderKey } from '$lib/domain/prep-reminders';
 import type { PlannerDisplay } from '$lib/domain/planner-display';
 import { error } from '@sveltejs/kit';
+import { currentGroceryStates } from '$lib/domain/grocery-volume-state';
 import type { GroceryItemOverrides } from '$lib/domain/grocery-item-overrides';
 import type { GroceryState } from '$lib/domain/groceries';
 import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type RecipePlanningHistory, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
@@ -103,7 +104,7 @@ async function loadGroceryDetails(db: Connection, workspaceId: string, list: Lis
   const preferences = await loadPreferences(db, workspaceId);
   const placements = await loadPlacements(db, workspaceId, list.start, list.end);
   return { stores, preferences, placements,
-    groceries: { ...list, generatedState: Object.fromEntries(stateRows.map((row) => [row.row_key, row.state])), manual: manual.map((row) => row.item) } };
+    groceries: { ...list, generatedState: currentGroceryStates(Object.fromEntries(stateRows.map((row) => [row.row_key, row.state]))), manual: manual.map((row) => row.item) } };
 }
 
 export async function loadGroceryView(db: Connection, workspaceId: string): Promise<GroceryView> {

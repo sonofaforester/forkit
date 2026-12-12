@@ -30,6 +30,7 @@
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
   import PlannerRecipeFilters from '$lib/components/PlannerRecipeFilters.svelte';
+  import { currentGroceryStates } from '$lib/domain/grocery-volume-state';
   import { withRecipePlanningHistory } from '$lib/domain/recipe-planning-history';
   import RecipeHistory from '$lib/components/RecipeHistory.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
@@ -128,7 +129,9 @@
   let sharedMenuIssue = $state('');
 
   function optimisticView(value: OfflineRecord | null) {
-    const optimistic = value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
+    if (!value) return;
+    const base = { ...value.view, groceries: { ...value.view.groceries, generatedState: currentGroceryStates(value.view.groceries.generatedState) } };
+    const optimistic = value.pending.reduce((current, command) => applyOffline(current, command.change), base);
     if (!optimistic?.planningHistoryOutsideSnapshot || optimistic.plan === value?.view.plan) return optimistic;
     return { ...optimistic, recipes: withRecipePlanningHistory(optimistic.recipes, optimistic.plan, optimistic.planningHistoryOutsideSnapshot) };
   }
