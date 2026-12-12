@@ -25,6 +25,10 @@ Use original recipes and a disposable database. Stub external recipe pages and p
 | R4–R5 | Add a manual item offline, relaunch, retry its command after a simulated lost response, and see one item on both devices. Send concurrent duplicate commands and verify exactly one successful state change. Reuse the command ID with a different payload and expect an error. Switch the list date range during replay and reject stale generated-row commands while keeping independent manual additions. |
 | R5–R6 | Simulate missing local storage, session expiry, and two signed-in browser contexts. Verify that cached data and the queue belong to the original account, sync pauses when sign-in expires, and a different user cannot access its snapshots, mutations, or images. Sign-out clears private data after handling pending edits. |
 
+## Service worker upgrades
+
+- Serve a newer worker while the previous app pages are still being served and verify that installation fails without replacing the working offline shell. Then serve the matching pages, queue a shopping edit while the update waits, and close all earlier tabs. Relaunch offline, verify that the new shell opens with the pending edit, and check that reconnecting saves it once. Exercise both Chromium and WebKit and repeat the relaunch on a physical iPhone when testing releases.
+
 ## Follow-on regression scenarios
 
 - Menus create independent entries and honor local dates across time-zone and daylight-saving boundaries. Bulk operations either complete as a whole or leave the source plan intact on failure.

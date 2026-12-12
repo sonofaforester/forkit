@@ -31,13 +31,23 @@ assert.equal(name, 'Fork It');
 assert.equal(display, 'standalone');
 assert.equal(start_url, '/');
 
+const versionResponse = await request('/_app/version.json');
+assert.equal(versionResponse.status, 200, 'App version status');
+const { version } = await versionResponse.json();
+assert.ok(typeof version === 'string' && version.length > 0, 'App version');
+const shellMarker = `<meta name="fork-it-build" content="${version}"`;
+
 const shell = await request(start_url);
 assert.equal(shell.status, 200, 'App shell status');
-assert.match(await shell.text(), /<title>Fork It/);
+const shellHtml = await shell.text();
+assert.match(shellHtml, /<title>Fork It/);
+assert.ok(shellHtml.includes(shellMarker), 'App shell version matches deployment');
 
 const install = await request('/install');
 assert.equal(install.status, 200, 'iPhone installation guide status');
-assert.match(await install.text(), /Install Fork It on iPhone/);
+const installHtml = await install.text();
+assert.match(installHtml, /Install Fork It on iPhone/);
+assert.ok(installHtml.includes(shellMarker), 'iPhone installation guide version matches deployment');
 
 for (const size of ['192x192', '512x512']) {
   const icon = icons.find(({ sizes }) => sizes === size);
@@ -52,7 +62,7 @@ for (const size of ['192x192', '512x512']) {
 const worker = await request('/service-worker.js');
 assert.equal(worker.status, 200, 'Service worker status');
 assert.match(worker.headers.get('content-type') ?? '', /javascript/);
-await worker.body.cancel();
+assert.ok((await worker.text()).includes(version), 'Service worker version matches deployment');
 
 for (const file of ['worker.min.js', 'eng.traineddata.gz', 'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js']) {
   const response = await fetch(new URL(`/ocr/${file}`, origin), { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(10_000) });
