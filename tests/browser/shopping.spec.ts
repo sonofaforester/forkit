@@ -23,6 +23,22 @@ function requestOn(page: Page, path: string, method = 'GET', body?: unknown) {
   }, { path, method, body });
 }
 
+function uploadTestPhoto(page: Page, workspace: string, color: string) {
+  return page.evaluate(async ({ workspace, color }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 12;
+    const drawing = canvas.getContext('2d');
+    if (!drawing) throw new Error('Could not prepare the test photo');
+    drawing.fillStyle = color;
+    drawing.fillRect(0, 0, 12, 12);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
+    const response = await fetch(`/api/recipe-photo?workspace=${workspace}`, { method: 'POST', body: blob });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.message);
+    return result.url as string;
+  }, { workspace, color });
+}
+
 test('planner, recipes, and groceries pass automated accessibility checks', async ({ page }) => {
   await signIn(page);
   const check = async (state: string) => {
@@ -1137,25 +1153,73 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
   expect(removed.plan.some((entry) => entry.id === reminder.id || entry.id === frozen.id)).toBe(false);
 });
 
+test('opened recipe photos survive an offline relaunch and clear on sign-out', async ({ page, context }, testInfo) => {
+  await signIn(page);
+  const kitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const title = `Offline photo ${testInfo.project.name}-${Date.now()}`;
+  const id = crypto.randomUUID();
+  const imageUrl = await uploadTestPhoto(page, kitchen.workspaceId, `#${id.slice(0, 6)}`);
+  const recipe = await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: kitchen.workspaceId,
+    change: { type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: '', content: {
+      title, description: '', sourceUrl: '', imageUrl, servings: null, yieldText: '',
+      prepMinutes: null, cookMinutes: null, ingredients: [], steps: ['Toast the fennel.'], prepNotes: ''
+    } }
+  });
+  expect(JSON.parse(recipe.text)).toEqual({ status: 'applied' });
+  const open = async () => {
+    await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+    await page.getByRole('button', { name: title, exact: true }).click();
+    const detail = page.getByRole('dialog');
+    await expect(detail.getByText('Toast the fennel.', { exact: true })).toBeVisible();
+    const image = detail.locator('img.detail-image');
+    await expect(image).toHaveAttribute('src', /^blob:/);
+    await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(12);
+  };
+  const stored = () => page.evaluate((source) => new Promise<boolean>((resolve, reject) => {
+    const openDb = indexedDB.open('fork-it-private');
+    openDb.onerror = () => reject(openDb.error);
+    openDb.onsuccess = () => {
+      const db = openDb.result;
+      const record = db.transaction('workspace').objectStore('workspace').get('active');
+      record.onerror = () => { db.close(); reject(record.error); };
+      record.onsuccess = () => {
+        resolve(record.result?.photos?.some((photo: { source: string; bytes: ArrayBuffer }) => photo.source === source && photo.bytes.byteLength > 0) ?? false);
+        db.close();
+      };
+    };
+  }), imageUrl);
+
+  await page.reload();
+  await open();
+  await expect.poll(stored).toBe(true);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  const inPublicCache = await page.evaluate(async () => {
+    for (const name of await caches.keys()) {
+      if ((await (await caches.open(name)).keys()).some((request) => new URL(request.url).pathname === '/api/recipe-photo')) return true;
+    }
+    return false;
+  });
+  expect(inPublicCache).toBe(false);
+  await context.setOffline(true);
+  await page.reload();
+  await open();
+  await context.setOffline(false);
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+  await expect.poll(stored).toBe(false);
+});
+
 test('household invitation and explicit recipe sharing respect revocation and privacy', async ({ page, browser }, testInfo) => {
   await signIn(page);
   const owner = JSON.parse((await requestOn(page, '/api/workspace')).text);
   const id = crypto.randomUUID();
   const title = `Private orange cake ${testInfo.project.name}-${Date.now()}`;
   const command = (change: Record<string, unknown>) => requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId, change });
-  const imageUrl = await page.evaluate(async ({ workspace, color }) => {
-    const canvas = document.createElement('canvas');
-    canvas.width = canvas.height = 12;
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('Could not prepare the test photo');
-    context.fillStyle = color;
-    context.fillRect(0, 0, 12, 12);
-    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg'));
-    const response = await fetch(`/api/recipe-photo?workspace=${workspace}`, { method: 'POST', body: blob });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message);
-    return result.url as string;
-  }, { workspace: owner.workspaceId, color: `#${id.slice(0, 6)}` });
+  const imageUrl = await uploadTestPhoto(page, owner.workspaceId, `#${id.slice(0, 6)}`);
   expect(imageUrl).toMatch(/^\/api\/recipe-photo/);
   expect((await command({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: 'personal note', content: {
     title, description: '', sourceUrl: '', imageUrl, servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: ''

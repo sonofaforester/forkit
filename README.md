@@ -12,6 +12,8 @@ Use Node 24.22 or newer within the Node 24 release line for the Cloudflare deplo
 
 Recipe photo uploads are compressed on-device and kept in Supabase PostgreSQL with kitchen membership checks. Limit the kitchen to 150 uploads of at most 256 KiB each to keep photo usage predictable on the free plan.
 
+Open a recipe with an uploaded photo while online to save the photo for offline viewing on that device. The app keeps saved photos with the private kitchen snapshot and clears them when you sign out.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Run the development app |

@@ -1,7 +1,8 @@
 import type { Command } from '$lib/domain/commands';
 import type { WorkspaceView } from '$lib/domain/model';
+import type { CachedRecipePhoto } from './recipe-photo-cache.ts';
 
-export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string };
+export type OfflineRecord = { view: WorkspaceView; pending: Command[]; syncedAt: number; needsSignIn?: boolean; sessionStamp?: string; photos?: CachedRecipePhoto[] };
 
 function openStorage(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

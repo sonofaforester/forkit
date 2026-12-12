@@ -7,6 +7,7 @@
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
   import { watchSessionTabs } from '$lib/client/session-tabs';
+  import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CopyWeek from '$lib/components/CopyWeek.svelte';
@@ -18,6 +19,7 @@
   import PlanTools from '$lib/components/PlanTools.svelte';
   import Planner from '$lib/components/Planner.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
+  import RecipePhoto from '$lib/components/RecipePhoto.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, displayDay, localDay, weekStart } from '$lib/domain/dates';
@@ -209,7 +211,8 @@
         const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
         // Publish the server view and settle its queued edits together so the old
         // snapshot cannot briefly replace the optimistic shopping state.
-        return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [], syncedAt: Date.now(), sessionStamp: stamp };
+        return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [],
+          photos: sameKitchen ? visibleRecipePhotos(draft.photos, loaded) : [], syncedAt: Date.now(), sessionStamp: stamp };
       };
       if (canStoreOffline) {
         try {
@@ -424,6 +427,24 @@
     if (recipes.length === 1) reviewImported(recipes[0]);
     else pasteCandidates = recipes;
   }
+  async function saveViewedPhoto(source: string, image: Blob) {
+    if (!record || !canStoreOffline) return;
+    const { accountId, workspaceId } = record.view;
+    const stamp = sessionTabs?.current() ?? '';
+    const canSave = (draft: OfflineRecord | null): draft is OfflineRecord =>
+      !!draft && !draft.needsSignIn && draft.view.accountId === accountId && draft.view.workspaceId === workspaceId
+      && account === accountId && (draft.sessionStamp ?? '') === stamp && (sessionTabs?.current() ?? '') === stamp;
+    try {
+      const bytes = await image.arrayBuffer();
+      const saved = await updateOffline((draft) => {
+        if (!canSave(draft)) return draft;
+        const photos = [{ source, bytes }, ...(draft.photos ?? []).filter((photo) => photo.source !== source)];
+        return { ...draft, photos: visibleRecipePhotos(photos, draft.view) };
+      });
+      if (canSave(record) && canSave(saved)) record = { ...record, photos: saved.photos };
+    } catch { /* A photo can still be shown when offline storage is unavailable. */ }
+  }
+
   function openRecipe(recipe: Recipe) {
     selectedRecipeId = recipe.id;
     recipeMealId = '';
@@ -694,8 +715,14 @@
       }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
       {@const totalMinutes = totalRecipeMinutes(selected)}
+      {@const imageSource = selected.imageUrl}
       <div class="dialog-heading"><h2 tabindex="-1">{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
-      {#if selected.imageUrl}<img class="detail-image" src={selected.imageUrl} alt="" referrerpolicy="no-referrer" />{/if}
+      {#if imageSource}
+        {#key imageSource}
+          <RecipePhoto source={imageSource} cached={record?.photos?.find((photo) => photo.source === imageSource)?.bytes}
+            online={isOnline} save={saveViewedPhoto} />
+        {/key}
+      {/if}
       {#if selected.description}<p>{selected.description}</p>{/if}
       {#if totalMinutes !== null}<p>Total time {totalMinutes} min</p>{/if}
       {#if selected.sourceUrl}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Original recipe <ExternalLink size={14} /></a>{/if}
