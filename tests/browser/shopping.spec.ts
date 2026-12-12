@@ -632,6 +632,91 @@ test('dialogs keep a fixed header and a single content scroll region', async ({ 
   await expect(trigger).toBeFocused();
 });
 
+test('planner display options sync and show available photos and planned nutrition offline', async ({ page, context, browser }, testInfo) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const week = weekStart(localDay(), initial.weekStartsOn);
+  const day = Array.from({ length: 7 }, (_, offset) => addDays(week, offset))
+    .find((date) => !initial.plan.some((entry) => entry.day === date && 'recipe' in entry && entry.recipe?.nutrition))!;
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const title = `Grain bowl ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const missingId = crypto.randomUUID();
+  const entries: string[] = [];
+  const imageUrl = await uploadTestPhoto(page, initial.workspaceId, '#b49570');
+  const command = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  const recipe: RecipeContent = { title, sourceUrl: '', imageUrl, description: '', servings: { numerator: 2, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: 15, ingredients: [], steps: ['Toss cooked grains with the vegetables.'], prepNotes: '',
+    nutrition: { calories: 200, protein: 10, carbs: 23, fat: 5, source: 'Original fixture' } };
+  for (const [id, content] of [[recipeId, recipe], [missingId, { ...recipe, title: `Soup ${marker}`, imageUrl: '', nutrition: null }]] as const) {
+    await command({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: '', content });
+    const entryId = crypto.randomUUID();
+    await command({ type: 'plan-add', id: entryId, kind: 'recipe', day, slot: 'Dinner', recipeId: id, servings: { numerator: 3, denominator: 1 } });
+    entries.push(entryId);
+  }
+  const noteId = crypto.randomUUID();
+  await command({ type: 'plan-add', id: noteId, kind: 'note', day, slot: 'Dinner', title: `Serve leftovers ${marker}` });
+  entries.push(noteId);
+  await page.reload();
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(title) }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('img.detail-image')).toHaveAttribute('src', /^blob:/);
+  await expect.poll(() => page.evaluate((source) => new Promise<boolean>((resolve, reject) => {
+    const opening = indexedDB.open('fork-it-private');
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const stored = db.transaction('workspace').objectStore('workspace').get('active');
+      stored.onerror = () => { db.close(); reject(stored.error); };
+      stored.onsuccess = () => {
+        resolve(stored.result?.photos?.some((photo: { source: string }) => photo.source === source) ?? false);
+        db.close();
+      };
+    };
+  }), imageUrl)).toBe(true);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await dialog.getByText('Planner display', { exact: true }).click();
+  await dialog.getByRole('checkbox', { name: 'Show recipe photos', exact: true }).check();
+  await dialog.getByRole('checkbox', { name: 'Show planned servings', exact: true }).uncheck();
+  for (const name of ['Calories', 'Protein', 'Show daily nutrition totals']) {
+    await dialog.getByRole('checkbox', { name, exact: true }).check();
+  }
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const meal = page.getByRole('button', { name: new RegExp(title) });
+  await expect(meal).toContainText('Calories 600 · Protein 30 g');
+  await expect(meal).not.toContainText('Serves 3');
+  await expect(meal.locator('.meal-thumbnail')).toHaveAttribute('src', /^blob:/);
+  const totals = page.getByRole('region', { name: displayDay(day, { weekday: 'long', month: 'long', day: 'numeric' }) })
+    .getByRole('group', { name: 'Planned daily nutrition' });
+  await expect(totals).toContainText('Calories 600 · Protein 30 g');
+  await expect(totals).toContainText(/lacks? nutrition totals/);
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, email);
+    await expect(peer.getByRole('button', { name: new RegExp(title) })).toContainText('Calories 600 · Protein 30 g');
+    const saved = await load(peer);
+    expect(saved.plannerDisplay).toMatchObject({ photos: true, servings: false, calories: true, protein: true, dailyTotals: true });
+    expect(saved.plan.find((entry) => entry.title === title)).toMatchObject({ servings: { numerator: 3, denominator: 1 } });
+  } finally { await peer.close(); }
+  for (const setting of ['photos', 'servings', 'calories', 'protein', 'dailyTotals'] as const) {
+    await command({ type: 'planner-display', setting, enabled: initial.plannerDisplay?.[setting] ?? setting === 'servings' });
+  }
+  for (const id of entries) await command({ type: 'plan-remove', id, expectedVersion: 0 });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

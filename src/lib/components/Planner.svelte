@@ -1,25 +1,32 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Plus, Copy, CalendarDays } from '@lucide/svelte';
   import { canPlanOffline } from '$lib/client/optimistic';
+  import type { CachedRecipePhoto } from '$lib/client/recipe-photo-cache';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import MealSlotLabel from '$lib/components/MealSlotLabel.svelte';
+  import RecipePhoto from '$lib/components/RecipePhoto.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import { addDays, defaultWeekStartsOn, displayDay, weekOffset, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+  import { mealNutrition, plannedNutrition } from '$lib/domain/nutrition';
+  import { plannerNutrients, plannerNutritionText } from '$lib/domain/planner-display';
   import { formatQuantity } from '$lib/domain/quantities';
   import { scheduledPrepReminders, type ScheduledPrepReminder } from '$lib/domain/prep-reminders';
 
-  let { view, day, today, changeDay, add, edit, editPrep, move, copy, tools, nutrition, online, canMove }: {
+  let { view, day, today, changeDay, add, edit, editPrep, move, copy, tools, nutrition, online, canMove, photos = [] }: {
     view: WorkspaceView; day: string; today: string; changeDay: (day: string) => void;
     add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; move: (entry: PlanEntry, day: string, slot: MealSlot) => Promise<void>;
     editPrep: (reminder: ScheduledPrepReminder) => void;
-    copy: () => void; tools: () => void; nutrition: () => void; online: boolean; canMove: boolean;
+    copy: () => void; tools: () => void; nutrition: () => void; online: boolean; canMove: boolean; photos?: CachedRecipePhoto[];
   } = $props();
   const firstWeekday = $derived(view.weekStartsOn ?? defaultWeekStartsOn);
   const start = $derived(weekStart(day, firstWeekday));
   const dates = $derived(Array.from({ length: 7 }, (_, index) => addDays(start, index)));
   const count = $derived(view.plan.filter((entry) => entry.day >= start && entry.day <= dates[6] && entry.kind === 'recipe').length);
+  const showServings = $derived(view.plannerDisplay?.servings ?? true);
+  const nutrients = $derived(plannerNutrients.filter((name) => view.plannerDisplay?.[name]));
+  const photoBytes = $derived(new Map(photos.map(({ source, bytes }) => [source, bytes])));
   let mode: 'week' | 'month' | 'history' = $state('week');
   let query = $state('');
   let printDocument: HTMLElement | undefined = $state();
@@ -123,13 +130,13 @@
     await move(original, date, slot);
   }
 
-  function itemText(entry: PlanEntry) {
+  function itemText(entry: PlanEntry, includeServings = true) {
     switch (entry.kind) {
       case 'leftover': return 'Leftovers';
-      case 'frozen': return 'From the freezer';
+      case 'frozen': return includeServings && entry.servings ? `From the freezer · Serves ${formatQuantity(entry.servings)}` : 'From the freezer';
       case 'ingredient': return 'Ingredient';
       case 'note': return 'Note';
-      case 'recipe': return entry.servings ? `Serves ${formatQuantity(entry.servings)}` : 'Recipe';
+      case 'recipe': return includeServings && entry.servings ? `Serves ${formatQuantity(entry.servings)}` : 'Recipe';
     }
   }
 </script>
@@ -162,6 +169,15 @@
   {#each dates as date (date)}
     <section class:today={date === today} class="day-card" aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}>
       <div class="date-heading"><span>{displayDay(date, { weekday: 'short' })}</span><strong>{displayDay(date, { day: 'numeric' })}</strong>{#if date === today}<span class="today-marker">Today</span>{/if}</div>
+      {#if view.plannerDisplay?.dailyTotals && nutrients.length}
+        {@const total = plannedNutrition(view.plan, date)}
+        {#if total.sources.some(({ servings }) => servings !== null) || total.missing}
+          <div class="planner-daily-nutrition" role="group" aria-label="Planned daily nutrition">
+            {#if total.sources.some(({ servings }) => servings !== null)}<small>{plannerNutritionText(total.nutrients, nutrients)}</small>{/if}
+            {#if total.missing}<small>{total.missing === 1 ? '1 meal lacks nutrition totals' : `${total.missing} meals lack nutrition totals`}</small>{/if}
+          </div>
+        {/if}
+      {/if}
       {#if prepByDay.has(date)}
         <div class="prep-reminder-list" role="group" aria-label="Prep reminders">
           {#each prepByDay.get(date) ?? [] as prep (prep.key)}
@@ -176,10 +192,15 @@
           ondragover={(event) => considerDrop(event, date, slot)} ondragleave={(event) => leaveDrop(event, date, slot)} ondrop={(event) => dropMeal(event, date, slot)}>
           <div class="slot-heading"><MealSlotLabel {slot} color={view.mealSlotColors?.[slot]} /><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
           {#each view.plan.filter((entry) => entry.day === date && entry.slot === slot) as entry (entry.id)}
+            {@const facts = nutrients.length ? mealNutrition(entry) : undefined}
+            {@const photo = view.plannerDisplay?.photos && 'recipe' in entry ? entry.recipe?.imageUrl : ''}
+            {@const cachedPhoto = photo ? photoBytes.get(photo) : undefined}
             <button class="plan-entry" class:note={entry.kind === 'note'} class:dragging={dragged?.entry.id === entry.id}
               style:--meal-color={view.mealSlotColors?.[slot]}
               draggable={movable(entry)} ondragstart={(event) => startDrag(event, entry)} ondragend={endDrag} onclick={() => edit(entry)}>
-              <strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small>
+              {#if photo}<RecipePhoto source={photo} cached={cachedPhoto} {online} thumbnail />{/if}
+              <strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry, showServings)}</small>
+              {#if facts}<small class="planner-meal-nutrition">{plannerNutritionText(facts, nutrients)}</small>{/if}
             </button>
           {/each}
         </div>

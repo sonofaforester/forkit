@@ -102,6 +102,10 @@ a svg { vertical-align: -.1em; }
 .plan-entry.dragging { opacity: .6; }
 @media (hover: hover) and (pointer: fine) { .plan-entry[draggable='true'] { cursor: grab; } }
 .plan-entry strong { font-size: .85rem; }
+.meal-thumbnail { display: block; width: 100%; height: 4rem; object-fit: cover; border-radius: .3rem; }
+.planner-nutrient-options { min-width: 0; border: 1px solid var(--line); border-radius: .5rem; }
+.planner-daily-nutrition { display: grid; gap: .15rem; padding: .4rem .6rem; background: var(--wash); }
+.planner-meal-nutrition, .planner-daily-nutrition small { overflow-wrap: anywhere; }
 
 .library-controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.25rem; }
 .recipe-filters { padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }
@@ -236,6 +240,10 @@ dialog li { line-height: 1.65; }
   .date-heading { flex-direction: row; align-items: center; min-height: 46px; padding: .55rem .65rem; gap: .45rem; }
   .date-heading strong { font-size: 1.15rem; }
   .meal-slot { min-height: 0; padding: .13rem .5rem; }
+  .meal-thumbnail { width: 5.5rem; height: 3.5rem; }
+  .plan-entry:has(> .meal-thumbnail) { grid-template-columns: auto minmax(0, 1fr); column-gap: .65rem; }
+  .plan-entry > .meal-thumbnail { grid-row: 1 / span 3; }
+  .plan-entry:has(> .meal-thumbnail) > :not(img) { grid-column: 2; }
   .slot-heading { font-size: .85rem; }
   .slot-add { min-height: 44px; min-width: 44px; }
   .grocery-controls span { margin-left: 0; display: block; font-size: .85rem; }

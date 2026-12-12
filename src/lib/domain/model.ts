@@ -2,6 +2,7 @@ import { parseIngredient, type Ingredient } from './ingredients.ts';
 import { normalizeIngredient, projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, formatExactQuantity, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
+import type { PlannerDisplay } from './planner-display.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
 export type MealSlot = string;
@@ -87,6 +88,7 @@ export type WorkspaceView = {
   accountId: string;
   metricUnits?: boolean;
   weekStartsOn?: number;
+  plannerDisplay?: PlannerDisplay;
   workspaceId: string;
   timeZone: string;
   recipes: Recipe[];

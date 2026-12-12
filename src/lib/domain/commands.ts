@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { manualBatchLimit, recipeSorts } from './model.ts';
 import { mealColors } from './meal-colors.ts';
 import { maxPrepDays } from './prep-reminders.ts';
+import { plannerDisplaySettings } from './planner-display.ts';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -43,6 +44,7 @@ export const commandSchema = z.object({
   change: z.discriminatedUnion('type', [
     z.object({ type: z.literal('unit-display'), metric: z.boolean() }),
     z.object({ type: z.literal('week-start'), day: z.number().int().min(0).max(6) }),
+    z.object({ type: z.literal('planner-display'), setting: z.enum(plannerDisplaySettings), enabled: z.boolean() }),
     z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), revisionId: id.optional(), content: recipeContent, labels: recipeLabels, personalNotes: text,
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),

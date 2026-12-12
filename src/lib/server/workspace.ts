@@ -1,5 +1,6 @@
 import { addDays, defaultWeekStartsOn, localDay } from '$lib/domain/dates';
 import { maxPrepDays, prepReminderKey } from '$lib/domain/prep-reminders';
+import type { PlannerDisplay } from '$lib/domain/planner-display';
 import { error } from '@sveltejs/kit';
 import type { GroceryState } from '$lib/domain/groceries';
 import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
@@ -85,9 +86,10 @@ export async function loadFoodLog(db: Connection, workspaceId: string, user: str
 }
 
 export async function loadAccountPreferences(db: Connection, user: string) {
-  const { rows: [preferences] } = await db.query<{ metric_units: boolean; week_starts_on: number }>(
-    'select metric_units, week_starts_on from fork_it.account_preferences where user_id=$1', [user]);
-  return { metricUnits: preferences?.metric_units ?? false, weekStartsOn: preferences?.week_starts_on ?? defaultWeekStartsOn };
+  const { rows: [preferences] } = await db.query<{ metric_units: boolean; week_starts_on: number; planner_display: PlannerDisplay }>(
+    'select metric_units, week_starts_on, planner_display from fork_it.account_preferences where user_id=$1', [user]);
+  return { metricUnits: preferences?.metric_units ?? false, weekStartsOn: preferences?.week_starts_on ?? defaultWeekStartsOn,
+    plannerDisplay: preferences?.planner_display ?? {} };
 }
 
 async function loadGroceryDetails(db: Connection, workspaceId: string, list: ListRecord): Promise<Omit<GroceryView, 'plan'>> {

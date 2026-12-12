@@ -33,6 +33,7 @@
   import { addDays, defaultWeekStartsOn, displayDay, localDay, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
   import { mealColors } from '$lib/domain/meal-colors';
+  import { plannerNutrientLabels, plannerNutrients, type PlannerDisplaySetting } from '$lib/domain/planner-display';
   import type { ScheduledPrepReminder } from '$lib/domain/prep-reminders';
   import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
@@ -567,6 +568,10 @@
     return dispatch({ type: 'unit-display', metric });
   }
 
+  function plannerDisplayEnabled(setting: PlannerDisplaySetting) {
+    return view?.plannerDisplay?.[setting] ?? setting === 'servings';
+  }
+
   function openRecipe(recipe: Recipe) {
     selectedRecipeId = recipe.id;
     recipeMealId = '';
@@ -952,7 +957,7 @@
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
-      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} editPrep={openPrepReminder}
+      {#if panel === 'plan'}<Planner {view} online={isOnline} photos={record?.photos} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} editPrep={openPrepReminder}
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
@@ -1212,6 +1217,25 @@
           const select = event.currentTarget;
           if (!await dispatch({ type: 'week-start', day: Number(select.value) })) select.value = String(weekStartsOn);
         }}>{#each weekdays as weekday, index (weekday)}<option value={index}>{weekday}</option>{/each}</select></label>
+        <details>
+          <summary>Planner display</summary>
+          <div class="recipe-filters stack">
+            {#snippet displayToggle(setting: PlannerDisplaySetting, label: string)}
+              <label class="check-label touch-check"><input type="checkbox" checked={plannerDisplayEnabled(setting)} disabled={!canShop || busy || syncing}
+                onchange={async (event) => {
+                  const input = event.currentTarget;
+                  if (!await dispatch({ type: 'planner-display', setting, enabled: input.checked })) input.checked = plannerDisplayEnabled(setting);
+                }} /> {label}</label>
+            {/snippet}
+            {@render displayToggle('photos', 'Show recipe photos')}
+            {@render displayToggle('servings', 'Show planned servings')}
+            <fieldset class="planner-nutrient-options">
+              <legend>Nutrition on the planner</legend>
+              {#each plannerNutrients as name (name)}{@render displayToggle(name, plannerNutrientLabels[name])}{/each}
+            </fieldset>
+            {#if plannerNutrients.some(plannerDisplayEnabled)}{@render displayToggle('dailyTotals', 'Show daily nutrition totals')}{/if}
+          </div>
+        </details>
         <details>
           <summary>Mealtime colors</summary>
           <div class="stack recipe-filters">
