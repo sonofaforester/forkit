@@ -120,6 +120,23 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await page.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(page.getByRole('heading', { name: first, exact: true })).toHaveCount(0);
+
+  await startImport(unsupported);
+  await expect(page.getByText('You can also upload a saved HTML copy of the recipe page.')).toBeVisible();
+  const savedPage = { '@type': 'Recipe', name: first, image: '/photos/soup.png', recipeIngredient: ['1 cup white beans'], recipeInstructions: ['Warm the beans.'] };
+  await page.getByLabel('Recipe file').setInputFiles({ name: 'saved-recipe.html', mimeType: 'text/html',
+    buffer: Buffer.from(`<script type="application/ld+json">${JSON.stringify(savedPage)}</script>`) });
+  await expect(page.getByLabel('Recipe name')).toHaveValue(first);
+  await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
+  await expect(page.getByLabel('Photo address')).toHaveValue('https://example.test/photos/soup.png');
+  await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect(page.getByRole('heading', { name: first, exact: true })).toBeVisible();
+
+  await startImport(unsupported);
+  await page.getByLabel('Paste or review scanned text').fill(`${first}\nIngredients\n1 cup white beans\nDirections\nWarm the beans.`);
+  await page.getByRole('button', { name: 'Review recipe draft', exact: true }).click();
+  await page.getByRole('button', { name: 'Open existing', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: first, exact: true })).toBeVisible();
 });
 
 test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {

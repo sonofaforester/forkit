@@ -367,17 +367,20 @@
   }
 
   async function loadRecipeFile(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
     if (!file) return;
+    input.value = '';
     busy = true; message = '';
     const epoch = pasteEpoch;
+    const sourceUrl = pasteUrl.trim();
     try {
       if (file.size > 1_750_000) throw new Error('Choose a recipe file smaller than 1.75 MB.');
       const text = await file.text();
       const format = file.name.split('.').pop()?.toLowerCase();
       if (epoch !== pasteEpoch) return;
       if (format === 'txt') { pastedRecipeText = text; return; }
-      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html', candidates: true });
+      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html', sourceUrl: sourceUrl || undefined, candidates: true });
       if (epoch === pasteEpoch) showCandidates(recipes);
     } catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
     finally { busy = false; }
@@ -534,7 +537,7 @@
           </section>
         {:else}
         <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><div class="dialog-actions"><button type="button" class="secondary" disabled={busy} onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>{busy ? 'Importing…' : 'Import link'}</button></div></form>
-        <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label><label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => showEditor(undefined, recipeFromText(pastedRecipeText, pasteUrl))}>Review recipe draft</button></div>
+        <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label>{#if pasteUrl && message}<small>You can also upload a saved HTML copy of the recipe page.</small>{/if}<label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => { message = ''; reviewImported(recipeFromText(pastedRecipeText, pasteUrl.trim())); }}>Review recipe draft</button></div>
         {/if}
       {:else if dialog === 'csv'}
         <label>Recipe CSV<input type="file" accept=".csv,text/csv" onchange={selectCsv} /></label>
