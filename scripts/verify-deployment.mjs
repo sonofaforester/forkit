@@ -11,12 +11,13 @@ function request(path) {
   return fetch(new URL(path, origin), { redirect: 'error', signal: AbortSignal.timeout(10_000) });
 }
 
-async function verifyWithRetry(check) {
-  for (let attempt = 1; ; attempt++) {
+async function verifyWithRetry(check, retryWindow = 18_000) {
+  const deadline = performance.now() + retryWindow;
+  for (;;) {
     try {
       return await check();
     } catch (error) {
-      if (attempt === 10) throw error;
+      if (performance.now() >= deadline) throw error;
       await delay(2_000);
     }
   }
@@ -36,6 +37,8 @@ assert.equal(name, 'Fork It');
 assert.equal(display, 'standalone');
 assert.equal(start_url, '/');
 
+const buildMarker = /<meta name="fork-it-build" content="([^"]+)"/;
+// Requests during a Cloudflare rollout can briefly land on different Worker versions.
 await verifyWithRetry(async () => {
   const [versionResponse, shell, install, worker] = await Promise.all([
     request('/_app/version.json'), request(start_url), request('/install'), request('/service-worker.js')
@@ -51,13 +54,12 @@ await verifyWithRetry(async () => {
   ]);
   assert.ok(typeof version === 'string' && version.length > 0, 'App version');
   if (expectedVersion) assert.equal(version, expectedVersion, 'Live app version matches the build');
-  const shellMarker = `<meta name="fork-it-build" content="${version}"`;
   assert.match(shellHtml, /<title>Fork It/);
-  assert.ok(shellHtml.includes(shellMarker), 'App shell version matches deployment');
+  assert.equal(shellHtml.match(buildMarker)?.[1], version, 'App shell version matches deployment');
   assert.match(installHtml, /Install Fork It on iPhone/);
-  assert.ok(installHtml.includes(shellMarker), 'iPhone installation guide version matches deployment');
+  assert.equal(installHtml.match(buildMarker)?.[1], version, 'iPhone installation guide version matches deployment');
   assert.ok(workerCode.includes(version), 'Service worker version matches deployment');
-});
+}, expectedVersion ? 120_000 : undefined);
 
 for (const size of ['192x192', '512x512']) {
   const icon = icons.find(({ sizes }) => sizes === size);
