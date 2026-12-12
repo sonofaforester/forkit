@@ -3,6 +3,7 @@
   import { BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
   import { applyOffline, isOfflineChange } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
+  import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
   import Groceries from '$lib/components/Groceries.svelte';
@@ -73,7 +74,7 @@
   let pasteEpoch = 0;
   let scanStatus = $state('');
   let clipper = $state('');
-  let clippedUrl = $state('');
+  let recipeClip: RecipeClip | undefined = $state();
   let csvRows: ImportRow[] = $state([]);
   let stapleText = $state('');
   let storeName = $state('');
@@ -191,7 +192,7 @@
     const link = new URL(location.href);
     const token = link.searchParams.get('join');
     const share = link.searchParams.get('share');
-    const capture = link.searchParams.get('import');
+    const hasCapture = link.hash.startsWith('#recipe-source=') || link.searchParams.has('import');
     const authResult = link.searchParams.get('auth_result');
     browserConnected = navigator.onLine;
     if (authResult) {
@@ -201,10 +202,9 @@
       link.searchParams.delete('auth_result');
       history.replaceState(history.state, '', link);
     }
-    clipper = `javascript:void(window.open(${JSON.stringify(`${link.origin}/?import=`)}+encodeURIComponent(location.href),'_blank','noopener'))`;
-    if (capture && /^https?:\/\//i.test(capture) && capture.length <= 2000) {
-      clippedUrl = capture;
-      link.searchParams.delete('import');
+    clipper = clipperAddress(link.origin);
+    if (hasCapture) {
+      recipeClip = readRecipeClip(link);
       history.replaceState(history.state, '', link);
     }
     if (share && /^[a-f0-9]{64}$/.test(share)) {
@@ -326,6 +326,19 @@
     dialog = 'paste';
   }
 
+  async function reviewClip() {
+    if (!recipeClip) return;
+    const { sourceUrl, data } = recipeClip;
+    recipeClip = undefined;
+    startPaste(sourceUrl);
+    if (!data) return;
+    const epoch = pasteEpoch;
+    busy = true;
+    try { await reviewRecipeData(data, 'json', sourceUrl, epoch); }
+    catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
+    finally { busy = false; }
+  }
+
   function reviewImported(recipe: RecipeContent, keepBoth = false) {
     pasteCandidates = [];
     if (!keepBoth && recipe.sourceUrl && view?.recipes.some((item) => item.sourceUrl === recipe.sourceUrl)) {
@@ -427,10 +440,14 @@
       const format = file.name.split('.').pop()?.toLowerCase();
       if (epoch !== pasteEpoch) return;
       if (format === 'txt') { pastedRecipeText = text; return; }
-      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html', sourceUrl: sourceUrl || undefined, candidates: true });
-      if (epoch === pasteEpoch) showCandidates(recipes);
+      await reviewRecipeData(text, format === 'json' ? 'json' : 'html', sourceUrl, epoch);
     } catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
     finally { busy = false; }
+  }
+
+  async function reviewRecipeData(file: string, format: 'json' | 'html', sourceUrl: string, epoch: number) {
+    const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { file, format, sourceUrl: sourceUrl || undefined, candidates: true });
+    if (epoch === pasteEpoch) showCandidates(recipes);
   }
 
   function download() {
@@ -496,7 +513,7 @@
       {#if !canStoreOffline}<div class="notice app-message" role="status">Offline storage is unavailable on this device. {#if record?.pending.length}Pending edits will sync when storage is available again.{:else}Stay online to edit the grocery list.{/if}</div>{/if}
       {#if joinToken}<div class="notice app-message"><span>You have a kitchen invitation.</span><button class="primary" disabled={!isOnline} onclick={acceptHousehold}>Accept invitation</button><button class="icon-button" aria-label="Dismiss invitation" onclick={() => joinToken = ''}><X size={17} /></button></div>{/if}
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
-      {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { startPaste(clippedUrl); clippedUrl = ''; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
+      {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
@@ -603,7 +620,7 @@
         <h3>Stores</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'store-save', id: crypto.randomUUID(), name: storeName, aisles: aisles.split(',').map((item) => item.trim()).filter(Boolean) })) { storeName = ''; aisles = ''; } }}><div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>Aisles<input bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div><button class="secondary" disabled={busy}>Add store</button></form>
         {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary">Save placement</button></form>{/if}
       {:else if dialog === 'settings'}
-        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark in your browser and paste this code as its address. Open a recipe site and select the bookmark to bring its link into Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><div><h3>Install on iPhone</h3><p>Open Fork It in Safari, tap Share, then Add to Home Screen. Open your groceries while online before heading to the store.</p></div><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
+        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><div><h3>Install on iPhone</h3><p>Open Fork It in Safari, tap Share, then Add to Home Screen. Open your groceries while online before heading to the store.</p></div><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}
     {#if message}<p class="notice" role="status">{message}</p>{/if}

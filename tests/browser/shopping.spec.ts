@@ -145,6 +145,39 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('dialog').getByRole('heading', { name: first, exact: true })).toBeVisible();
 });
 
+test('the desktop clipper reviews markup from an open page without fetching the publisher', async ({ page, context }) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const bookmark = await page.getByLabel('Bookmark address').inputValue();
+  const sourceUrl = 'https://example.test/spring-lunch';
+  const publisher = await context.newPage();
+  await publisher.route(sourceUrl, (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Spring lunch</title>
+    <script type="application/ld+json">${JSON.stringify({ '@graph': [
+      { '@type': 'Recipe', name: 'Lemon chickpeas', recipeIngredient: ['1 cup chickpeas'], recipeInstructions: ['Toss with lemon.'], image: '/chickpeas.jpg' },
+      { '@type': 'Recipe', name: 'Cucumber salad', recipeIngredient: ['1 cucumber'], recipeInstructions: ['Slice the cucumber.'] }
+    ] })}</script><a id="bookmark" href="#">Clip this page</a>` }));
+  await publisher.goto(sourceUrl);
+  await publisher.getByRole('link', { name: 'Clip this page' }).evaluate((link, address) => { (link as HTMLAnchorElement).href = address; }, bookmark);
+  const [clipped] = await Promise.all([
+    context.waitForEvent('page'),
+    publisher.getByRole('link', { name: 'Clip this page' }).click()
+  ]);
+  try {
+    await expect(clipped.getByText('A clipped recipe is ready.')).toBeVisible();
+    expect(new URL(clipped.url()).hash).toBe('');
+    await clipped.getByRole('button', { name: 'Review recipe', exact: true }).click();
+    await expect(clipped.getByRole('heading', { name: 'Choose a recipe to review' })).toBeVisible();
+    await clipped.getByRole('button', { name: 'Lemon chickpeas' }).click();
+    await expect(clipped.getByLabel('Recipe name')).toHaveValue('Lemon chickpeas');
+    await expect(clipped.getByLabel('Source link')).toHaveValue(sourceUrl);
+    await expect(clipped.getByLabel('Photo address')).toHaveValue('https://example.test/chickpeas.jpg');
+    await expect(clipped.getByLabel('Ingredients', { exact: true })).toHaveValue('1 cup chickpeas');
+    await clipped.getByRole('button', { name: 'Cancel', exact: true }).click();
+    const outlook: WorkspaceView = JSON.parse((await requestOn(clipped, '/api/workspace')).text);
+    expect(outlook.recipes.some((recipe) => recipe.sourceUrl === sourceUrl)).toBe(false);
+  } finally { await clipped.close(); await publisher.close(); }
+});
+
 test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;
