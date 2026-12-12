@@ -1,6 +1,6 @@
 # Testing requirements
 
-**Status** Draft verification contract. Add the actual project commands and CI entry points during [Phase 0](ROADMAP.md#phase-0--confirm-the-technical-baseline).
+**Verification commands** Run `npm run check`, `npm test`, `npm run build`, and `npm run test:browser`. Use the [local browser test setup](README.md#development) to apply migrations and start from a disposable database. The [GitHub Actions workflow](.github/workflows/fork-it.yml) runs these checks before any hosted migration or deployment.
 
 ## Automated test layers
 
@@ -9,7 +9,7 @@
 | Unit | Quantity parsing and exact scaling, unit compatibility, identity and grouping, grocery coverage and skips, date-range inclusion, CSV parsing and serialization, and command conflict decisions. Use deterministic clocks and fixtures. |
 | PostgreSQL integration | Apply migrations against a disposable PostgreSQL instance. Exercise constraints, workspace isolation, pinned revisions, range changes, consistent snapshots, transaction rollback, concurrent commands, and repeat-operation semantics. Test both clean setup and defined upgrade paths. |
 | Browser end-to-end | Use Playwright with seeded accounts and desktop and mobile viewports. Cover first-run setup, recipe import and review, planner edits, shopping, accessibility-critical keyboard flows, offline browser relaunch, account switching, and reconciliation across contexts. Run Chromium and WebKit for the core first-release flows. |
-| Accessibility | Automate accessibility checks on the main screen states. Test focus after dialogs and list updates, keyboard equivalents to drag, accessible names for check-off controls, and visible pending and error text. Verify VoiceOver and larger text on a physical iPhone. |
+| Accessibility | Scan the planner, recipe library, recipe editor, and groceries in Chromium and iPhone-sized WebKit. Test keyboard access and focus restoration for the recipe editor, accessible names for check-off controls, and visible pending and error text. Verify VoiceOver and larger text on a physical iPhone. |
 
 Use original recipes and a disposable database. Stub external recipe pages and providers with representative fixtures, including import errors. In GitHub Actions, run build, type checking, lint, unit and integration tests, and core browser flows on each pull request using local or disposable services. After staging deployment, smoke-test the Cloudflare Worker, its Supabase connection, and PWA assets. Keep a physical-device release checklist separate from browser automation results.
 

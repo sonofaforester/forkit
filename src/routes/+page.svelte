@@ -29,6 +29,7 @@
   type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
+  let dialogElement: HTMLDialogElement | undefined = $state();
   let record: OfflineRecord | null = $state(null);
   let email = $state('');
   let password = $state('');
@@ -84,7 +85,10 @@
   const tabItems = [{ id: 'recipes', label: 'Recipes', Icon: BookOpen }, { id: 'plan', label: 'Plan', Icon: CalendarDays }, { id: 'groceries', label: 'Groceries', Icon: ShoppingBasket }] as const;
 
   function describe(cause: unknown) { return cause instanceof Error ? cause.message : 'Something went wrong. Try again.'; }
-  function close() { dialog = null; }
+  function close() {
+    dialogElement?.close();
+    dialog = null;
+  }
   function showDialog(node: HTMLDialogElement) { node.showModal(); }
 
   async function persist(next: OfflineRecord | null) {
@@ -371,7 +375,7 @@
 {/if}
 
 {#if dialog && view}
-  <dialog use:showDialog oncancel={close} aria-label={dialog.replaceAll('-', ' ')}>
+  <dialog bind:this={dialogElement} use:showDialog oncancel={close} aria-label={dialog.replaceAll('-', ' ')}>
     {#if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}

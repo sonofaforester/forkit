@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
 import { addDays } from '../../src/lib/domain/dates';
+import type { Change } from '../../src/lib/domain/commands';
+import { groceryRows, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
 
 async function signIn(page: Page, email = 'cook@example.test') {
   await page.goto('/');
@@ -15,6 +18,49 @@ function requestOn(page: Page, path: string, method = 'GET', body?: unknown) {
     return { status: result.status, text: await result.text() };
   }, { path, method, body });
 }
+
+test('planner, recipes, and groceries pass automated accessibility checks', async ({ page }) => {
+  await signIn(page);
+  const check = async (state: string) => {
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+    const failures = results.violations.map(({ id, nodes }) => ({ id, count: nodes.length, example: nodes[0]?.target, summary: nodes[0]?.failureSummary }));
+    expect(failures, state).toEqual([]);
+  };
+  await check('Planner');
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await check('Recipe library');
+  const trigger = page.getByRole('button', { name: 'New recipe' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await check('Recipe editor');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await check('Grocery list');
+});
+
+test('simultaneous shopping retries apply only once and reject a reused operation ID', async ({ page }, testInfo) => {
+  await signIn(page);
+  const snapshot = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const marker = `Idempotent ${testInfo.project.name}-${Date.now()}`;
+  const operation = {
+    workspaceId: snapshot.workspaceId, operationId: crypto.randomUUID(), change: {
+      type: 'manual-add', listId: snapshot.groceries.id, id: crypto.randomUUID(), input: marker, storeId: '', aisle: ''
+    }
+  };
+  const send = (body: typeof operation) => requestOn(page, '/api/workspace', 'POST', body);
+  const [first, retry] = await Promise.all([send(operation), send(operation)]);
+  expect(first.status).toBe(200);
+  expect(JSON.parse(first.text)).toEqual({ status: 'applied' });
+  expect(retry).toEqual(first);
+  const reused = await send({ ...operation, change: { ...operation.change, id: crypto.randomUUID(), input: 'Different payload' } });
+  expect(JSON.parse(reused.text).status).toBe('review');
+  const synced = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(synced.groceries.manual.filter((item: { name: string }) => item.name === marker)).toHaveLength(1);
+  expect(synced.groceries.revision).toBe(snapshot.groceries.revision + 1);
+});
 
 test('offline shopping reconciles with a concurrent plan edit and replays manual adds once', async ({ page, context, browser }, testInfo) => {
   await signIn(page);
@@ -112,6 +158,44 @@ test('workspace content is private to the signed-in account', async ({ page, bro
     await other.getByRole('button', { name: 'Groceries', exact: true }).click();
     await expect(other.getByText(marker, { exact: true })).toHaveCount(0);
   } finally { await other.close(); }
+});
+
+test('editing a library recipe keeps planned ingredients pinned until explicitly updated', async ({ page }, testInfo) => {
+  await signIn(page);
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const apply = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const ingredientName = `lentils ${marker}`;
+  const content: RecipeContent = {
+    title: `Lentil soup ${marker}`, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 2, denominator: 1 },
+    yieldText: '', prepMinutes: null, cookMinutes: null, prepNotes: '', steps: ['Cook the lentils.'],
+    ingredients: [{ id: crypto.randomUUID(), section: 'Soup', original: `1 cup ${ingredientName}`, name: ingredientName, amount: { numerator: 1, denominator: 1 }, unit: 'cup' }]
+  };
+  const recipeId = crypto.randomUUID();
+  const entryId = crypto.randomUUID();
+  const servings = { numerator: 4, denominator: 1 };
+  const day = initial.groceries.start;
+  await apply({ type: 'recipe-save', id: recipeId, expectedRevision: null, content, personalNotes: '', labels: [] });
+  await apply({ type: 'plan-add', id: entryId, day, slot: 'Dinner', kind: 'recipe', recipeId, servings });
+  const planned = await load();
+  const original = planned.recipes.find((item) => item.id === recipeId)!;
+  const revised: RecipeContent = { ...content, ingredients: [{ ...content.ingredients[0], original: `2 cups ${ingredientName}`, amount: { numerator: 2, denominator: 1 } }] };
+  await apply({ type: 'recipe-save', id: recipeId, expectedRevision: original.revisionId, content: revised, personalNotes: '', labels: [] });
+  const pinned = await load();
+  const latest = pinned.recipes.find((item) => item.id === recipeId)!;
+  const entry = pinned.plan.find((item) => item.id === entryId);
+  expect(latest.revisionId).not.toBe(original.revisionId);
+  expect(entry).toMatchObject({ revisionId: original.revisionId, servings });
+  expect(groceryRows(pinned).find((row) => row.name === ingredientName)?.amount).toEqual({ numerator: 96, denominator: 1 });
+  await apply({ type: 'plan-edit', id: entryId, day, slot: 'Dinner', expectedVersion: entry!.version, useLatestRecipe: true });
+  const updated = await load();
+  expect(updated.plan.find((item) => item.id === entryId)).toMatchObject({ revisionId: latest.revisionId, servings });
+  expect(groceryRows(updated).find((row) => row.name === ingredientName)?.amount).toEqual({ numerator: 192, denominator: 1 });
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {
