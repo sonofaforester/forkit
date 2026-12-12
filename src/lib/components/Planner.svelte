@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Plus, Copy, CalendarDays } from '@lucide/svelte';
+  import { canPlanOffline } from '$lib/client/optimistic';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
@@ -7,9 +8,10 @@
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
-  let { view, day, today, changeDay, add, edit, copy, tools, nutrition, online }: {
+  let { view, day, today, changeDay, add, edit, move, copy, tools, nutrition, online, canMove }: {
     view: WorkspaceView; day: string; today: string; changeDay: (day: string) => void;
-    add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; copy: () => void; tools: () => void; nutrition: () => void; online: boolean;
+    add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; move: (entry: PlanEntry, day: string, slot: MealSlot) => Promise<void>;
+    copy: () => void; tools: () => void; nutrition: () => void; online: boolean; canMove: boolean;
   } = $props();
   const start = $derived(weekStart(day));
   const dates = $derived(Array.from({ length: 7 }, (_, index) => addDays(start, index)));
@@ -20,6 +22,9 @@
   let printRecipes: 'none' | 'unique' | 'by-meal' = $state('none');
   let remoteRows: PlanEntry[] | null = $state(null);
   let searchStatus = $state('');
+  let dragged = $state.raw<{ entry: PlanEntry; workspace: string }>();
+  let dropTarget = $state<{ day: string; slot: MealSlot }>();
+  const dragType = 'application/x-fork-it-plan-entry';
   const monthStart = $derived(`${day.slice(0, 7)}-01`);
   const monthEnd = $derived(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate());
   const monthDates = $derived(Array.from({ length: monthEnd }, (_, index) => addDays(monthStart, index)));
@@ -62,6 +67,48 @@
     else changeDay(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1 + direction, 1)).toISOString().slice(0, 10));
   }
 
+  function movable(entry: PlanEntry) {
+    return canMove && (canPlanOffline(entry) || (entry.kind === 'frozen' && online && !entry.completed));
+  }
+
+  function startDrag(event: DragEvent, entry: PlanEntry) {
+    if (!event.dataTransfer || !movable(entry)) { event.preventDefault(); return; }
+    dragged = { entry, workspace: view.workspaceId };
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(dragType, entry.id);
+  }
+
+  function endDrag() {
+    dragged = undefined;
+    dropTarget = undefined;
+  }
+
+  function acceptsDrop(event: DragEvent, date: string, slot: MealSlot) {
+    return dragged && dragged.workspace === view.workspaceId && movable(dragged.entry) && event.dataTransfer?.types.includes(dragType)
+      && (dragged.entry.day !== date || dragged.entry.slot !== slot);
+  }
+
+  function considerDrop(event: DragEvent, date: string, slot: MealSlot) {
+    if (!acceptsDrop(event, date, slot) || !event.dataTransfer) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    if (dropTarget?.day !== date || dropTarget.slot !== slot) dropTarget = { day: date, slot };
+  }
+
+  function leaveDrop(event: DragEvent, date: string, slot: MealSlot) {
+    if (dropTarget?.day !== date || dropTarget.slot !== slot) return;
+    if (event.currentTarget instanceof HTMLElement && event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    dropTarget = undefined;
+  }
+
+  async function dropMeal(event: DragEvent, date: string, slot: MealSlot) {
+    const original = dragged?.entry;
+    if (!original || !acceptsDrop(event, date, slot) || event.dataTransfer?.getData(dragType) !== original.id) return;
+    event.preventDefault();
+    endDrag();
+    await move(original, date, slot);
+  }
+
   function itemText(entry: PlanEntry) {
     switch (entry.kind) {
       case 'leftover': return 'Leftovers';
@@ -102,9 +149,14 @@
     <section class:today={date === today} class="day-card" aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}>
       <div class="date-heading"><span>{displayDay(date, { weekday: 'short' })}</span><strong>{displayDay(date, { day: 'numeric' })}</strong>{#if date === today}<span class="today-marker">Today</span>{/if}</div>
       {#each view.mealSlots ?? slots as slot}
-        <div class="meal-slot"><div class="slot-heading"><span>{slot}</span><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
+        <div class="meal-slot" role="group" aria-label={slot} class:drop-target={dropTarget?.day === date && dropTarget.slot === slot}
+          ondragover={(event) => considerDrop(event, date, slot)} ondragleave={(event) => leaveDrop(event, date, slot)} ondrop={(event) => dropMeal(event, date, slot)}>
+          <div class="slot-heading"><span>{slot}</span><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
           {#each view.plan.filter((entry) => entry.day === date && entry.slot === slot) as entry (entry.id)}
-            <button class="plan-entry" class:note={entry.kind === 'note'} onclick={() => edit(entry)}><strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></button>
+            <button class="plan-entry" class:note={entry.kind === 'note'} class:dragging={dragged?.entry.id === entry.id}
+              draggable={movable(entry)} ondragstart={(event) => startDrag(event, entry)} ondragend={endDrag} onclick={() => edit(entry)}>
+              <strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small>
+            </button>
           {/each}
         </div>
       {/each}

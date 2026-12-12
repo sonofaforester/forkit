@@ -92,10 +92,13 @@ a svg { vertical-align: -.1em; }
 .date-heading strong { font-size: 1.55rem; line-height: 1; }
 .today-marker { font-size: .72rem; font-weight: 700; }
 .meal-slot { min-height: 100px; padding: .25rem .35rem .45rem; border-top: 1px solid #e8e9dc; }
+.meal-slot.drop-target { background: var(--wash); outline: 2px solid var(--green-dark); outline-offset: -2px; }
 .slot-heading { display: flex; align-items: center; justify-content: space-between; margin: 0 .1rem; gap: .2rem; color: var(--muted); font-size: .75rem; }
 .slot-add { min-height: 32px; min-width: 30px; padding: .15rem; }
 .plan-entry { width: 100%; border: none; background: var(--wash); color: var(--green-dark); border-radius: .42rem; padding: .46rem; text-align: left; display: grid; gap: .24rem; margin: .23rem 0; overflow-wrap: anywhere; }
 .plan-entry.note { background: #f5eacc; }
+.plan-entry.dragging { opacity: .6; }
+@media (hover: hover) and (pointer: fine) { .plan-entry[draggable='true'] { cursor: grab; } }
 .plan-entry strong { font-size: .85rem; }
 
 .library-controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.25rem; }

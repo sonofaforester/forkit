@@ -179,6 +179,70 @@ test('the planner uses the Queue offline and clears only scheduled bookmarks in 
   expect((await load()).recipes.find(({ id }) => id === ids[1])).toMatchObject({ queued: false });
 });
 
+test('rescheduling a meal updates offline groceries and keeps its pinned recipe and servings', async ({ page, context }, testInfo) => {
+  await signIn(page, 'offline-planner@example.test');
+  const source = addDays(weekStart(localDay()), 1);
+  const target = addDays(source, 2);
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${source}`)).text);
+  const initial = await load();
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const title = `Chickpea pilaf ${marker}`;
+  const ingredient = `chickpeas ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const entryId = crypto.randomUUID();
+  async function send(change: Change) {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  }
+  const content: RecipeContent = {
+    title, sourceUrl: '', imageUrl: '', description: '', servings: { numerator: 2, denominator: 1 }, yieldText: '', prepMinutes: null, cookMinutes: 20,
+    ingredients: [{ id: crypto.randomUUID(), name: ingredient, original: `1 cup ${ingredient}`, amount: { numerator: 1, denominator: 1 }, unit: 'cup', section: '' }],
+    steps: ['Combine the chickpeas and rice.'], prepNotes: ''
+  };
+  await send({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content });
+  await send({ type: 'plan-add', kind: 'recipe', id: entryId, recipeId, day: source, slot: 'Dinner', servings: { numerator: 4, denominator: 1 } });
+  const revision = (await load()).recipes.find(({ id }) => id === recipeId)!.revisionId;
+  await send({ type: 'recipe-save', id: recipeId, expectedRevision: revision, labels: [], personalNotes: '', content: { ...content, cookMinutes: 25 } });
+  await send({ type: 'list-range', start: source, end: source });
+  const before = await load();
+  expect(before.recipes.find(({ id }) => id === recipeId)?.revisionId).not.toBe(revision);
+  expect(groceryRows(before).some(({ name }) => name === ingredient)).toBe(true);
+
+  await page.reload();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const planned = page.getByRole('button', { name: new RegExp(title) });
+  await expect(planned).toBeVisible();
+  await context.setOffline(true);
+  const weekday = displayDay(target, { weekday: 'long' });
+  const slot = page.locator('.meal-slot').filter({ has: page.getByRole('button', { name: `Add lunch on ${weekday}`, exact: true }) });
+  if (testInfo.project.name === 'desktop') {
+    await expect(planned).toHaveAttribute('draggable', 'true');
+    await planned.dragTo(slot, { targetPosition: { x: 12, y: 9 } });
+    await expect(slot).not.toHaveClass(/drop-target/);
+  } else {
+    await planned.click();
+    const editor = page.getByRole('dialog');
+    await editor.getByLabel('Date', { exact: true }).fill(target);
+    await editor.getByLabel('Mealtime').selectOption('Lunch');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+  }
+  await expect(slot.getByRole('button', { name: new RegExp(title) })).toBeVisible();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Groceries', exact: true })).toBeVisible();
+  await expect(page.locator('.grocery-row').filter({ hasText: ingredient })).toHaveCount(0);
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const after = await load();
+  expect(after.plan.filter(({ id }) => id === entryId)).toEqual([expect.objectContaining({
+    day: target, slot: 'Lunch', revisionId: revision, servings: { numerator: 4, denominator: 1 }, version: 1
+  })]);
+  expect(groceryRows(after).some(({ name }) => name === ingredient)).toBe(false);
+  await send({ type: 'list-range', start: initial.groceries.start, end: initial.groceries.end });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

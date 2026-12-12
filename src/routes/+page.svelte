@@ -607,6 +607,12 @@
     if (await dispatch({ type: 'plan-remove', id: entry.id, expectedVersion: entry.version })) close();
   }
 
+  async function movePlan(entry: PlanEntry, day: string, slot: MealSlot) {
+    if (await dispatch({ type: 'plan-edit', id: entry.id, expectedVersion: entry.version, day, slot })) {
+      message = `Moved ${entry.title} to ${slot} on ${displayDay(day, { weekday: 'long', month: 'short', day: 'numeric' })}.`;
+    }
+  }
+
   function editStore(store?: Store) {
     editedStore = store;
     storeName = store?.name ?? '';
@@ -869,7 +875,8 @@
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
-      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
+      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan}
+        move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
