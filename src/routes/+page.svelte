@@ -146,7 +146,7 @@
       account = session.accountId;
       for (const command of record?.pending.slice() ?? []) {
         try {
-          const result = await sendCommand(command);
+          const result = await sendCommand(command, session.accountId);
           if (result.status === 'review') message = result.message ?? 'A pending edit needs review.';
         } catch (cause) {
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
@@ -163,6 +163,7 @@
         message = 'That kitchen is no longer available. Your default kitchen is open.';
         return loadView(focus);
       });
+      if (loaded.accountId !== session.accountId) throw new RequestFailure(401, 'The signed-in account changed during sync.');
       record = await updateOffline((draft) => {
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
         return { view: loaded, pending: draft?.view.workspaceId === loaded.workspaceId ? draft.pending : [], syncedAt: Date.now() };
@@ -271,7 +272,7 @@
         return true;
       }
       if (!isOnline) { message = 'Reconnect to make this change.'; return false; }
-      const result = await sendCommand(command);
+      const result = await sendCommand(command, record.view.accountId);
       if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
       await refresh();
       return true;
@@ -467,7 +468,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
     </main>
   </div>
 {/if}

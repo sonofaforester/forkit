@@ -22,6 +22,6 @@ export function loadView(day: string, workspaceId?: string) {
   return api<WorkspaceView>(`/api/workspace?${params}`);
 }
 
-export function sendCommand(command: Command) {
-  return api<CommandResult>('/api/workspace', 'POST', command);
+export function sendCommand(command: Command, expectedAccountId: string) {
+  return api<CommandResult>('/api/workspace', 'POST', { ...command, expectedAccountId });
 }

@@ -230,12 +230,17 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await context.setOffline(true);
   await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+  const syncTime = page.locator('.grocery-sync time');
+  await expect(syncTime).toBeVisible();
+  const syncedAt = await syncTime.getAttribute('datetime');
+  expect(syncedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   await page.getByRole('button', { name: `Check off ${ingredient}`, exact: true }).click();
   await page.getByLabel('Add grocery item').fill(manual);
   await page.getByRole('button', { name: 'Add item', exact: true }).click();
   await expect(page.getByText('2 pending')).toBeVisible();
   await page.reload();
   await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(syncTime).toHaveAttribute('datetime', syncedAt!);
   await expect(page.getByText(manual, { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
 
@@ -254,6 +259,7 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
 
     await context.setOffline(false);
     await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    await expect(syncTime).toHaveCount(0);
     const phoneRow = page.locator('.grocery-row').filter({ hasText: ingredient });
     await expect(phoneRow).toContainText('Still needed');
     await expect(phoneRow).toContainText('1 cup');
@@ -633,6 +639,15 @@ test('household invitation and explicit recipe sharing respect revocation and pr
     expect((await requestOn(other, '/api/households', 'POST', { action: 'accept', token: join })).status).toBe(404);
     expect((await requestOn(other, path)).text).toContain(title);
     expect((await requestOn(other, imageUrl)).status).toBe(200);
+    const queuedItem = `Pears ${testInfo.project.name}-${Date.now()}`;
+    const queuedEdit = { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId, expectedAccountId: owner.accountId,
+      change: { type: 'manual-add', listId: owner.groceries.id, id: crypto.randomUUID(), input: queuedItem, storeId: '', aisle: '' } };
+    expect((await requestOn(other, '/api/workspace', 'POST', queuedEdit)).status).toBe(401);
+    expect((await requestOn(other, path)).text).not.toContain(queuedItem);
+    const resumed = await requestOn(page, '/api/workspace', 'POST', queuedEdit);
+    expect(JSON.parse(resumed.text)).toEqual({ status: 'applied' });
+    const household: WorkspaceView = JSON.parse((await requestOn(other, path)).text);
+    expect(household.groceries.manual.filter((item) => item.name === queuedItem)).toHaveLength(1);
     const privacy = await command({ type: 'recipe-privacy', id, onlyMe: true });
     expect(JSON.parse(privacy.text).status).toBe('applied');
     expect((await requestOn(other, path)).text).not.toContain(title);

@@ -125,6 +125,7 @@ a svg { vertical-align: -.1em; }
 
 .grocery-controls { background: var(--wash); padding: .55rem .7rem .55rem 1rem; border-radius: 9px; }
 .grocery-controls span { display: inline-block; margin-left: .65rem; color: var(--muted); }
+.grocery-sync { display: block; margin-top: .15rem; color: var(--muted); }
 .quick-add { display: flex; align-items: center; gap: .55rem; margin: .75rem 0 1.2rem; }
 .quick-add input { flex: 1 1 auto; min-width: 0; }
 .quick-add button { flex-shrink: 0; }

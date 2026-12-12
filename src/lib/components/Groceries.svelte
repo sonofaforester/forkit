@@ -6,7 +6,7 @@
   import { groceryRows, type ManualItem, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
-  let { view, dispatch, editRange, manage, online, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; deliveryAvailable: boolean } = $props();
+  let { view, dispatch, editRange, manage, online, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
@@ -19,6 +19,8 @@
   let editStore = $state('');
   let editAisle = $state('');
   const list = $derived(view.groceries);
+  const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
+  const syncLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const generated = $derived(groceryRows(view));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
   const count = $derived(generated.filter((row) => !['checked', 'skipped'].includes(groceryStatus(row, list.generatedState[row.key]).status)).length + list.manual.filter((row) => row.status === 'needed').length);
@@ -89,7 +91,12 @@
 </script>
 
 <header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" disabled={!online} onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
-<section class="grocery-controls"><div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span></div><button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button></section>
+<section class="grocery-controls">
+  <div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span>
+    {#if !online && syncDate}<small class="grocery-sync">Last synced <time datetime={syncDate.toISOString()}>{syncLabel.format(syncDate)}</time></small>{/if}
+  </div>
+  <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
+</section>
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" onclick={() => window.print()}><Printer size={16} /> Print</button>{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required /><button class="primary" type="submit"><Plus size={18} /> Add item</button></form>

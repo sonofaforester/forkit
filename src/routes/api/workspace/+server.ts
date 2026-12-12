@@ -6,6 +6,8 @@ import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
 
+const workspaceCommand = commandSchema.extend({ expectedAccountId: z.uuid().optional() });
+
 export const GET: RequestHandler = async ({ locals, url }) => {
   const user = await locals.getVerifiedUser();
   if (!user) error(401, 'Sign in to load your workspace.');
@@ -23,8 +25,9 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (!user) error(401, 'Sign in to sync changes.');
   const raw = await request.text();
   if (raw.length > 1_000_000) error(413, 'This edit is too large.');
-  const input = commandSchema.safeParse(parseJson(raw));
+  const input = workspaceCommand.safeParse(parseJson(raw));
   if (!input.success) error(400, 'Some fields are missing or invalid.');
+  if (input.data.expectedAccountId && input.data.expectedAccountId !== user.id) error(401, 'Sign in to the original account to sync this edit.');
   const result = await transaction(async (db) => {
     const workspace = await findWorkspace(db, user.id, undefined, input.data.workspaceId);
     return applyCommand(db, workspace.id, user.id, input.data);
