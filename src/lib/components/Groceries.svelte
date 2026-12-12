@@ -12,8 +12,7 @@
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
-  import { groceryRows, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
-  import { formatExactQuantity } from '$lib/domain/quantities';
+  import { groceryItemInput, groceryRows, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
 
   let { view, dispatch, editRange, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
   const wakePreference = 'fork-it-shopping-keep-awake';
@@ -42,6 +41,13 @@
   let wakeSupported = $state(false);
   let wakeEnabled = $state(false);
   let awake = $state<boolean | undefined>();
+  let bulkOpen = $state(false);
+  let bulkRevision = $state(0);
+  let selection = $state<string[]>([]);
+  let bulkAction = $state<'move' | 'remove' | 'staples'>('move');
+  let bulkStore = $state('');
+  let bulkAisle = $state('');
+  let bulkStatus = $state('');
   const list = $derived(view.groceries);
   const metric = $derived(view.metricUnits ?? false);
   const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
@@ -58,6 +64,10 @@
   ]);
   const storeViews = $derived(visibleStores.map((store) => ({ store, groups: groupRows(store, visibleRows, purchasedView) }))
     .filter(({ groups }) => groups.length));
+  const visibleBulkRows = $derived(storeViews.flatMap(({ groups }) => groups.flatMap(({ items }) => items)));
+  const selectedKeys = $derived(new Set(selection));
+  const selectedRows = $derived(visibleBulkRows.filter((item) => selectedKeys.has(selectionKey(item))));
+  const bulkChanged = $derived(bulkRevision !== list.revision);
   const needed = $derived(remainingGroceries(generated, list));
   const storeCounts = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -89,11 +99,56 @@
 
   function savePurchasedView(value: PurchasedView) {
     purchasedView = value;
+    selection = [];
     try { localStorage.setItem(purchasedPreference, value); } catch { /* The option still works for this visit. */ }
   }
 
   function visible(row: { storeId: string; name: string }) {
     return (storeFilter === undefined || row.storeId === storeFilter) && normalizeIngredient(row.name).includes(query);
+  }
+
+  function selectionKey(item: ShoppingRow) {
+    return item.kind === 'generated' ? `generated:${item.row.key}` : `manual:${item.row.id}`;
+  }
+
+  function allSelected(items: ShoppingRow[]) {
+    return items.length > 0 && items.every((item) => selectedKeys.has(selectionKey(item)));
+  }
+
+  function toggleSelected(items: ShoppingRow[]) {
+    const isSelected = allSelected(items);
+    const next = new Set(selection);
+    for (const item of items) {
+      if (isSelected) next.delete(selectionKey(item));
+      else next.add(selectionKey(item));
+    }
+    selection = [...next];
+  }
+
+  function startSelection() {
+    bulkOpen = true;
+    bulkRevision = list.revision;
+    selection = [];
+    bulkAction = 'move';
+    bulkStore = storeFilter ?? '';
+    bulkAisle = '';
+    bulkStatus = '';
+    editItem = undefined;
+    moveRow = undefined;
+  }
+
+  async function applySelection(event: SubmitEvent) {
+    event.preventDefault();
+    if (!online || busy || bulkChanged || !selectedRows.length) return;
+    if (bulkAction === 'remove' && !confirm(`Remove ${selectedRows.length} selected items? Planned ingredients can be restored individually.`)) return;
+    const items = selectedRows.map((item) => item.kind === 'generated' ? { kind: 'generated' as const, key: item.row.key } : { kind: 'manual' as const, id: item.row.id });
+    const action = bulkAction === 'move' ? { type: 'move' as const, destination: { storeId: bulkStore, aisle: bulkAisle } } : { type: bulkAction };
+    if (await dispatch({ type: 'grocery-bulk', listId: list.id, revision: bulkRevision, items, action })) {
+      bulkOpen = false;
+      selection = [];
+      const result = action.type === 'move' ? 'moved' : action.type === 'staples' ? 'copied to Staples' : 'removed';
+      bulkStatus = online ? `${items.length} ${items.length === 1 ? 'item' : 'items'} ${result}.` : 'Bulk edit will sync when you reconnect.';
+    }
   }
 
   function groupRows(store: Store, rows: ShoppingRow[], mode: PurchasedView) {
@@ -156,14 +211,10 @@
     (restored ?? purchasedControl)?.focus();
   }
 
-  function manualInput(row: ManualItem) {
-    return [row.amount ? formatExactQuantity(row.amount) : '', row.unit, row.name].filter(Boolean).join(' ');
-  }
-
   function edit(row: ManualItem) {
     moveRow = undefined;
     editItem = row;
-    editText = manualInput(row);
+    editText = groceryItemInput(row);
     editStore = row.storeId;
     editAisle = row.aisle;
   }
@@ -174,7 +225,7 @@
     const input = editText.trim();
     if (!input) return;
     if (await dispatch({ type: 'manual-edit', listId: list.id, id: editItem.id, expectedVersion: editItem.version,
-      input: input === manualInput(editItem) ? undefined : input, storeId: editStore, aisle: editAisle })) editItem = undefined;
+      input: input === groceryItemInput(editItem) ? undefined : input, storeId: editStore, aisle: editAisle })) editItem = undefined;
   }
 
   function move(row: GroceryRow) {
@@ -246,6 +297,13 @@
 
 <svelte:window onbeforeprint={() => flushSync(() => { printing = true; })} onafterprint={() => { printing = false; }} />
 
+{#snippet selectRow(item: ShoppingRow)}
+  <label class="check-label touch-check row-selection">
+    <input type="checkbox" aria-label={`Select ${item.row.name}`} checked={selectedKeys.has(selectionKey(item))} disabled={!online || busy || bulkChanged}
+      onchange={() => toggleSelected([item])} />
+  </label>
+{/snippet}
+
 <div class="grocery-screen">
 <header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" disabled={!online} onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
 <section class="grocery-controls">
@@ -255,8 +313,8 @@
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
 <div class="form-grid">
-  <label>Find grocery items<input type="search" bind:value={search} /></label>
-  <label>Shop by store<select value={storeFilter ?? 'all'} onchange={(event) => { selectedStore = event.currentTarget.value; deliveryUrl = ''; }}>
+  <label>Find grocery items<input type="search" bind:value={search} oninput={() => selection = []} /></label>
+  <label>Shop by store<select value={storeFilter ?? 'all'} onchange={(event) => { selectedStore = event.currentTarget.value; deliveryUrl = ''; selection = []; }}>
     <option value="all">All stores ({needed.length} left)</option>
     {#each stores as store (store.id)}<option value={store.id}>{store.name} ({storeCounts.get(store.id) ?? 0} left)</option>{/each}
   </select></label>
@@ -276,6 +334,33 @@
     <option value="hidden">Hide purchased</option>
   </select>
 </div>
+<div class="controls">
+  <button class="secondary small" aria-expanded={bulkOpen} disabled={!bulkOpen && (!online || busy || !visibleBulkRows.length)}
+    onclick={() => { if (bulkOpen) bulkOpen = false; else startSelection(); }}>{bulkOpen ? 'Done selecting' : 'Select items'}</button>
+  {#if bulkStatus}<small role="status">{bulkStatus}</small>{/if}
+</div>
+{#if bulkOpen}
+  <form class="recipe-filters stack" aria-label="Bulk edit groceries" onsubmit={applySelection}>
+    {#if bulkChanged}
+      <p role="status">The grocery list changed. Review it and select the items again.</p>
+      <button type="button" class="secondary small" disabled={!online || busy} onclick={startSelection}>Select again</button>
+    {:else}
+      <div class="controls">
+        <button type="button" class="secondary small" disabled={!online || busy || !visibleBulkRows.length}
+          onclick={() => toggleSelected(visibleBulkRows)}>{allSelected(visibleBulkRows) ? 'Clear visible selection' : 'Select all visible'}</button>
+        <small role="status">{selectedRows.length} selected</small>
+      </div>
+      <label>Action<select bind:value={bulkAction}><option value="move">Move to a store or aisle</option><option value="remove">Remove from list</option><option value="staples">Copy to Staples</option></select></label>
+      {#if bulkAction === 'move'}
+        <div class="form-grid">
+          <label>Destination store<select bind:value={bulkStore} onchange={() => bulkAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label>
+          <label>Destination aisle<select bind:value={bulkAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === bulkStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label>
+        </div>
+      {/if}
+      <button class="primary" disabled={!online || busy || !selectedRows.length}>Apply to selected</button>
+    {/if}
+  </form>
+{/if}
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
@@ -308,30 +393,40 @@
 {:else}
   {#each storeViews as { store, groups } (store.id)}
     <section class="store-list"><h2>{store.name}</h2>
+      {#if bulkOpen}
+        {@const storeItems = groups.flatMap(({ items }) => items)}
+        <button class="quiet bulk-group" aria-label={`Select store ${store.name}`} aria-pressed={allSelected(storeItems)}
+          disabled={!online || busy || bulkChanged} onclick={() => toggleSelected(storeItems)}>{allSelected(storeItems) ? 'Clear store selection' : 'Select store'}</button>
+      {/if}
       {#each groups as group (group.key)}
         {#if group.label}<h3 class="aisle">{group.label}</h3>{/if}
-        {#each group.items as item (item.kind === 'generated' ? `generated:${item.row.key}` : `manual:${item.row.id}`)}
+        {#if bulkOpen}
+          <button class="quiet bulk-group" aria-label={`Select ${group.label || 'Unassigned'} group at ${store.name}`} aria-pressed={allSelected(group.items)}
+            disabled={!online || busy || bulkChanged} onclick={() => toggleSelected(group.items)}>{allSelected(group.items) ? 'Clear group selection' : 'Select group'}</button>
+        {/if}
+        {#each group.items as item (selectionKey(item))}
           {#if item.kind === 'generated'}
             {@const { row, state } = item}
             <div class="grocery-row" class:done={state.status === 'checked' || state.status === 'skipped'}>
-              <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check'))}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
+              {#if bulkOpen}{@render selectRow(item)}{:else}<button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check'))}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>{/if}
               <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
                 {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}
                   {@const meal = meals.get(source.id.split('/', 1)[0])}
                   <li>{#if meal}<button class="quiet source-meal" aria-label={`Open meal ${source.source}, ${meal.slot}`} onclick={() => openMeal(meal)}>{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}</button>
                   {:else}{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}{/if}</li>
                 {/each}</ul>{/if}
-                {#if expanded.includes(row.key)}<button class="quiet" disabled={!online || busy} onclick={() => move(row)}>Change placement</button>{/if}
+                {#if expanded.includes(row.key) && !bulkOpen}<button class="quiet" disabled={!online || busy} onclick={() => move(row)}>Change placement</button>{/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>
               <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit, metric)}</span>
-              <button class="quiet" disabled={!canShop || busy} onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>
+              {#if !bulkOpen}<button class="quiet" disabled={!canShop || busy} onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>{/if}
             </div>
           {:else}
             {@const { row } = item}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
-              <button id={`manual-check-${row.id}`} class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => manualAction(row, row.status === 'checked' ? 'needed' : 'checked'))}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
-              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span><div class="controls manual-tools"><button class="quiet" disabled={!canShop || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!canShop || busy} onclick={(event) => removeManual(row, event.currentTarget)}>Remove</button></div>
+              {#if bulkOpen}{@render selectRow(item)}{:else}<button id={`manual-check-${row.id}`} class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => manualAction(row, row.status === 'checked' ? 'needed' : 'checked'))}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>{/if}
+              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span>
+              {#if !bulkOpen}<div class="controls manual-tools"><button class="quiet" disabled={!canShop || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!canShop || busy} onclick={(event) => removeManual(row, event.currentTarget)}>Remove</button></div>{/if}
             </div>
           {/if}
         {/each}
@@ -342,6 +437,8 @@
 
 <style>
   .purchased-view { display: grid; gap: .36rem; max-inline-size: 16rem; margin-block-end: .65rem; }
+  .row-selection { justify-content: center; }
+  .bulk-group { margin-inline: .75rem; }
 </style>
 </div>
 

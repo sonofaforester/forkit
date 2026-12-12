@@ -1,6 +1,6 @@
 import { parseIngredient, type Ingredient } from './ingredients.ts';
 import { normalizeIngredient, projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
-import { divide, multiply, type Quantity } from './quantities.ts';
+import { divide, formatExactQuantity, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
@@ -133,6 +133,10 @@ export function groceryRows(view: Omit<GroceryView, 'stores'>): GroceryRow[] {
 export function manualItem(id: string, input: string, storeId = '', aisle = ''): ManualItem {
   const ingredient = parseIngredient(input, '', id);
   return { id, name: ingredient.name, amount: ingredient.amount, unit: ingredient.unit, storeId, aisle, status: 'needed', version: 0 };
+}
+
+export function groceryItemInput(item: { name: string; amount: Quantity | null; unit: string }): string {
+  return [item.amount ? formatExactQuantity(item.amount) : '', item.unit, item.name].filter(Boolean).join(' ');
 }
 
 export function editManualItem(previous: ManualItem, storeId: string, aisle: string, input?: string): ManualItem {

@@ -26,7 +26,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
-    || isManualChange(change) || change.type === 'grocery-intent';
+    || isManualChange(change) || change.type === 'grocery-intent' || change.type === 'grocery-bulk';
 }
 
 function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceView {

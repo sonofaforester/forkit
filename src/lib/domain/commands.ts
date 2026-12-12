@@ -13,6 +13,8 @@ const slot = z.string().trim().min(1).max(40);
 const store = z.union([id, z.literal('')]);
 const aisleNames = z.array(z.string().trim().min(1).max(100)).max(40);
 const stapleFields = { name, storeId: store, aisle: z.string().max(100) };
+const groceryDestination = z.object({ storeId: store, aisle: z.string().max(100) });
+const groceryRowKey = z.string().min(1).max(1_000);
 const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
 const recipeImage = z.union([webUrl, z.string().regex(/^\/api\/recipe-photo\?workspace=[a-f0-9-]{36}&id=[a-f0-9-]{36}$/i)]);
 const ingredient = z.object({ id, original: name, name, section: z.string().max(250), amount: amount.nullable(), unit: z.string().max(60) });
@@ -61,7 +63,12 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('nutrition-goals'), nutrients }),
     z.object({ type: z.literal('list-range'), start: day, end: day }),
     z.object({ type: z.literal('grocery-intent'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), intent: z.object({ action: z.enum(['check', 'uncheck', 'skip']), version, sourceSignature: z.string().max(32_000), demandSignature: z.string().max(64_000), amount: densitySafeAmount.nullable() }) }),
-    z.object({ type: z.literal('grocery-place'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), sourceSignature: z.string().max(32_000), destination: z.object({ storeId: store, aisle: z.string().max(100) }).nullable() }),
+    z.object({ type: z.literal('grocery-place'), listId: id, rangeRevision: version, rowKey: groceryRowKey, sourceSignature: z.string().max(32_000), destination: groceryDestination.nullable() }),
+    z.object({ type: z.literal('grocery-bulk'), listId: id, revision: version, items: z.array(z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('generated'), key: groceryRowKey }), z.object({ kind: z.literal('manual'), id })
+    ])).min(1), action: z.discriminatedUnion('type', [
+      z.object({ type: z.literal('move'), destination: groceryDestination }), z.object({ type: z.literal('remove') }), z.object({ type: z.literal('staples') })
+    ]) }),
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
     z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name.optional(), storeId: store, aisle: z.string().max(100) }),

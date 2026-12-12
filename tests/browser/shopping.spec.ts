@@ -1169,6 +1169,94 @@ test('manual edits and removal undo work offline without overwriting a newer edi
   } finally { await desktop.close(); }
 });
 
+test('grocery bulk edits move selected groups, save Staples and reject a stale selection', async ({ page }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const from = crypto.randomUUID();
+  const to = crypto.randomUUID();
+  const itemId = crypto.randomUUID();
+  const outsideId = crypto.randomUUID();
+  const marker = from.slice(0, 8);
+  const origin = `Neighborhood ${marker}`;
+  const market = `Market ${marker}`;
+  const rice = `rice ${marker}`;
+  const lemon = `lemon zest ${marker}`;
+  const yogurt = `yogurt ${marker}`;
+  const { id: listId, start: day } = initial.groceries;
+  const send = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: from, name: origin, aisles: ['Pantry', 'Dairy'] });
+  await send({ type: 'store-save', id: to, name: market, aisles: ['Produce'] });
+  await send({ type: 'preference-save', ingredient: rice, storeId: from, aisle: 'Pantry' });
+  await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `1 1/3 cups ${rice}` });
+  await send({ type: 'manual-add', listId, id: itemId, input: `1/32 kg ${lemon}`, storeId: from, aisle: 'Pantry' });
+  await send({ type: 'manual-state', listId, id: itemId, expectedVersion: 0, status: 'checked' });
+  await send({ type: 'manual-add', listId, id: outsideId, input: yogurt, storeId: from, aisle: 'Dairy' });
+  const before = await load();
+  const planned = groceryRows(before).find((entry) => entry.name === rice)!;
+  await send({ type: 'grocery-intent', listId, rangeRevision: before.groceries.rangeRevision, rowKey: planned.key,
+    intent: { action: 'check', version: 0, sourceSignature: planned.sourceSignature, demandSignature: planned.demandSignature, amount: planned.amount } });
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const start = () => page.getByRole('button', { name: 'Select items', exact: true }).click();
+  const submit = () => page.getByRole('button', { name: 'Apply to selected', exact: true }).click();
+  const action = page.getByRole('combobox', { name: 'Action', exact: true });
+  const pantry = page.getByRole('button', { name: `Select Pantry group at ${origin}`, exact: true });
+  const row = (name: string) => page.locator('.grocery-row').filter({ hasText: name });
+
+  await start();
+  await pantry.click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: `Select ${yogurt}`, exact: true }).check();
+  await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
+  await page.getByRole('checkbox', { name: `Select ${yogurt}`, exact: true }).uncheck();
+  await action.selectOption('staples');
+  await submit();
+  await expect(page.getByRole('button', { name: 'Select items', exact: true })).toBeVisible();
+  const staples = (await load()).staples.filter((item) => item.name.includes(marker));
+  expect(staples).toEqual(expect.arrayContaining([
+    expect.objectContaining({ name: `1 1/3 cup ${rice}`, storeId: from, aisle: 'Pantry' }),
+    expect.objectContaining({ name: `1/32 kg ${lemon}`, storeId: from, aisle: 'Pantry' })
+  ]));
+  expect(staples).toHaveLength(2);
+
+  await start();
+  await pantry.click();
+  await page.getByRole('combobox', { name: 'Destination store' }).selectOption(to);
+  await page.getByRole('combobox', { name: 'Destination aisle' }).selectOption('Produce');
+  await submit();
+  await expect(page.getByRole('button', { name: 'Select items', exact: true })).toBeVisible();
+  const moved = await load();
+  const movedRice = groceryRows(moved).find((entry) => entry.name === rice)!;
+  expect(movedRice).toMatchObject({ storeId: to, aisle: 'Produce', amount: { numerator: 64, denominator: 1 } });
+  expect(moved.groceries.generatedState[movedRice.key].covered).toEqual({ numerator: 64, denominator: 1 });
+  expect(moved.groceries.manual.find(({ id }) => id === itemId)).toMatchObject({ storeId: to, aisle: 'Produce', status: 'checked', amount: { numerator: 1, denominator: 32 } });
+
+  await start();
+  await page.getByRole('button', { name: `Select store ${market}`, exact: true }).click();
+  await expect(page.getByText('2 selected', { exact: true })).toBeVisible();
+  await send({ type: 'manual-edit', listId, id: outsideId, expectedVersion: 0, input: `2 ${yogurt}`, storeId: from, aisle: 'Dairy' });
+  await action.selectOption('remove');
+  page.once('dialog', (dialog) => dialog.accept());
+  await submit();
+  await expect(page.getByRole('button', { name: 'Select again', exact: true })).toBeVisible();
+  expect((await load()).groceries.manual.some(({ id }) => id === itemId)).toBe(true);
+  await page.getByRole('button', { name: 'Select again', exact: true }).click();
+  await page.getByRole('button', { name: `Select store ${market}`, exact: true }).click();
+  await action.selectOption('remove');
+  page.once('dialog', (dialog) => dialog.accept());
+  await submit();
+  await expect(row(lemon)).toHaveCount(0);
+  await expect(row(rice).getByRole('button', { name: 'Restore', exact: true })).toBeVisible();
+  await expect(row(yogurt)).toBeVisible();
+  const removed = await load();
+  expect(removed.groceries.generatedState[movedRice.key].skippedSignature).toBe(movedRice.demandSignature);
+  expect(removed.groceries.lastRemovedManual?.id).toBe(itemId);
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

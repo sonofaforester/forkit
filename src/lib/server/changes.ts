@@ -1,8 +1,8 @@
 import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
-import { applyGroceryIntent, normalizeIngredient, projectGroceries, unchecked, type GroceryState } from '$lib/domain/groceries';
+import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { editManualItem, listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
+import { editManualItem, groceryItemInput, listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
 import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
@@ -39,6 +39,75 @@ async function generatedState(db: Connection, ws: string, list: ListRecord, key:
 async function writeGeneratedState(db: Connection, ws: string, list: ListRecord, key: string, state: GroceryState) {
   await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state) values($1,$2,$3,$4)
     on conflict (workspace_id,range_revision,row_key) do update set state = excluded.state`, [ws, list.rangeRevision, key, state]);
+}
+
+async function placeGeneratedRows(db: Connection, ws: string, list: ListRecord, rows: GroceryRow[], destination: { storeId: string; aisle: string } | null) {
+  if (!rows.length) return;
+  const sourceIds = rows.flatMap((row) => row.sources.map((source) => source.id));
+  if (destination) {
+    await db.query(`insert into fork_it.grocery_placements(workspace_id,plan_entry_id,ingredient_line_id,store_id,aisle)
+      select $1,split_part(id,'/',1)::uuid,split_part(id,'/',2)::uuid,$3,$4 from unnest($2::text[]) as source(id)
+      on conflict (workspace_id,plan_entry_id,ingredient_line_id) do update set store_id=excluded.store_id,aisle=excluded.aisle`, [ws, sourceIds, destination.storeId || null, destination.aisle]);
+  } else {
+    await db.query(`delete from fork_it.grocery_placements
+      where workspace_id=$1 and (plan_entry_id::text || '/' || ingredient_line_id::text)=any($2::text[])`, [ws, sourceIds]);
+  }
+  const projected = new Map((await generatedRows(db, ws, list)).map((row) => [row.sourceSignature, row]));
+  for (const row of rows) {
+    const next = projected.get(row.sourceSignature);
+    if (next?.key === row.key) continue;
+    const old = await generatedState(db, ws, list, row.key) ?? unchecked;
+    await writeGeneratedState(db, ws, list, row.key, { ...unchecked, version: old.version + 1 });
+    if (next && next.demandSignature === row.demandSignature) {
+      const target = await generatedState(db, ws, list, next.key) ?? unchecked;
+      await writeGeneratedState(db, ws, list, next.key, { ...old, version: Math.max(old.version, target.version) + 1 });
+    }
+  }
+}
+
+async function applyGroceryBulk(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'grocery-bulk' }>): Promise<CommandResult> {
+  if (change.listId !== list.id || change.revision !== list.revision) return review('The grocery list changed. Review it and select the items again.');
+  const keys = new Set(change.items.flatMap((item) => item.kind === 'generated' ? [item.key] : []));
+  const ids = [...new Set(change.items.flatMap((item) => item.kind === 'manual' ? [item.id] : []))];
+  const generated = keys.size ? (await generatedRows(db, ws, list)).filter(({ key }) => keys.has(key)) : [];
+  const manual = ids.length ? (await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
+    where workspace_id=$1 and id=any($2::uuid[]) and removed_at is null`, [ws, ids])).rows.map(({ item }) => item) : [];
+  if (generated.length !== keys.size || manual.length !== ids.length) return review('One or more selected grocery items are unavailable.');
+
+  if (change.action.type === 'staples') {
+    const items = [...generated.map((row) => row.amount ? { ...row, ...groceryMeasurement(row.amount, row.unit) } : row), ...manual];
+    const staples = items.map((item) => {
+      const input = groceryItemInput(item);
+      return { id: crypto.randomUUID(), name: input.length <= 250 ? input : item.name, store_id: item.storeId || null, aisle: item.aisle };
+    });
+    await db.query(`insert into fork_it.staples(workspace_id,id,name,store_id,aisle)
+      select $1,id,name,store_id,aisle from jsonb_to_recordset($2::jsonb) as selected(id uuid,name text,store_id uuid,aisle text)`, [ws, JSON.stringify(staples)]);
+    return applied;
+  }
+
+  if (change.action.type === 'move') {
+    const { destination } = change.action;
+    if (!await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
+    await placeGeneratedRows(db, ws, list, generated.filter((row) => row.storeId !== destination.storeId || row.aisle !== destination.aisle), destination);
+    const moved = manual.filter((item) => item.storeId !== destination.storeId || item.aisle !== destination.aisle)
+      .map((item) => editManualItem(item, destination.storeId, destination.aisle));
+    if (moved.length) await db.query(`update fork_it.grocery_manual_items m set item=selected.item
+      from jsonb_array_elements($2::jsonb) as selected(item) where m.workspace_id=$1 and m.id=(selected.item->>'id')::uuid`, [ws, JSON.stringify(moved)]);
+    return applied;
+  }
+
+  for (const row of generated) {
+    const state = await generatedState(db, ws, list, row.key) ?? unchecked;
+    const skipped = applyGroceryIntent(row, state, { action: 'skip', version: state.version, sourceSignature: row.sourceSignature,
+      demandSignature: row.demandSignature, amount: row.amount });
+    if (skipped) await writeGeneratedState(db, ws, list, row.key, skipped);
+  }
+  if (manual.length) {
+    const removed = manual.map((item) => ({ ...item, version: item.version + 1 }));
+    await db.query(`update fork_it.grocery_manual_items m set item=selected.item,removed_at=now()
+      from jsonb_array_elements($2::jsonb) as selected(item) where m.workspace_id=$1 and m.id=(selected.item->>'id')::uuid`, [ws, JSON.stringify(removed)]);
+  }
+  return applied;
 }
 
 async function renameAisles(db: Connection, ws: string, list: ListRecord, storeId: string, renames: Map<string, string>) {
@@ -230,25 +299,10 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
       const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
       if (!row || row.sourceSignature !== change.sourceSignature) return review('This shopping item changed. Review the current list and try again.');
-      const sourceIds = row.sources.map((source) => source.id);
-      if (destination) {
-        await db.query(`insert into fork_it.grocery_placements(workspace_id,plan_entry_id,ingredient_line_id,store_id,aisle)
-          select $1,split_part(id,'/',1)::uuid,split_part(id,'/',2)::uuid,$3,$4 from unnest($2::text[]) as source(id)
-          on conflict (workspace_id,plan_entry_id,ingredient_line_id) do update set store_id=excluded.store_id,aisle=excluded.aisle`, [ws, sourceIds, destination.storeId || null, destination.aisle]);
-      } else {
-        await db.query(`delete from fork_it.grocery_placements
-          where workspace_id=$1 and (plan_entry_id::text || '/' || ingredient_line_id::text)=any($2::text[])`, [ws, sourceIds]);
-      }
-      const next = (await generatedRows(db, ws, list)).find((item) => row.sourceSignature === item.sourceSignature);
-      if (next?.key === row.key) return applied;
-      const old = await generatedState(db, ws, list, row.key) ?? unchecked;
-      await writeGeneratedState(db, ws, list, row.key, { ...unchecked, version: old.version + 1 });
-      if (next && next.demandSignature === row.demandSignature) {
-        const target = await generatedState(db, ws, list, next.key) ?? unchecked;
-        await writeGeneratedState(db, ws, list, next.key, { ...old, version: Math.max(old.version, target.version) + 1 });
-      }
+      await placeGeneratedRows(db, ws, list, [row], destination);
       return applied;
     }
+    case 'grocery-bulk': return applyGroceryBulk(db, ws, list, change);
     case 'manual-add': {
       if (change.listId !== list.id) return review('The active list changed.');
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
