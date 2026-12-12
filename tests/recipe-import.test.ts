@@ -31,6 +31,28 @@ test('incomplete dishes remain editable and the picker has a bounded size', () =
   assert.deepEqual(recipes[0].steps, []);
 });
 
+test('plain-text durations and exact yields are imported while uncertain ranges stay editable', () => {
+  const data = JSON.stringify([
+    { '@type': 'Recipe', name: 'Apple turnovers', recipeYield: 'Makes 8', prepTime: '20 minutes', cookTime: '1 hr 5 mins' },
+    { '@type': 'Recipe', name: 'Ginger snaps', recipeYield: '2 dozen', prepTime: 'PT0S', cookTime: '10–12 minutes' },
+    { '@type': 'Recipe', name: 'Mini muffins', recipeYield: [12, '12 large or 24 mini muffins'], cookTime: 'PT12M30S' },
+    { '@type': 'Recipe', name: 'Parmesan crisps', recipeYield: '10–14 crisps', prepTime: 'PT' }
+  ]);
+  const [turnovers, cookies, muffins, crisps] = parseRecipeJson(data);
+  assert.equal(turnovers.prepMinutes, 20);
+  assert.equal(turnovers.cookMinutes, 65);
+  assert.deepEqual(turnovers.servings, { numerator: 8, denominator: 1 });
+  assert.deepEqual(cookies.servings, { numerator: 24, denominator: 1 });
+  assert.equal(cookies.prepMinutes, 0);
+  assert.equal(cookies.cookMinutes, null);
+  assert.equal(muffins.yieldText, '12 large or 24 mini muffins');
+  assert.deepEqual(muffins.servings, { numerator: 12, denominator: 1 });
+  assert.equal(muffins.cookMinutes, 13);
+  assert.equal(crisps.yieldText, '10–14 crisps');
+  assert.equal(crisps.servings, null);
+  assert.equal(crisps.prepMinutes, null);
+});
+
 test('the importer recognizes structured data when HTML omits quotes around the type', () => {
   const data = JSON.stringify({ '@type': 'Recipe', name: 'Sesame carrots' });
   assert.equal(parseRecipePage(`<script type=application/ld+json class=publisher>${data}</script>`, '')[0]?.title, 'Sesame carrots');

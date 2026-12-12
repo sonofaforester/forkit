@@ -1,7 +1,7 @@
 import { parseIngredients } from '../domain/ingredients.ts';
 import type { RecipeContent } from '../domain/model.ts';
 import type { RecipeNutrition } from '../domain/nutrition.ts';
-import { parseQuantity } from '../domain/quantities.ts';
+import { multiply, parseQuantity, type Quantity } from '../domain/quantities.ts';
 import { recipeFromText } from '../domain/recipe-text.ts';
 
 const publishers = [
@@ -64,9 +64,19 @@ function instructions(value: unknown, depth = 0): string[] {
 }
 
 function duration(value: unknown): number | null {
-  if (typeof value !== 'string') return null;
-  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/.exec(value);
-  return match ? 60 * Number(match[1] ?? 0) + Number(match[2] ?? 0) + (Number(match[3] ?? 0) >= 30 ? 1 : 0) : null;
+  const label = clean(value);
+  const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(label)
+    ?? /^(?:(\d+)\s*(?:hours?|hrs?|h)\s*)?(?:(\d+)\s*(?:minutes?|mins?|m)\s*)?(?:(\d+)\s*(?:seconds?|secs?|s))?$/i.exec(label);
+  if (!match?.slice(1).some((part) => part !== undefined)) return null;
+  const minutes = 60 * Number(match[1] ?? 0) + Number(match[2] ?? 0) + (Number(match[3] ?? 0) >= 30 ? 1 : 0);
+  return Number.isSafeInteger(minutes) ? minutes : null;
+}
+
+function yieldCount(label: string): Quantity | null {
+  const match = /^(?:(?:serves?|makes|yields?)\s+)?(\d+(?:\.\d+)?)(?:\s+(servings?|portions?|dozen))?$/i.exec(label);
+  const amount = match ? parseQuantity(match[1]) : null;
+  if (!amount?.numerator) return null;
+  return match?.[2]?.toLowerCase() === 'dozen' ? multiply(amount, { numerator: 12, denominator: 1 }) : amount;
 }
 
 function image(value: unknown, base: string, depth = 0): string {
@@ -140,11 +150,12 @@ export function parseRecipeJson(data: string, url = '', sourceUrl = url): Recipe
 }
 
 function recipeContent(recipe: RecordValue, title: string, url: string, sourceUrl: string): RecipeContent {
-  const value = Array.isArray(recipe.recipeYield) ? recipe.recipeYield[0] : recipe.recipeYield;
-  const yieldText = typeof value === 'number' ? String(value) : clean(value);
-  const serves = /^(?:serves?\s+)?(\d+(?:\.\d+)?)(?:\s+servings?)?$/i.exec(yieldText);
+  const yields = (Array.isArray(recipe.recipeYield) ? recipe.recipeYield : [recipe.recipeYield])
+    .map((value) => typeof value === 'number' && Number.isFinite(value) ? String(value) : clean(value)).filter(Boolean);
+  const yieldText = yields.find((value) => !/^\d+(?:\.\d+)?$/.test(value)) ?? yields[0] ?? '';
+  const servings = yields.map(yieldCount).find((count) => count !== null) ?? null;
   return { title, description: clean(recipe.description), sourceUrl, imageUrl: image(recipe.image, url),
-    servings: serves ? parseQuantity(serves[1]) : null, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
+    servings, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
     ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
     steps: instructions(recipe.recipeInstructions), prepNotes: instructions(recipe.recipeNotes).join('\n'), nutrition: nutrition(recipe.nutrition, url) };
 }
