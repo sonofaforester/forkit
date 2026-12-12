@@ -178,6 +178,55 @@ test('the desktop clipper reviews markup from an open page without fetching the 
   } finally { await clipped.close(); await publisher.close(); }
 });
 
+test('personal ratings follow a recipe revision and refresh an open detail on another device', async ({ page, browser }, testInfo) => {
+  await signIn(page);
+  const title = `Roasted peaches ${testInfo.project.name}-${Date.now()}`;
+  const saved = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change: {
+    type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, initialRating: 2, labels: [], personalNotes: '',
+    content: { title, description: '', imageUrl: '', sourceUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null,
+      ingredients: [], steps: [], prepNotes: '' }
+  } });
+  expect(JSON.parse(saved.text)).toEqual({ status: 'applied' });
+  await page.reload();
+
+  const mirror = await browser.newPage();
+  const open = async (tab: Page) => {
+    const card = tab.getByRole('button', { name: new RegExp(title) });
+    await card.click();
+    return tab.getByLabel('My rating');
+  };
+  const resume = async () => {
+    await mirror.bringToFront();
+    await mirror.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  };
+  try {
+    await signIn(mirror);
+    await mirror.getByRole('button', { name: 'Recipes', exact: true }).click();
+    const mirroredRating = await open(mirror);
+    await expect(mirroredRating).toHaveValue('2');
+
+    await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+    let rating = await open(page);
+    await rating.selectOption('5');
+    await expect(rating).toBeEnabled();
+    await resume();
+    await expect(mirroredRating).toHaveValue('5');
+
+    await page.getByRole('button', { name: 'Edit', exact: true }).click();
+    await page.getByLabel('Description').fill('Serve warm with yogurt.');
+    await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: new RegExp(`${title}.*5 of 5 stars`) })).toBeVisible();
+    rating = await open(page);
+    await expect(rating).toHaveValue('5');
+    await rating.selectOption('0');
+    await expect(rating).toBeEnabled();
+    await resume();
+    await expect(mirroredRating).toHaveValue('0');
+    await expect(mirror.getByText('Serve warm with yogurt.')).toBeVisible();
+  } finally { await mirror.close(); }
+});
+
 test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;
@@ -715,6 +764,17 @@ test('household invitation and explicit recipe sharing respect revocation and pr
     expect((await requestOn(other, '/api/households', 'POST', { action: 'accept', token: join })).status).toBe(404);
     expect((await requestOn(other, path)).text).toContain(title);
     expect((await requestOn(other, imageUrl)).status).toBe(200);
+    const originalRating = await command({ type: 'recipe-rate', id, rating: 5 });
+    expect(JSON.parse(originalRating.text)).toEqual({ status: 'applied' });
+    const memberRating = await requestOn(other, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId,
+      change: { type: 'recipe-rate', id, rating: 3 } });
+    expect(JSON.parse(memberRating.text)).toEqual({ status: 'applied' });
+    const householdRating = async (tab: Page) => {
+      const kitchen: WorkspaceView = JSON.parse((await requestOn(tab, path)).text);
+      return kitchen.recipes.find((recipe) => recipe.id === id)?.rating;
+    };
+    expect(await householdRating(page)).toBe(5);
+    expect(await householdRating(other)).toBe(3);
     const queuedItem = `Pears ${testInfo.project.name}-${Date.now()}`;
     const queuedEdit = { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId, expectedAccountId: owner.accountId,
       change: { type: 'manual-add', listId: owner.groceries.id, id: crypto.randomUUID(), input: queuedItem, storeId: '', aisle: '' } };

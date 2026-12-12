@@ -49,7 +49,7 @@
   let message = $state('');
   let authMode: 'signin' | 'signup' = $state('signin');
   let focus = $state(localDay());
-  let selected: Recipe | undefined = $state(undefined);
+  let selectedRecipeId = $state('');
   let editingRecipe: Recipe | undefined = $state(undefined);
   let initialRecipe: RecipeContent | undefined = $state(undefined);
   let originalNew = () => ({ title: '', description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: '' });
@@ -91,6 +91,7 @@
 
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
+  const selected = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const currentDate = $derived(localDay(new Date(), view?.timeZone));
   const tabItems = [{ id: 'recipes', label: 'Recipes', Icon: BookOpen }, { id: 'plan', label: 'Plan', Icon: CalendarDays }, { id: 'groceries', label: 'Groceries', Icon: ShoppingBasket }] as const;
 
@@ -360,7 +361,7 @@
     if (recipes.length === 1) reviewImported(recipes[0]);
     else pasteCandidates = recipes;
   }
-  function openRecipe(recipe: Recipe) { selected = recipe; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; metricPreview = false; dialog = 'recipe-detail'; }
+  function openRecipe(recipe: Recipe) { selectedRecipeId = recipe.id; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; metricPreview = false; dialog = 'recipe-detail'; }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes[0]?.id ?? '';
@@ -547,9 +548,15 @@
       {#if selected.imageUrl}<img class="detail-image" src={selected.imageUrl} alt="" referrerpolicy="no-referrer" />{/if}
       {#if selected.description}<p>{selected.description}</p>{/if}
       {#if selected.sourceUrl}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Original recipe <ExternalLink size={14} /></a>{/if}
-      <div class="form-grid"><label>My rating<select value={selected.rating ?? 0} disabled={!isOnline} onchange={async (event) => { const rating = Number(event.currentTarget.value) || null; if (selected && await dispatch({ type: 'recipe-rate', id: selected.id, rating })) selected = { ...selected, rating }; }}><option value="0">Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if selected.lastPlanned}<p>Last planned {selected.lastPlanned}</p>{/if}</div>
-      <div class="controls"><button class="primary" disabled={!isOnline || selected.onlyMe} onclick={() => addPlan(focus, 'Dinner', selected)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(selected)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, selected)}>Duplicate</button><button class="secondary" disabled={!isOnline} onclick={async () => { if (selected && await dispatch({ type: 'recipe-queue', id: selected.id, queued: !selected.queued })) selected = { ...selected, queued: !selected.queued }; }}>{selected.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
-      <label class="check-label"><input type="checkbox" checked={!!selected.onlyMe} disabled={!isOnline} onchange={async (event) => { const onlyMe = event.currentTarget.checked; if (selected && await dispatch({ type: 'recipe-privacy', id: selected.id, onlyMe })) selected = { ...selected, onlyMe }; }} /> Only me</label>{#if selected.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
+      <div class="form-grid"><label>My rating<select value={selected.rating ?? 0} disabled={!isOnline || busy || syncing} onchange={async (event) => {
+        const input = event.currentTarget;
+        if (selected && !await dispatch({ type: 'recipe-rate', id: selected.id, rating: Number(input.value) || null })) input.value = String(selected?.rating ?? 0);
+      }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if selected.lastPlanned}<p>Last planned {selected.lastPlanned}</p>{/if}</div>
+      <div class="controls"><button class="primary" disabled={!isOnline || selected.onlyMe} onclick={() => addPlan(focus, 'Dinner', selected)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(selected)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, selected)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (selected) void dispatch({ type: 'recipe-queue', id: selected.id, queued: !selected.queued }); }}>{selected.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <label class="check-label"><input type="checkbox" checked={!!selected.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
+        const input = event.currentTarget;
+        if (selected && !await dispatch({ type: 'recipe-privacy', id: selected.id, onlyMe: input.checked })) input.checked = !!selected?.onlyMe;
+      }} /> Only me</label>{#if selected.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
       <label class="check-label"><input type="checkbox" bind:checked={metricPreview} /> Show metric amounts</label>
       {@const requested = parseQuantity(scaleText)}
@@ -563,6 +570,8 @@
       <button class="secondary" onclick={() => selected && openCooking(selected, selected.revisionId)}><ChefHat size={17} /> Start cooking</button>
       {#if isOnline && !selected.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={selected.id} />{/if}
       <button class="quiet" disabled={!isOnline} onclick={async () => { if (selected && confirm(`Archive ${selected.title}?`) && await dispatch({ type: 'recipe-archive', id: selected.id, expectedRevision: selected.revisionId })) close(); }}>Archive recipe</button>
+    {:else if dialog === 'recipe-detail'}
+      <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
       <div class="dialog-heading"><h2>{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
