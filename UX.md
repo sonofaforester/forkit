@@ -70,6 +70,10 @@ Use the bookmark in the upper-right corner of a recipe card or the Queue action 
 
 In the planner’s **Add to plan** form, use **Recipe collection** to choose from the Queue. In the library’s Queue view, **Manage Queue** clears bookmarks by scheduled date range or clears the entire Queue after confirmation.
 
+## Combining manual grocery items
+
+In Groceries, choose **Select items**, select duplicate manual rows, and choose **Combine manual items**. Review the combined amount before applying it. The action is available offline for manual rows.
+
 ## Desktop to iPhone workflow
 
 1. Add a recipe and preview a different yield. Plan it for a chosen day and confirm servings, then add a leftover to a subsequent day.

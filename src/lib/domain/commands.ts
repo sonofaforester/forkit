@@ -106,6 +106,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-add-batch'), listId: id,
       items: z.array(groceryDestination.extend({ id, input: name })).min(1).max(manualBatchLimit) }),
+    z.object({ type: z.literal('manual-merge'), listId: id, items: z.array(z.object({ id, expectedVersion: version })).min(2).max(manualBatchLimit) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
     z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name.optional(), storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-restore'), listId: id, id, expectedVersion: version }),

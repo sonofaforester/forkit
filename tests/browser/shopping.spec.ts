@@ -3592,6 +3592,70 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
+test('offline manual grocery merges preserve amounts, shopping status, and removal undo', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const listId = initial.groceries.id;
+  const name = `diced squash ${crypto.randomUUID().slice(0, 8)}`;
+  const omitted = `removed oats ${name}`;
+  const first = crypto.randomUUID();
+  const purchased = crypto.randomUUID();
+  const removed = crypto.randomUUID();
+  const send = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change
+  })).text);
+  const apply = async (change: Change) => expect(await send(change)).toEqual({ status: 'applied' });
+  await apply({ type: 'unit-display', metric: false });
+  for (const [id, input] of [[first, `1 cup ${name}`], [purchased, `3 cup ${name}`], [removed, omitted]]) {
+    await apply({ type: 'manual-add', id, listId, input, storeId: '', aisle: '' });
+  }
+  await apply({ type: 'manual-state', id: purchased, listId, expectedVersion: 0, status: 'checked' });
+  await apply({ type: 'manual-state', id: removed, listId, expectedVersion: 0, status: 'removed' });
+  const stale = [{ id: first, expectedVersion: 1 }, { id: purchased, expectedVersion: 1 }];
+  expect(await send({ type: 'manual-merge', listId, items: stale })).toMatchObject({ status: 'review' });
+  expect((await load()).groceries.manual.filter((item) => item.name === name)).toHaveLength(2);
+
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Shop by store' }).selectOption('');
+  const rows = page.locator('.grocery-row').filter({ has: page.getByText(name, { exact: true }) });
+  await expect(rows).toHaveCount(2);
+  await context.setOffline(true);
+  await page.getByRole('textbox', { name: 'Add grocery item', exact: true }).fill(`8 tbsp ${name}`);
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  await expect(rows).toHaveCount(3);
+  const newId = (await rows.filter({ hasText: '8 tbsp' }).getByRole('button', { name: `Check off ${name}` }).getAttribute('id'))!.replace('manual-check-', '');
+  await page.getByRole('button', { name: 'Select items', exact: true }).click();
+  const bulk = page.getByRole('form', { name: 'Bulk edit groceries' });
+  const select = rows.getByRole('checkbox', { name: `Select ${name}`, exact: true });
+  for (const checkbox of await select.all()) await checkbox.check();
+  const combine = bulk.getByRole('button', { name: 'Apply to selected' });
+  await expect(combine).toBeDisabled();
+  await page.locator('.grocery-row.done').filter({ has: page.getByText(name, { exact: true }) })
+    .getByRole('checkbox', { name: `Select ${name}`, exact: true }).uncheck();
+  await expect(bulk.getByText(`1 1/2 cup ${name}`, { exact: true })).toBeVisible();
+  await combine.click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText(`Removed ${omitted}.`, { exact: true })).toBeVisible();
+  await rows.getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+  await expect(page.getByText('3 pending', { exact: true })).toBeVisible();
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(rows.getByRole('button', { name: `Uncheck ${name}`, exact: true })).toHaveCount(2);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced = (await load()).groceries;
+  const combined = synced.manual.find((item) => item.name === name && item.id !== purchased)!;
+  expect(combined).toMatchObject({ amount: { numerator: 72, denominator: 1 }, unit: 'tsp', status: 'checked' });
+  expect(synced.manual.filter((item) => item.name === name)).toHaveLength(2);
+  expect(synced.lastRemovedManual?.id).toBe(removed);
+  const absorbed = combined.id === first ? newId : first;
+  expect(await send({ type: 'manual-restore', id: absorbed, listId, expectedVersion: 1 })).toMatchObject({ status: 'review' });
+});
+
 test('prep from a planned meal adds only the extra grocery demand and keeps its pinned recipe', async ({ page }) => {
   await signIn(page, 'offline-planner@example.test');
   const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);

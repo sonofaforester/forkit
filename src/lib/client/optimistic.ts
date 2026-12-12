@@ -1,5 +1,6 @@
 import type { Change, Command } from '$lib/domain/commands';
 import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
+import { mergeManualItems, selectedManualItems } from '$lib/domain/manual-grocery-merge';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryRows, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 import { prepReminderKey } from '$lib/domain/prep-reminders';
@@ -34,7 +35,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display' || change.type === 'week-start'
     || change.type === 'recipe-queue' || change.type === 'planner-display'
     || change.type === 'meal-slot-color' || change.type === 'meal-slot-color-reset' || change.type === 'prep-reminder-edit'
-    || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
+    || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'manual-merge' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
 
@@ -124,11 +125,18 @@ function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceVie
 
 export function pendingDependencies(view: WorkspaceView, pending: Command[], change: Change): string[] {
   if (!pending.length) return [];
-  if (isManualChange(change)) {
-    const previous = pending.findLast(({ change: edit }) => (isManualChange(edit) && edit.listId === change.listId && edit.id === change.id)
-      || (edit.type === 'manual-add-batch' && edit.listId === change.listId && edit.items.some(({ id }) => id === change.id))
-      || (edit.type === 'staple-copy' && edit.listId === change.listId && edit.items.some(({ copyId }) => copyId === change.id)));
-    return previous ? [previous.operationId] : [];
+  if (isManualChange(change) || change.type === 'manual-merge') {
+    const itemIds = change.type === 'manual-merge' ? change.items.map(({ id }) => id) : [change.id];
+    const related = itemIds.flatMap((itemId) => {
+      const previous = pending.findLast(({ change: edit }) => {
+        if (!('listId' in edit) || edit.listId !== change.listId) return false;
+        if (isManualChange(edit)) return edit.id === itemId;
+        if (edit.type === 'manual-add-batch' || edit.type === 'manual-merge') return edit.items.some(({ id }) => id === itemId);
+        return edit.type === 'staple-copy' && edit.items.some(({ copyId }) => copyId === itemId);
+      });
+      return previous ? [previous.operationId] : [];
+    });
+    return [...new Set(related)];
   }
   if (change.type === 'plan-add-recipes') {
     const revisions = new Set(change.items.map(({ recipeRevisionId }) => recipeRevisionId));
@@ -228,6 +236,14 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);
   const groceries = view.groceries;
+  if (change.type === 'manual-merge' && change.listId === groceries.id) {
+    const items = selectedManualItems(groceries.manual, change.items);
+    const merged = mergeManualItems(items);
+    if (!merged) return view;
+    const absorbed = new Set(items.slice(1).map(({ id }) => id));
+    const manual = groceries.manual.filter(({ id }) => !absorbed.has(id)).map((item) => item.id === merged.id ? merged : item);
+    return { ...view, groceries: { ...groceries, manual } };
+  }
   if (change.type === 'manual-add-batch' && change.listId === groceries.id) {
     const existing = new Set(groceries.manual.map(({ id }) => id));
     if (change.items.some(({ id }) => existing.has(id) || groceries.lastRemovedManual?.id === id)) return view;

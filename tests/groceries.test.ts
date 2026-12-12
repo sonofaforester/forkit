@@ -2,10 +2,26 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, reassignGroceryStates, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
 import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
+import { mergeManualItems, selectedManualItems } from '../src/lib/domain/manual-grocery-merge.ts';
+import { manualItem } from '../src/lib/domain/model.ts';
 import { parseIngredient } from '../src/lib/domain/ingredients.ts';
 import { add, formatExactQuantity, formatQuantity, parseQuantity, quantity } from '../src/lib/domain/quantities.ts';
 
 const rice: Contribution = { id: 'meal-a/rice', name: 'Rice', amount: quantity(2), unit: 'cup', storeId: '', source: 'Rice bowl' };
+
+test('manual grocery merging combines exact compatible amounts and preserves shopping status and placement', () => {
+  const first = { ...manualItem('first', '1/3 cup chopped carrots', 'store', 'Produce'), status: 'checked' as const, version: 2 };
+  const second = { ...manualItem('second', '2 tbsp chopped carrots', 'store', 'Produce'), status: 'checked' as const };
+  assert.deepEqual(mergeManualItems([first, second]), { ...first, amount: quantity(22), unit: 'tsp', version: 3 });
+  const unmeasured = { ...first, amount: null, unit: '' };
+  assert.equal(mergeManualItems([unmeasured, { ...unmeasured, id: 'duplicate' }])?.amount, null);
+  for (const incompatible of [{ ...second, unit: 'g' }, { ...second, status: 'needed' as const },
+    { ...second, name: 'Onions' }, { ...second, aisle: '' }, { ...second, storeId: '' }, { ...second, amount: null }, first]) {
+    assert.equal(mergeManualItems([first, incompatible]), undefined);
+  }
+  assert.deepEqual(selectedManualItems([second, first], [{ id: first.id, expectedVersion: 2 }, { id: second.id, expectedVersion: 0 }]), [first, second]);
+  assert.deepEqual(selectedManualItems([first, second], [{ id: first.id, expectedVersion: 0 }, { id: second.id, expectedVersion: 0 }]), []);
+});
 
 test('reads mixed amounts and scales fractions without rounding', () => {
   assert.deepEqual(parseQuantity('1¼'), quantity(5, 4));

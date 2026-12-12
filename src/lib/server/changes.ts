@@ -1,6 +1,7 @@
 import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, reassignGroceryStates, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
+import { mergeManualItems, selectedManualItems } from '$lib/domain/manual-grocery-merge';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
@@ -474,6 +475,22 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       const items = change.items.map(({ id, input, storeId, aisle }) => manualItem(id, input, storeId, aisle));
       return await insertManualItems(db, ws, items) ? applied : review('Some grocery item identifiers have already been used. Add the items again.');
     }
+    case 'manual-merge': {
+      if (change.listId !== list.id) return review('The active list changed.');
+      const ids = change.items.map(({ id }) => id);
+      const { rows } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
+        where workspace_id=$1 and id=any($2::uuid[]) and removed_at is null`, [ws, ids]);
+      const items = selectedManualItems(rows.map(({ item }) => item), change.items);
+      if (!items.length) return changed;
+      const merged = mergeManualItems(items);
+      if (!merged) return review('Select compatible manual items with the same shopping status, store, and aisle.');
+      const absorbed = items.slice(1).map((item) => ({ ...item, version: item.version + 1, mergedInto: merged.id }));
+      await db.query(`update fork_it.grocery_manual_items m set item=selected.item,
+        removed_at=case when selected.item ? 'mergedInto' then now() else null end
+        from jsonb_array_elements($2::jsonb) as selected(item)
+        where m.workspace_id=$1 and m.id=(selected.item->>'id')::uuid`, [ws, JSON.stringify([merged, ...absorbed])]);
+      return applied;
+    }
     case 'manual-state': {
       if (change.listId !== list.id) return review('The active list changed.');
       const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is null', [ws, change.id]);
@@ -493,7 +510,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
     }
     case 'manual-restore': {
       if (change.listId !== list.id) return review('The active list changed.');
-      const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is not null', [ws, change.id]);
+      const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is not null and not (item ? \'mergedInto\')', [ws, change.id]);
       if (!found || found.item.version !== change.expectedVersion) return changed;
       await db.query('update fork_it.grocery_manual_items set removed_at=null,item=$3 where workspace_id=$1 and id=$2', [ws, change.id, { ...found.item, version: found.item.version + 1 }]);
       return applied;

@@ -12,6 +12,7 @@
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { mergeManualItems } from '$lib/domain/manual-grocery-merge';
   import { parseIngredient } from '$lib/domain/ingredients';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
   import { groceryItemInput, groceryRows, manualBatchLimit, shoppingStores, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
@@ -59,7 +60,8 @@
   let bulkOpen = $state(false);
   let bulkRevision = $state(0);
   let selection = $state<string[]>([]);
-  let bulkAction = $state<'move' | 'remove' | 'staples'>('move');
+  let bulkAction = $state<'move' | 'remove' | 'staples' | 'merge'>('move');
+  let selectionButton = $state<HTMLButtonElement>();
   let bulkStore = $state('');
   let bulkAisle = $state('');
   let bulkStatus = $state('');
@@ -79,10 +81,13 @@
   ]);
   const storeViews = $derived(visibleStores.map((store) => ({ store, groups: groupRows(store, visibleRows, purchasedView) }))
     .filter(({ groups }) => groups.length));
-  const visibleBulkRows = $derived(storeViews.flatMap(({ groups }) => groups.flatMap(({ items }) => items)));
+  const visibleBulkRows = $derived(selectableRows(storeViews.flatMap(({ groups }) => groups.flatMap(({ items }) => items))));
   const selectedKeys = $derived(new Set(selection));
   const selectedRows = $derived(visibleBulkRows.filter((item) => selectedKeys.has(selectionKey(item))));
   const bulkChanged = $derived(bulkRevision !== list.revision);
+  const canSelect = $derived(canShop && !busy && !bulkChanged);
+  const manualSelection = $derived(selectedRows.flatMap((item) => item.kind === 'manual' ? [item.row] : []));
+  const manualMerge = $derived(manualSelection.length === selectedRows.length ? mergeManualItems(manualSelection) : undefined);
   const needed = $derived(remainingGroceries(generated, list));
   const storeCounts = $derived.by(() => {
     const counts = new Map<string, number>();
@@ -126,14 +131,19 @@
     return item.kind === 'generated' ? `generated:${item.row.key}` : `manual:${item.row.id}`;
   }
 
+  function selectableRows(items: ShoppingRow[]) {
+    return online ? items : items.filter((item) => item.kind === 'manual');
+  }
+
   function allSelected(items: ShoppingRow[]) {
-    return items.length > 0 && items.every((item) => selectedKeys.has(selectionKey(item)));
+    const selectable = selectableRows(items);
+    return selectable.length > 0 && selectable.every((item) => selectedKeys.has(selectionKey(item)));
   }
 
   function toggleSelected(items: ShoppingRow[]) {
     const isSelected = allSelected(items);
     const next = new Set(selection);
-    for (const item of items) {
+    for (const item of selectableRows(items)) {
       if (isSelected) next.delete(selectionKey(item));
       else next.add(selectionKey(item));
     }
@@ -144,7 +154,7 @@
     bulkOpen = true;
     bulkRevision = list.revision;
     selection = [];
-    bulkAction = 'move';
+    bulkAction = online ? 'move' : 'merge';
     bulkStore = storeFilter ?? '';
     bulkAisle = '';
     bulkStatus = '';
@@ -154,7 +164,20 @@
 
   async function applySelection(event: SubmitEvent) {
     event.preventDefault();
-    if (!online || busy || bulkChanged || !selectedRows.length) return;
+    if (!canSelect || !selectedRows.length) return;
+    if (bulkAction === 'merge') {
+      if (!manualMerge) return;
+      const items = manualSelection.map(({ id, version }) => ({ id, expectedVersion: version }));
+      if (await dispatch({ type: 'manual-merge', listId: list.id, items })) {
+        bulkOpen = false;
+        selection = [];
+        bulkStatus = online ? `${items.length} items combined.` : 'Combined items will sync when you reconnect.';
+        await tick();
+        selectionButton?.focus();
+      }
+      return;
+    }
+    if (!online) return;
     if (bulkAction === 'remove' && !confirm(`Remove ${selectedRows.length} selected items? Planned ingredients can be restored individually.`)) return;
     const items = selectedRows.map((item) => item.kind === 'generated' ? { kind: 'generated' as const, key: item.row.key } : { kind: 'manual' as const, id: item.row.id });
     const action = bulkAction === 'move' ? { type: 'move' as const, destination: { storeId: bulkStore, aisle: bulkAisle } } : { type: bulkAction };
@@ -367,7 +390,7 @@
 
 {#snippet selectRow(item: ShoppingRow)}
   <label class="check-label touch-check row-selection">
-    <input type="checkbox" aria-label={`Select ${item.row.name}`} checked={selectedKeys.has(selectionKey(item))} disabled={!online || busy || bulkChanged}
+    <input type="checkbox" aria-label={`Select ${item.row.name}`} checked={selectedKeys.has(selectionKey(item))} disabled={!canSelect || (!online && item.kind === 'generated')}
       onchange={() => toggleSelected([item])} />
   </label>
 {/snippet}
@@ -406,7 +429,7 @@
   </select>
 </div>
 <div class="controls">
-  <button class="secondary small" aria-expanded={bulkOpen} disabled={!bulkOpen && (!online || busy || !visibleBulkRows.length)}
+  <button class="secondary small" bind:this={selectionButton} aria-expanded={bulkOpen} disabled={!bulkOpen && (!canShop || busy || !visibleBulkRows.length)}
     onclick={() => { if (bulkOpen) bulkOpen = false; else startSelection(); }}>{bulkOpen ? 'Done selecting' : 'Select items'}</button>
   {#if bulkStatus}<small role="status">{bulkStatus}</small>{/if}
 </div>
@@ -414,21 +437,29 @@
   <form class="recipe-filters stack" aria-label="Bulk edit groceries" onsubmit={applySelection}>
     {#if bulkChanged}
       <p role="status">The grocery list changed. Review it and select the items again.</p>
-      <button type="button" class="secondary small" disabled={!online || busy} onclick={startSelection}>Select again</button>
+      <button type="button" class="secondary small" disabled={!canShop || busy} onclick={startSelection}>Select again</button>
     {:else}
       <div class="controls">
-        <button type="button" class="secondary small" disabled={!online || busy || !visibleBulkRows.length}
+        <button type="button" class="secondary small" disabled={!canSelect || !visibleBulkRows.length}
           onclick={() => toggleSelected(visibleBulkRows)}>{allSelected(visibleBulkRows) ? 'Clear visible selection' : 'Select all visible'}</button>
         <small role="status">{selectedRows.length} selected</small>
       </div>
-      <label>Action<select bind:value={bulkAction}><option value="move">Move to a store or aisle</option><option value="remove">Remove from list</option><option value="staples">Copy to Staples</option></select></label>
+      <label>Action<select bind:value={bulkAction}>
+        <option value="move" disabled={!online}>Move to a store or aisle</option><option value="remove" disabled={!online}>Remove from list</option>
+        <option value="staples" disabled={!online}>Copy to Staples</option><option value="merge">Combine manual items</option>
+      </select></label>
       {#if bulkAction === 'move'}
         <div class="form-grid">
           <label>Destination store<select bind:value={bulkStore} onchange={() => bulkAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label>
           <label>Destination aisle<select bind:value={bulkAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === bulkStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label>
         </div>
       {/if}
-      <button class="primary" disabled={!online || busy || !selectedRows.length}>Apply to selected</button>
+      {#if bulkAction === 'merge'}
+        {#if manualMerge}
+          <p>Combined item <strong>{displayGroceryAmount(manualMerge.amount, manualMerge.unit, metric)} {manualMerge.name}</strong></p>
+        {:else}<p>Select two to {manualBatchLimit} manual items with the same name, compatible quantities, shopping status, store, and aisle.</p>{/if}
+      {/if}
+      <button class="primary" disabled={!canSelect || (bulkAction === 'merge' ? !manualMerge : !online || !selectedRows.length)}>Apply to selected</button>
     {/if}
   </form>
 {/if}
@@ -509,13 +540,13 @@
       {#if bulkOpen}
         {@const storeItems = groups.flatMap(({ items }) => items)}
         <button class="quiet bulk-group" aria-label={`Select store ${store.name}`} aria-pressed={allSelected(storeItems)}
-          disabled={!online || busy || bulkChanged} onclick={() => toggleSelected(storeItems)}>{allSelected(storeItems) ? 'Clear store selection' : 'Select store'}</button>
+          disabled={!canSelect || !selectableRows(storeItems).length} onclick={() => toggleSelected(storeItems)}>{allSelected(storeItems) ? 'Clear store selection' : 'Select store'}</button>
       {/if}
       {#each groups as group (group.key)}
         {#if group.label}<h3 class="aisle">{group.label}</h3>{/if}
         {#if bulkOpen}
           <button class="quiet bulk-group" aria-label={`Select ${group.label || 'Unassigned'} group at ${store.name}`} aria-pressed={allSelected(group.items)}
-            disabled={!online || busy || bulkChanged} onclick={() => toggleSelected(group.items)}>{allSelected(group.items) ? 'Clear group selection' : 'Select group'}</button>
+            disabled={!canSelect || !selectableRows(group.items).length} onclick={() => toggleSelected(group.items)}>{allSelected(group.items) ? 'Clear group selection' : 'Select group'}</button>
         {/if}
         {#each group.items as item (selectionKey(item))}
           {#if item.kind === 'generated'}

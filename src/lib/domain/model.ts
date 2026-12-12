@@ -53,6 +53,7 @@ export type ManualItem = {
   aisle: string;
   status: 'needed' | 'checked' | 'skipped';
   version: number;
+  mergedInto?: string;
 };
 
 export type Staple = { id: string; name: string; storeId: string; aisle: string };

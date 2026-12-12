@@ -138,7 +138,7 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const recipes = withRecipePlanningHistory(recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, planningHistoryOutsideSnapshot);
   const groceryDetails = await loadGroceryDetails(db, workspace.id, list);
   const { rows: [lastRemoval] } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
-    where workspace_id=$1 and removed_at is not null order by removed_at desc, id desc limit 1`, [workspace.id]);
+    where workspace_id=$1 and removed_at is not null and not (item ? 'mergedInto') order by removed_at desc, id desc limit 1`, [workspace.id]);
   groceryDetails.groceries.lastRemovedManual = lastRemoval?.item;
   const { rows: staples } = await db.query<Staple>(`select id, name, coalesce(store_id::text, '') as "storeId", aisle from fork_it.staples where workspace_id = $1 order by name`, [workspace.id]);
   const { rows: menus } = await db.query<Menu>(`select m.id,m.name,count(e.id)::int as entries
