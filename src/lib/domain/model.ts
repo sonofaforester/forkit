@@ -122,7 +122,9 @@ export function listContributions(entries: PlanEntry[], start: string, end: stri
   });
 }
 
-export function groceryRows(view: WorkspaceView): GroceryRow[] {
+export type GroceryView = Pick<WorkspaceView, 'plan' | 'groceries' | 'stores' | 'preferences' | 'placements'>;
+
+export function groceryRows(view: Omit<GroceryView, 'stores'>): GroceryRow[] {
   return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements));
 }
 

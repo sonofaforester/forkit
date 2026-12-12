@@ -1,9 +1,7 @@
 import { groceryMeasurement } from '../domain/groceries.ts';
-import { formatExactQuantity, type Quantity } from '../domain/quantities.ts';
+import type { GroceryGroup } from '../domain/grocery-output.ts';
+import { formatExactQuantity } from '../domain/quantities.ts';
 import { csvLine } from './csv.ts';
-
-type GroceryItem = { name: string; amount: Quantity | null; unit: string };
-type GroceryGroup = { name: string; aisles: { name: string; items: GroceryItem[] }[] };
 
 export function exportGroceries(groups: GroceryGroup[], start: string, end: string): string {
   const header = csvLine(['Item', 'Quantity', 'Unit', 'Store', 'Aisle', 'From', 'Through']);

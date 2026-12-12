@@ -6,7 +6,7 @@ pdfMake.addVirtualFileSystem(fonts);
 
 function pdfBlocks(root: HTMLElement): Content[] {
   const blocks: Content[] = [];
-  const groceries = root.classList.contains('grocery-print');
+  const groceries = root.hasAttribute('data-grocery-output');
 
   function visit(element: Element) {
     const tag = element.tagName;

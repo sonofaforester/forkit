@@ -84,6 +84,13 @@ assert.equal(foodLog.status, 401, 'Anonymous food log status');
 assert.match(foodLog.headers.get('cache-control') ?? '', /\bno-store\b/);
 await foodLog.body.cancel();
 
+const missingGroceryLink = await request(`/grocery-share/${'0'.repeat(64)}`);
+assert.equal(missingGroceryLink.status, 404, 'Unknown grocery link status');
+assert.match(missingGroceryLink.headers.get('cache-control') ?? '', /\bno-store\b/);
+assert.equal(missingGroceryLink.headers.get('referrer-policy'), 'no-referrer');
+assert.match(missingGroceryLink.headers.get('x-robots-tag') ?? '', /\bnoindex\b/);
+await missingGroceryLink.body.cancel();
+
 const recovery = await request('/auth/recovery');
 assert.equal(recovery.status, 200, 'Password recovery status');
 assert.match(recovery.headers.get('cache-control') ?? '', /\bno-store\b/);

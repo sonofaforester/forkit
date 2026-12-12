@@ -3,7 +3,7 @@
   import { onDestroy } from 'svelte';
   import { downloadFile } from '$lib/client/download';
 
-  let { label, getSource, filename }: { label: string; getSource: () => HTMLElement | undefined; filename: string } = $props();
+  let { label, getSource, filename, disabled = false }: { label: string; getSource: () => HTMLElement | undefined; filename: string; disabled?: boolean } = $props();
   let hint = $state('');
   let issue = $state('');
   let preparing = $state(false);
@@ -61,10 +61,10 @@
 </script>
 
 <svelte:window onbeforeprint={cancelHint} />
-<button class="secondary small" onclick={print}><Printer size={16} /> {label}</button>
-<button class="secondary small" disabled={preparing} onclick={() => usePdf(shareAvailable)}>
+<button class="secondary small" disabled={disabled} onclick={print}><Printer size={16} /> {label}</button>
+<button class="secondary small" disabled={disabled || preparing} onclick={() => usePdf(shareAvailable)}>
   <FileDown size={16} />{preparing ? 'Preparing PDF…' : prepared ? shareAvailable ? 'Share PDF' : 'Download PDF' : 'Prepare PDF'}
 </button>
-{#if prepared && shareAvailable}<button class="secondary small" onclick={() => usePdf(false)}>Download PDF</button>{/if}
+{#if prepared && shareAvailable}<button class="secondary small" disabled={disabled} onclick={() => usePdf(false)}>Download PDF</button>{/if}
 {#if hint}<small role="status">{hint}</small>{/if}
 {#if issue}<small role="alert">{issue}</small>{/if}

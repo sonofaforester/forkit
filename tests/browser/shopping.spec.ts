@@ -741,6 +741,84 @@ test('grocery sharing, print and offline exports keep aisles and remaining quant
   await downloadPdf(page, page.getByRole('main'), 'fork-it-groceries.pdf');
 });
 
+test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
+  await signIn(page, 'planner@example.test');
+  const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { start, end, id: listId } = snapshot.groceries;
+  const recipeId = crypto.randomUUID();
+  const marker = recipeId.slice(0, 8);
+  const ingredient = `Basmati rice ${marker}`;
+  const recipeTitle = `Private portobello pilaf ${marker}`;
+  const manual = `Saffron ${marker}`;
+  const storeId = crypto.randomUUID();
+  const store = `Corner market ${marker}`;
+  const command = async (change: Change) => {
+    const result = await requestOn(page, '/api/workspace', 'POST', { workspaceId: snapshot.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await command({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: `Private notes ${marker}`, content: {
+    title: recipeTitle, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, ingredients: [{ id: crypto.randomUUID(), section: '', original: `1 cup ${ingredient}`, name: ingredient,
+      amount: { numerator: 1, denominator: 1 }, unit: 'cup' }], steps: [], prepNotes: `Private preparation ${marker}`
+  } });
+  await command({ type: 'plan-add', id: crypto.randomUUID(), day: start, slot: 'Dinner', kind: 'recipe', recipeId, servings: { numerator: 3, denominator: 1 } });
+  await command({ type: 'store-save', id: storeId, name: store, aisles: ['Pantry'] });
+  await command({ type: 'preference-save', ingredient, storeId, aisle: 'Pantry' });
+  const manualId = crypto.randomUUID();
+  await command({ type: 'manual-add', listId, id: manualId, input: manual, storeId, aisle: 'Pantry' });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'View-only link', exact: true }).click();
+  const controls = page.getByRole('region', { name: 'View-only grocery link' });
+  await controls.getByRole('button', { name: 'Create grocery link', exact: true }).click();
+  const link = await controls.getByRole('textbox', { name: 'Grocery link', exact: true }).inputValue();
+  const recipient = await browser.newPage(testInfo.project.use);
+  try {
+    const response = (await recipient.goto(link))!;
+    expect(response.status()).toBe(200);
+    expect(response.headers()['cache-control']).toMatch(/\bno-store\b/);
+    expect(response.headers()['referrer-policy']).toBe('no-referrer');
+    expect(response.headers()['x-robots-tag']).toContain('noindex');
+    const html = await response.text();
+    for (const privateValue of [recipeTitle, `Private notes ${marker}`, `Private preparation ${marker}`, recipeId, snapshot.workspaceId, snapshot.accountId]) {
+      expect(html).not.toContain(privateValue);
+    }
+    const output = recipient.getByRole('region', { name: 'Shared groceries', exact: true });
+    await expect(output.getByText(`${start} to ${end}`, { exact: true })).toBeVisible();
+    await expect(output.getByRole('heading', { name: store, exact: true })).toBeVisible();
+    await expect(output.getByText(`1 1/2 cup ${ingredient}`, { exact: true })).toBeVisible();
+    await expect(output.getByText(manual, { exact: true })).toBeVisible();
+    await expect(recipient.getByRole('button', { name: /add item|skip|check off/i })).toHaveCount(0);
+    await downloadPdf(recipient, recipient.getByRole('main'), 'fork-it-groceries.pdf');
+    const management = `/api/grocery-share?workspace=${snapshot.workspaceId}`;
+    expect((await requestOn(recipient, management, 'POST')).status).toBe(401);
+    expect((await requestOn(recipient, management, 'DELETE')).status).toBe(401);
+    expect((await requestOn(page, management, 'HEAD')).status).toBe(200);
+
+    await command({ type: 'manual-state', listId, id: manualId, expectedVersion: 0, status: 'checked' });
+    const shiftedStart = addDays(start, 1);
+    const shiftedEnd = addDays(end, 1);
+    await command({ type: 'list-range', start: shiftedStart, end: shiftedEnd });
+    await recipient.reload();
+    await expect(output.getByText(`${shiftedStart} to ${shiftedEnd}`, { exact: true })).toBeVisible();
+    await expect(output.getByText(ingredient, { exact: false })).toHaveCount(0);
+    await expect(output.getByText(manual, { exact: true })).toHaveCount(0);
+
+    await controls.getByRole('button', { name: 'Replace grocery link', exact: true }).click();
+    const linkField = controls.getByRole('textbox', { name: 'Grocery link', exact: true });
+    await expect(linkField).not.toHaveValue(link);
+    const replacement = await linkField.inputValue();
+    const revoked = (await recipient.goto(link))!;
+    expect(revoked.status()).toBe(404);
+    expect(revoked.headers()['cache-control']).toMatch(/\bno-store\b/);
+    expect((await recipient.goto(replacement))?.status()).toBe(200);
+    await controls.getByRole('button', { name: 'Revoke grocery link', exact: true }).click();
+    await expect(controls.getByRole('status')).toHaveText('Grocery link revoked.');
+    expect((await recipient.reload())?.status()).toBe(404);
+  } finally { await recipient.close(); }
+});
+
 test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open;
@@ -1556,6 +1634,10 @@ test('household invitation and explicit recipe sharing respect revocation and pr
     expect((await requestOn(other, '/api/households', 'POST', { action: 'accept', token: join })).status).toBe(404);
     expect((await requestOn(other, path)).text).toContain(title);
     expect((await requestOn(other, imageUrl)).status).toBe(200);
+    const groceryShare = await requestOn(other, `/api/grocery-share?workspace=${owner.workspaceId}`, 'POST');
+    expect(groceryShare.status).toBe(200);
+    const sharedGroceries = new URL(JSON.parse(groceryShare.text).url).pathname;
+    expect((await requestOn(other, sharedGroceries)).status).toBe(200);
     const originalRating = await command({ type: 'recipe-rate', id, rating: 5 });
     expect(JSON.parse(originalRating.text)).toEqual({ status: 'applied' });
     const memberRating = await requestOn(other, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId,
@@ -1583,5 +1665,6 @@ test('household invitation and explicit recipe sharing respect revocation and pr
     expect((await requestOn(other, `/api/shares?token=${token}`)).status).toBe(404);
     expect((await requestOn(page, '/api/households', 'POST', { action: 'remove-member', workspace: owner.workspaceId, member: member.accountId })).status).toBe(200);
     expect((await requestOn(other, path)).status).toBe(403);
+    expect((await requestOn(other, sharedGroceries)).status).toBe(404);
   } finally { await other.close(); }
 });

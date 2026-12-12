@@ -1,7 +1,7 @@
 import { addDays, localDay } from '$lib/domain/dates';
 import { error } from '@sveltejs/kit';
 import type { GroceryState } from '$lib/domain/groceries';
-import { slots, type FreezerBatch, type GroceryPlacement, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
+import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
 import type { FoodLogEntry, Nutrients } from '$lib/domain/nutrition';
 import type { Connection } from './database';
 
@@ -75,6 +75,24 @@ export async function loadFoodLog(db: Connection, workspaceId: string, user: str
   return rows;
 }
 
+async function loadGroceryDetails(db: Connection, workspaceId: string, list: ListRecord): Promise<Omit<GroceryView, 'plan'>> {
+  const { rows: stateRows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key, state from fork_it.grocery_generated_state
+    where workspace_id = $1 and range_revision = $2`, [workspaceId, list.rangeRevision]);
+  const { rows: manual } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
+    where workspace_id = $1 and removed_at is null order by created_at, id`, [workspaceId]);
+  const { rows: stores } = await db.query<Store>(`select id, name, aisles from fork_it.stores where workspace_id = $1 order by name`, [workspaceId]);
+  const preferences = await loadPreferences(db, workspaceId);
+  const placements = await loadPlacements(db, workspaceId, list.start, list.end);
+  return { stores, preferences, placements,
+    groceries: { ...list, generatedState: Object.fromEntries(stateRows.map((row) => [row.row_key, row.state])), manual: manual.map((row) => row.item) } };
+}
+
+export async function loadGroceryView(db: Connection, workspaceId: string): Promise<GroceryView> {
+  const list = await groceryList(db, workspaceId);
+  const plan = await loadPlan(db, workspaceId, list.start, list.end);
+  return { plan, ...await loadGroceryDetails(db, workspaceId, list) };
+}
+
 export async function loadWorkspace(db: Connection, workspace: Workspace, user: string, day?: string): Promise<WorkspaceView> {
   const list = await groceryList(db, workspace.id);
   const focus = day ?? localDay(new Date(), workspace.timeZone);
@@ -89,11 +107,7 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, r.current_revision_id)
     left join fork_it.recipe_user_details u on (u.workspace_id, u.recipe_id, u.user_id) = (r.workspace_id, r.id, $2::uuid)
     where r.workspace_id = $1 and r.archived_at is null and (r.private_to is null or r.private_to=$2) order by lower(v.content->>'title'), r.id`, [workspace.id, user]);
-  const { rows: stateRows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key, state from fork_it.grocery_generated_state
-    where workspace_id = $1 and range_revision = $2`, [workspace.id, list.rangeRevision]);
-  const { rows: manual } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
-    where workspace_id = $1 and removed_at is null order by created_at, id`, [workspace.id]);
-  const { rows: stores } = await db.query<Store>(`select id, name, aisles from fork_it.stores where workspace_id = $1 order by name`, [workspace.id]);
+  const groceryDetails = await loadGroceryDetails(db, workspace.id, list);
   const { rows: staples } = await db.query<Staple>(`select id, name, coalesce(store_id::text, '') as "storeId", aisle from fork_it.staples where workspace_id = $1 order by name`, [workspace.id]);
   const { rows: menus } = await db.query<Menu>(`select m.id,m.name,count(e.id)::int as entries
     from fork_it.menus m left join fork_it.menu_entries e on (e.workspace_id,e.menu_id)=(m.workspace_id,m.id)
@@ -103,8 +117,6 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     from fork_it.freezer_batches b join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(b.workspace_id,b.recipe_id,b.revision_id)
     left join fork_it.freezer_reservations r on (r.workspace_id,r.batch_id)=(b.workspace_id,b.id)
     where b.workspace_id=$1 group by b.id,b.recipe_id,b.revision_id,v.content,b.frozen_day,b.portions order by b.frozen_day,b.id`, [workspace.id]);
-  const preferences = await loadPreferences(db, workspace.id);
-  const placements = await loadPlacements(db, workspace.id, list.start, list.end);
   const foodLog = await loadFoodLog(db, workspace.id, user, start, end);
   const { rows: [goal] } = await db.query<{ nutrients: Nutrients }>('select nutrients from fork_it.nutrition_goals where workspace_id=$1 and user_id=$2', [workspace.id, user]);
   const { rows: kitchens } = await db.query<Kitchen>(`select w.id,w.name,m.role from fork_it.workspaces w join fork_it.workspace_members m on m.workspace_id=w.id
@@ -113,6 +125,5 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const { rows: savedSearches } = await db.query<SavedSearch>('select id,name,filters from fork_it.recipe_searches where workspace_id=$1 and user_id=$2 order by name', [workspace.id, user]);
   const { rows: customSlots } = await db.query<{ name: string }>('select name from fork_it.custom_meal_slots where workspace_id=$1 order by created_at,name', [workspace.id]);
   return { accountId: user, workspaceId: workspace.id, timeZone: workspace.timeZone,
-    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, stores, staples, preferences, placements, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
-    groceries: { ...list, generatedState: Object.fromEntries(stateRows.map((row) => [row.row_key, row.state])), manual: manual.map((row) => row.item) } };
+    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)] };
 }

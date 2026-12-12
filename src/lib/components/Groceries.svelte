@@ -1,12 +1,15 @@
 <script lang="ts">
-  import { Check, ChevronDown, Download, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { Check, ChevronDown, Download, Link, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
   import { flushSync } from 'svelte';
   import { downloadCsv } from '$lib/client/csv';
   import { exportGroceries } from '$lib/client/grocery-csv';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
+  import GroceryOutput from '$lib/components/GroceryOutput.svelte';
+  import GrocerySharing from '$lib/components/GrocerySharing.svelte';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
   import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatExactQuantity } from '$lib/domain/quantities';
 
@@ -14,6 +17,7 @@
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
+  let showLink = $state(false);
   let printDocument: HTMLElement | undefined = $state();
   let printing = $state(false);
   let deliveryUrl = $state('');
@@ -30,23 +34,9 @@
   const generated = $derived(groceryRows(view));
   const meals = $derived(new Map(view.plan.map((entry) => [entry.id, entry])));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
-  const needed = $derived([
-    ...generated.flatMap((row) => {
-      const status = groceryStatus(row, list.generatedState[row.key]);
-      return status.status === 'needed' || status.status === 'partial' ? [{ ...row, amount: status.remaining }] : [];
-    }),
-    ...list.manual.filter((row) => row.status === 'needed')
-  ]);
+  const needed = $derived(remainingGroceries(generated, list));
   const count = $derived(needed.length);
-  const shareGroups = $derived(stores.map((store) => {
-    const rows = needed.filter((row) => row.storeId === store.id);
-    const aisles = [...store.aisles, ''].map((aisle) => ({
-      name: aisle,
-      label: aisle || (store.aisles.length ? 'No aisle assigned' : ''),
-      items: rows.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)
-    })).filter((aisle) => aisle.items.length);
-    return { name: store.name, aisles };
-  }).filter((store) => store.aisles.length));
+  const shareGroups = $derived(groupGroceryItems(needed, view.stores));
 
   function generatedAction(row: GroceryRow, action: 'check' | 'skip' | 'uncheck') {
     const state = list.generatedState[row.key] ?? unchecked;
@@ -99,17 +89,13 @@
     if (added && itemText === submitted) itemText = '';
   }
 
-  function itemLabel(row: Pick<ManualItem, 'amount' | 'unit' | 'name'>) {
-    return [displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' ');
-  }
-
   async function shareList() {
     const lines = ['Fork It — Groceries', `${list.start} to ${list.end}`];
     for (const store of shareGroups) {
       lines.push('', store.name);
       for (const aisle of store.aisles) {
         if (aisle.label) lines.push(aisle.label);
-        lines.push(...aisle.items.map((item) => `- ${itemLabel(item)}`));
+        lines.push(...aisle.items.map((item) => `- ${groceryItemLabel(item)}`));
       }
     }
     if (!shareGroups.length) lines.push('', 'Nothing left to pick up.');
@@ -152,7 +138,8 @@
   </div>
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
-<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
+<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
+{#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
 {#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
@@ -217,21 +204,5 @@
 </div>
 
 {#if printing}
-<section class="print-document grocery-print" aria-label="Printable groceries" bind:this={printDocument}>
-  <h1>Fork It — Groceries</h1>
-  <p>{list.start} to {list.end}</p>
-  {#each shareGroups as store}
-    <section>
-      <h2>{store.name}</h2>
-      {#each store.aisles as aisle}
-        {#if aisle.label}<h3>{aisle.label}</h3>{/if}
-        <ul>
-          {#each aisle.items as item}<li>{itemLabel(item)}</li>{/each}
-        </ul>
-      {/each}
-    </section>
-  {:else}
-    <p>Nothing left to pick up.</p>
-  {/each}
-</section>
+  <GroceryOutput groups={shareGroups} start={list.start} end={list.end} printOnly bind:element={printDocument} />
 {/if}
