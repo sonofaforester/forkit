@@ -27,7 +27,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
     || isManualChange(change) || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
-    || change.type === 'staple-copy' || change.type === 'staple-bulk';
+    || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
 
 function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceView {

@@ -314,8 +314,20 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       }
       return applied;
     }
+    case 'list-reset': {
+      if (change.listId !== list.id || change.revision !== list.revision) return review('The grocery list changed. Review it and confirm the reset again.');
+      await db.query('update fork_it.grocery_lists set range_revision=range_revision+1 where workspace_id=$1', [ws]);
+      await db.query('delete from fork_it.grocery_generated_state where workspace_id=$1 and range_revision <= $2', [ws, list.rangeRevision]);
+      await db.query(`delete from fork_it.grocery_placements p using fork_it.plan_entries e
+        where p.workspace_id=$1 and (e.workspace_id,e.id)=(p.workspace_id,p.plan_entry_id) and e.local_day between $2 and $3`, [ws, list.start, list.end]);
+      if (change.removeManual) {
+        await db.query(`update fork_it.grocery_manual_items set removed_at=now(),item=item || jsonb_build_object('version',(item->>'version')::int+1)
+          where workspace_id=$1 and removed_at is null`, [ws]);
+      }
+      return applied;
+    }
     case 'grocery-intent': {
-      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed while this edit was pending.');
+      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset while this edit was pending.');
       const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);
       const saved = await generatedState(db, ws, list, change.rowKey);
       const state = applyGroceryIntent(row, saved ?? unchecked, change.intent);
@@ -324,7 +336,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'grocery-place': {
-      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed before this item could be moved.');
+      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset before this item could be moved.');
       const { destination } = change;
       if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
       const row = (await generatedRows(db, ws, list)).find((item) => item.key === change.rowKey);

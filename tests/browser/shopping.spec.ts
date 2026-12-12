@@ -1355,6 +1355,126 @@ test('bulk Staples can be copied for one trip offline, moved, or removed as a gr
   expect(result.groceries.manual.filter(({ name }) => [lemons, shallots, yogurt].includes(name))).toHaveLength(3);
 });
 
+test('grocery reset restores the current range and rejects check-offs from before the reset', async ({ page, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const from = localDay(new Date(), initial.timeZone);
+  const through = addDays(from, 1);
+  const later = addDays(from, 10);
+  const defaultStore = crypto.randomUUID();
+  const alternate = crypto.randomUUID();
+  const manualId = crypto.randomUUID();
+  const marker = defaultStore.slice(0, 8);
+  const rice = `reset rice ${marker}`;
+  const nuts = `reset nuts ${marker}`;
+  const beans = `reset beans ${marker}`;
+  const laterItem = `later apricots ${marker}`;
+  const bread = `bread ${marker}`;
+  const napkins = `napkins ${marker}`;
+  const send = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'list-range', start: from, end: later });
+  await send({ type: 'store-save', id: defaultStore, name: `Market ${marker}`, aisles: ['Pantry'] });
+  await send({ type: 'store-save', id: alternate, name: `Corner ${marker}`, aisles: ['Bulk'] });
+  await send({ type: 'preference-save', ingredient: rice, storeId: defaultStore, aisle: 'Pantry' });
+  for (const [name, day] of [[rice, from], [nuts, from], [beans, through], [laterItem, later]]) {
+    await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `2 cups ${name}` });
+  }
+  const place = async (name: string) => {
+    const current = await load();
+    const row = groceryRows(current).find((item) => item.name === name)!;
+    await send({ type: 'grocery-place', listId: current.groceries.id, rangeRevision: current.groceries.rangeRevision, rowKey: row.key,
+      sourceSignature: row.sourceSignature, destination: { storeId: alternate, aisle: 'Bulk' } });
+  };
+  await place(rice);
+  await place(laterItem);
+  await send({ type: 'list-range', start: from, end: through });
+  const prepared = await load();
+  for (const [name, action] of [[rice, 'check'], [nuts, 'skip']] as const) {
+    const row = groceryRows(prepared).find((item) => item.name === name)!;
+    await send({ type: 'grocery-intent', listId: prepared.groceries.id, rangeRevision: prepared.groceries.rangeRevision, rowKey: row.key,
+      intent: { action, version: 0, sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, amount: row.amount } });
+  }
+  const listId = prepared.groceries.id;
+  await send({ type: 'manual-add', listId, id: manualId, input: `2 ${bread}`, storeId: alternate, aisle: 'Bulk' });
+  await send({ type: 'manual-state', listId, id: manualId, expectedVersion: 0, status: 'checked' });
+  const stapleId = crypto.randomUUID();
+  await send({ type: 'staple-add', id: stapleId, name: bread, storeId: defaultStore, aisle: 'Pantry' });
+  const before = await load();
+
+  const groceries = (tab = page) => tab.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const openReset = () => page.getByRole('button', { name: 'Reset list', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const confirmReset = dialog.getByRole('button', { name: 'Reset list', exact: true });
+  const removeManual = dialog.getByRole('checkbox', { name: 'Also remove all manually added items', exact: true });
+  await page.reload();
+  await groceries();
+  await openReset();
+  await expect(removeManual).not.toBeChecked();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect((await load()).groceries.revision).toBe(before.groceries.revision);
+
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, email);
+    await groceries(peer);
+    await expect.poll(() => peer.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await peer.context().setOffline(true);
+    await peer.getByRole('button', { name: `Check off ${beans}`, exact: true }).click();
+    await peer.getByLabel('Add grocery item').fill(napkins);
+    await peer.getByRole('button', { name: 'Add item', exact: true }).click();
+    await expect(peer.getByText('2 pending', { exact: true })).toBeVisible();
+    await openReset();
+    await confirmReset.click();
+    await expect(page.getByText('Grocery list reset.', { exact: true })).toBeVisible();
+    const reset = await load();
+    expect(reset.groceries).toMatchObject({ start: from, end: through, rangeRevision: before.groceries.rangeRevision + 1 });
+    expect(reset.groceries.generatedState).toEqual({});
+    expect(reset.groceries.manual.find(({ id }) => id === manualId)).toMatchObject({ status: 'checked', version: 1, storeId: alternate });
+    expect(groceryRows(reset).find(({ name }) => name === rice)).toMatchObject({ storeId: defaultStore, aisle: 'Pantry' });
+    await peer.context().setOffline(false);
+    await expect(peer.getByText('Synced', { exact: true })).toBeVisible();
+    await expect(peer.getByText(/the list was reset while this edit was pending/)).toBeVisible();
+    await expect(peer.getByRole('button', { name: `Check off ${beans}`, exact: true })).toBeVisible();
+    expect((await load(peer)).groceries.manual.some(({ name }) => name === napkins)).toBe(true);
+  } finally { await peer.close(); }
+
+  await page.reload();
+  await groceries();
+  await openReset();
+  await removeManual.check();
+  const staleId = crypto.randomUUID();
+  await send({ type: 'manual-add', listId, id: staleId, input: `Must stay until confirmation ${marker}`, storeId: '', aisle: '' });
+  await confirmReset.click();
+  await expect(dialog.getByText('The grocery list changed. Review it and confirm the reset again.')).toBeVisible();
+  expect((await load()).groceries.manual.some(({ id }) => id === staleId)).toBe(true);
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await openReset();
+  await expect(removeManual).not.toBeChecked();
+  await removeManual.check();
+  await confirmReset.click();
+  await expect(dialog).toHaveCount(0);
+  const cleared = await load();
+  expect(cleared.groceries.manual).toHaveLength(0);
+  expect(cleared.staples.some(({ id }) => id === stapleId)).toBe(true);
+  expect(groceryRows(cleared).filter(({ name }) => [rice, nuts, beans].includes(name))).toHaveLength(3);
+
+  await page.getByRole('button', { name: 'Change dates', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Tomorrow', exact: true }).click();
+  await expect(dialog.getByLabel('From')).toHaveValue(through);
+  await expect(dialog.getByLabel('To')).toHaveValue(through);
+  await dialog.getByRole('button', { name: 'Next 14 days', exact: true }).click();
+  await expect(dialog.getByLabel('From')).toHaveValue(from);
+  await expect(dialog.getByLabel('To')).toHaveValue(addDays(from, 13));
+  await dialog.getByRole('button', { name: 'Update dates', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(groceryRows(await load()).find(({ name }) => name === laterItem)).toMatchObject({ storeId: alternate, aisle: 'Bulk' });
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

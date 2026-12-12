@@ -14,7 +14,7 @@
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
   import { groceryItemInput, groceryRows, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
 
-  let { view, dispatch, editRange, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
+  let { view, dispatch, editRange, resetList, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; resetList: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
   const wakePreference = 'fork-it-shopping-keep-awake';
   const purchasedPreference = 'fork-it-shopping-purchased';
   type PurchasedView = 'aisles' | 'bottom' | 'hidden';
@@ -310,7 +310,10 @@
   <div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span>
     {#if !online && syncDate}<small class="grocery-sync">Last synced <time datetime={syncDate.toISOString()}>{syncLabel.format(syncDate)}</time></small>{/if}
   </div>
-  <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
+  <div class="controls">
+    <button class="secondary small" onclick={editRange} disabled={!online || busy}>Change dates</button>
+    <button class="secondary small" onclick={resetList} disabled={!online || busy}>Reset list</button>
+  </div>
 </section>
 <div class="form-grid">
   <label>Find grocery items<input type="search" bind:value={search} oninput={() => selection = []} /></label>

@@ -39,7 +39,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -70,6 +70,8 @@
   let originalNew = () => ({ title: '', description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: '' });
   let targetStart = $state('');
   let targetEnd = $state('');
+  let resetTarget = $state<{ id: string; revision: number; start: string; end: string }>();
+  let resetManual = $state(false);
   let editEntry: PlanEntry | undefined = $state(undefined);
   let editDay = $state('');
   let editSlot: MealSlot = $state('Dinner');
@@ -694,6 +696,30 @@
 
   function jump(day: string) { focus = day; if (isOnline) void refresh(); }
 
+  function useShoppingDates(start: string, days = 1) {
+    targetStart = start;
+    targetEnd = addDays(start, days - 1);
+  }
+
+  function openListReset() {
+    if (!view || !isOnline) return;
+    const { id, revision, start, end } = view.groceries;
+    resetTarget = { id, revision, start, end };
+    resetManual = false;
+    message = '';
+    dialog = 'reset-list';
+  }
+
+  async function resetGroceries(event: SubmitEvent) {
+    event.preventDefault();
+    if (!isOnline || !resetTarget || resetTarget.revision !== view?.groceries.revision) return;
+    const { id, revision } = resetTarget;
+    if (await dispatch({ type: 'list-reset', listId: id, revision, removeManual: resetManual })) {
+      close();
+      message = isOnline ? 'Grocery list reset.' : 'The grocery list reset will sync when you reconnect.';
+    }
+  }
+
   async function switchWorkspace(workspaceId: string) {
     if (record?.pending.length) { message = 'Sync this kitchen’s pending changes before switching.'; return; }
     if (record?.recipeDrafts?.length) { message = 'Review or discard this kitchen’s offline recipe drafts before switching.'; return; }
@@ -759,7 +785,7 @@
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}
@@ -847,7 +873,7 @@
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -910,7 +936,24 @@
           <button class="primary" disabled={!isOnline || busy || syncing || csvImporting || !csvSelected} onclick={saveCsv}>{csvImporting ? 'Importing recipes…' : 'Import selected recipes'}</button>
         {/if}
       {:else if dialog === 'range'}
-        <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'list-range', start: targetStart, end: targetEnd })) close(); }}><div class="form-grid"><label>From<input type="date" bind:value={targetStart} required /></label><label>To<input type="date" bind:value={targetEnd} min={targetStart} required /></label></div><button class="primary" disabled={busy}>Update dates</button></form>
+        <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'list-range', start: targetStart, end: targetEnd })) close(); }}>
+          <div class="controls" aria-label="Shopping date presets">
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate)}>Today</button>
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(addDays(currentDate, 1))}>Tomorrow</button>
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(weekStart(currentDate), 7)}>This week</button>
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate, 7)}>Next 7 days</button>
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate, 14)}>Next 14 days</button>
+          </div>
+          <div class="form-grid"><label>From<input type="date" bind:value={targetStart} required /></label><label>To<input type="date" bind:value={targetEnd} min={targetStart} required /></label></div>
+          <button class="primary" disabled={!isOnline || busy || syncing}>Update dates</button>
+        </form>
+      {:else if dialog === 'reset-list' && resetTarget}
+        <form class="stack" onsubmit={resetGroceries}>
+          <p>Planned items for {displayDay(resetTarget.start, { month: 'short', day: 'numeric', year: 'numeric' })} through {displayDay(resetTarget.end, { month: 'short', day: 'numeric', year: 'numeric' })} will return to their default stores and aisles with check-offs and skips cleared.</p>
+          <label class="check-label touch-check"><input type="checkbox" bind:checked={resetManual} /> Also remove all manually added items</label>
+          {#if resetTarget.revision !== view.groceries.revision && !message}<p role="status">The grocery list changed. Review it before restarting the reset.</p>{/if}
+          <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={!isOnline || busy || syncing || resetTarget.revision !== view.groceries.revision}>Reset list</button></div>
+        </form>
       {:else if dialog === 'copy'}
         <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
       {:else if dialog === 'pantry'}

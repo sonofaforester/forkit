@@ -63,6 +63,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('food-log-remove'), id }),
     z.object({ type: z.literal('nutrition-goals'), nutrients }),
     z.object({ type: z.literal('list-range'), start: day, end: day }),
+    z.object({ type: z.literal('list-reset'), listId: id, revision: version, removeManual: z.boolean() }),
     z.object({ type: z.literal('grocery-intent'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), intent: z.object({ action: z.enum(['check', 'uncheck', 'skip']), version, sourceSignature: z.string().max(32_000), demandSignature: z.string().max(64_000), amount: densitySafeAmount.nullable() }) }),
     z.object({ type: z.literal('grocery-place'), listId: id, rangeRevision: version, rowKey: groceryRowKey, sourceSignature: z.string().max(32_000), destination: groceryDestination.nullable() }),
     z.object({ type: z.literal('grocery-bulk'), listId: id, revision: version, items: z.array(z.discriminatedUnion('kind', [
