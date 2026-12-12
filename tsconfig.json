@@ -1,0 +1,17 @@
+{
+  "extends": "$app/tsconfig",
+  "include": ["src", "tests", "*.ts"],
+  "exclude": ["src/service-worker.ts"],
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "allowImportingTsExtensions": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "moduleResolution": "bundler",
+    "paths": { "$lib/*": ["./src/lib/*"] },
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "strict": true
+  }
+}

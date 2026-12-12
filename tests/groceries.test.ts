@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { applyGroceryIntent, groceryStatus, projectGroceries, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
+import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
+import { parseIngredient } from '../src/lib/domain/ingredients.ts';
+import { add, formatQuantity, parseQuantity, quantity } from '../src/lib/domain/quantities.ts';
+
+const rice: Contribution = { id: 'meal-a/rice', name: 'Rice', amount: quantity(2), unit: 'cup', storeId: '', source: 'Rice bowl' };
+
+test('reads mixed amounts and scales fractions without rounding', () => {
+  assert.deepEqual(parseQuantity('1¼'), quantity(5, 4));
+  assert.deepEqual(parseQuantity('0.125'), quantity(1, 8));
+  assert.deepEqual(parseQuantity('1 1/3'), quantity(4, 3));
+  assert.equal(formatQuantity(add(quantity(1, 3), quantity(1, 6))), '1/2');
+  assert.equal(parseQuantity('1-2'), null);
+});
+
+test('preserves an alternate metric amount in original text without double-counting', () => {
+  const ingredient = parseIngredient('1½ cups (270 g) rice');
+  assert.equal(ingredient.name, 'rice');
+  assert.equal(ingredient.unit, 'cup');
+  assert.deepEqual(ingredient.amount, quantity(3, 2));
+  assert.equal(ingredient.original, '1½ cups (270 g) rice');
+});
+
+test('groups compatible units and keeps other demand independently visible', () => {
+  const rows = projectGroceries([
+    rice,
+    { ...rice, id: 'meal-b/rice', amount: quantity(4), unit: 'tbsp' },
+    { ...rice, id: 'meal-c/rice', amount: quantity(100), unit: 'g' },
+    { ...rice, id: 'meal-d/rice', amount: null, unit: '' }
+  ]);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.find((row) => row.unit === 'tsp')?.amount, quantity(108));
+});
+
+test('an offline check covers the observed amount when the same demand grew', () => {
+  const [before] = projectGroceries([rice]);
+  const [after] = projectGroceries([{ ...rice, amount: quantity(3) }]);
+  const state = applyGroceryIntent(after, unchecked, {
+    action: 'check', version: unchecked.version, sourceSignature: before.sourceSignature,
+    demandSignature: before.demandSignature, amount: before.amount
+  });
+  assert.ok(state);
+  assert.deepEqual(groceryStatus(after, state), { status: 'partial', remaining: quantity(48) });
+  assert.equal(groceryStatus(before, state).status, 'checked');
+});
+
+test('stale operations cannot revive rows or overwrite newer shopping decisions', () => {
+  const [row] = projectGroceries([rice]);
+  const intent = { action: 'check' as const, version: 0, sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, amount: row.amount };
+  assert.equal(applyGroceryIntent(undefined, unchecked, intent), null);
+  assert.equal(applyGroceryIntent(row, { ...unchecked, version: 1 }, intent), null);
+  const [changed] = projectGroceries([{ ...rice, id: 'replacement/rice' }]);
+  assert.equal(applyGroceryIntent(changed, unchecked, intent), null);
+});
+
+test('meal-plan days remain local through daylight saving changes', () => {
+  assert.equal(localDay(new Date('2026-11-02T04:30:00Z'), 'America/New_York'), '2026-11-01');
+  assert.equal(addDays('2026-11-01', 1), '2026-11-02');
+  assert.equal(weekStart('2026-11-01'), '2026-10-26');
+});

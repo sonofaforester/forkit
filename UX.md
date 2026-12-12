@@ -1,0 +1,41 @@
+# Screens and workflows
+
+**Status** Interaction draft. Use an original visual design, with shared interaction patterns and data across desktop, browser on iPhone, and installed iPhone. [Product requirements](PRD.md)
+
+Use **Fork It** as the visible app name and Home Screen name. Use **Why subscribe when you can build it?** on the welcome screen.
+
+## Navigation
+
+Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Desktop uses a persistent navigation and a work area wide enough for a full week. iPhone uses bottom navigation above the safe area, an agenda grouped by day, and a shopping list with controls within easy reach. Link back to the originating meal from a recipe and from each ingredient's source details.
+
+## First-release screens
+
+| Screen | Main actions and states |
+| --- | --- |
+| Sign-in and setup | Sign in, select or initialize the workspace and its time zone, and open an empty library with a clear add action. Explain Home Screen installation from Safari on iPhone. |
+| Recipe library and Queue | Search, filter by labels, and open a recipe. Add by hand, paste a link, or load a Plan to Eat export. Show an empty state, empty search results, and recoverable load errors. |
+| Recipe import preview | Show source, fields, and original text with visible flags for unparsed values. Save after review. CSV preview includes per-row error and duplicate states and counts for selected valid rows. A failed fetch keeps the pasted URL and offers manual entry. |
+| Recipe detail | Show yield, numbered directions, ingredient groups, source, prep notes, and personal notes. Provide original and scaled displays with a reset and an **Add to plan** action. Default a new plan entry to the currently previewed servings when known and show that quantity before saving. |
+| Planner | Desktop week grid and iPhone agenda. Add recipes, ingredients, notes, and leftovers. Offer **Move** and **Copy week** actions accessible by keyboard and touch. Show selected local date and meal slot when editing. Preview destination overlaps before copying. |
+| Grocery list | Show active dates, list by store and aisle, check-off, skip, undo, and add. Expand generated rows to show contributing meals and any incompatible measurements. Show portions still needed when a formerly checked quantity grows. Choose items from Staples and copy them into the list. |
+| Settings | Sign out, export recipes, adjust store and aisle preferences, and read installation help. Warn before sign-out or switching accounts if local edits remain pending. |
+
+## Desktop to iPhone workflow
+
+1. Add a recipe and preview a different yield. Plan it for a chosen day and confirm servings, then add a leftover to a subsequent day.
+2. On desktop, open Groceries and select the date range. Expand an ingredient to review why it is there, add staples, and set store or aisle placement.
+3. On the installed iPhone, open the active list while online. During an offline session, show the cached range and last sync time. Offer check-off, uncheck, and manual add. Display pending changes after a relaunch.
+4. On reconnect, replay pending changes and load the current list. Show the changed row and a short reason if an edit needs review. Keep independent manual additions visible. For a missing offline snapshot, show a reconnect prompt and retain any queued edits belonging to that account.
+
+## Interaction and accessibility
+
+- Use semantic controls with a visible keyboard focus order, and provide button or menu equivalents for dragging and gestures. Announce sync failures and meaningful list updates through accessible status text. Use text and icons for checked, skipped, pending, and review states.
+- Preserve focus when lists update. Keep item names readable at larger iPhone text sizes and avoid horizontal scrolling in the agenda and grocery list. Support VoiceOver for recipe scaling, meal placement, and grocery check-off. Verify physical-device layouts in both Safari and standalone mode.
+- Keep labels close to the affected content. For date-range changes, make the new range obvious and preserve manual items. For stale checks, show **Still needed** or **Review change** where the issue occurs.
+
+## Follow-on screens
+
+- **Menus and history.** Preview a menu against destination dates before applying it. Add month browsing and history search without changing the existing week and agenda flows.
+- **Freezer.** Show batch date, remaining portions, and reserved portions. Scheduling a frozen meal creates a linked thaw reminder. Show the consequence of cancellation before returning the reserved portions.
+- **Cook mode.** Offer overview and step view, keep ingredients nearby, and carry step and ingredient progress when switching between recipes. Show named timers and their current status after app resume.
+- **Sharing.** Invite household members by individual account, manage access, offer a printable grocery view, and allow users to revoke a calendar feed. [Roadmap](ROADMAP.md)

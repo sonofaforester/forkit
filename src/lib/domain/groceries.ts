@@ -1,0 +1,123 @@
+import { add, compare, formatQuantity, multiply, quantity, subtract, type Quantity } from './quantities.ts';
+
+export type Contribution = {
+  id: string;
+  name: string;
+  ingredientId?: string;
+  amount: Quantity | null;
+  unit: string;
+  storeId: string;
+  source: string;
+};
+
+export type GroceryRow = {
+  key: string;
+  name: string;
+  storeId: string;
+  amount: Quantity | null;
+  unit: string;
+  sources: Contribution[];
+  sourceSignature: string;
+  demandSignature: string;
+};
+
+type Unit = { family: string; canonical: string; factor: Quantity };
+
+const units: Record<string, Unit> = {
+  tsp: { family: 'us-volume', canonical: 'tsp', factor: quantity(1) },
+  tbsp: { family: 'us-volume', canonical: 'tsp', factor: quantity(3) },
+  cup: { family: 'us-volume', canonical: 'tsp', factor: quantity(48) },
+  ml: { family: 'metric-volume', canonical: 'ml', factor: quantity(1) },
+  l: { family: 'metric-volume', canonical: 'ml', factor: quantity(1000) },
+  g: { family: 'weight', canonical: 'g', factor: quantity(1) },
+  kg: { family: 'weight', canonical: 'g', factor: quantity(1000) },
+  oz: { family: 'weight', canonical: 'g', factor: quantity(45_359_237, 1_600_000) },
+  lb: { family: 'weight', canonical: 'g', factor: quantity(45_359_237, 100_000) }
+};
+
+const unitAliases: Record<string, string> = { teaspoon: 'tsp', teaspoons: 'tsp', tablespoon: 'tbsp', tablespoons: 'tbsp', cups: 'cup', gram: 'g', grams: 'g', ounces: 'oz', ounce: 'oz', pound: 'lb', pounds: 'lb', lbs: 'lb', milliliter: 'ml', milliliters: 'ml', liter: 'l', liters: 'l' };
+
+export function normalizeIngredient(name: string): string {
+  return name.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+export function normalizeUnit(unit: string): string {
+  const name = normalizeIngredient(unit).replace(/\.$/, '');
+  return unitAliases[name] ?? name;
+}
+
+export function projectGroceries(contributions: Contribution[]): GroceryRow[] {
+  const grouped = new Map<string, GroceryRow>();
+  for (const source of contributions) {
+    const name = normalizeUnit(source.unit);
+    const unit = units[name] ?? { family: name || 'count', canonical: name, factor: quantity(1) };
+    const key = JSON.stringify([source.storeId, source.ingredientId || normalizeIngredient(source.name), source.amount ? unit.family : 'unquantified']);
+    const amount = source.amount ? multiply(source.amount, unit.factor) : null;
+    const canonicalSource = { ...source, amount, unit: source.amount ? unit.canonical : source.unit };
+    const row = grouped.get(key);
+    if (row) {
+      if (row.amount && amount) row.amount = add(row.amount, amount);
+      row.sources.push(canonicalSource);
+    } else {
+      grouped.set(key, { key, name: source.name, storeId: source.storeId, amount, unit: amount ? unit.canonical : '', sources: [canonicalSource], sourceSignature: '', demandSignature: '' });
+    }
+  }
+  return [...grouped.values()].map((row) => {
+    row.sources.sort((left, right) => left.id.localeCompare(right.id));
+    row.sourceSignature = JSON.stringify(row.sources.map((source) => source.id));
+    row.demandSignature = JSON.stringify(row.sources.map(({ id, amount, unit }) => [id, amount?.numerator, amount?.denominator, unit]));
+    return row;
+  }).sort((left, right) => left.name.localeCompare(right.name) || left.key.localeCompare(right.key));
+}
+
+export type GroceryState = {
+  version: number;
+  covered: Quantity | null;
+  checkedSignature: string | null;
+  skippedSignature: string | null;
+};
+
+export type GroceryIntent = {
+  action: 'check' | 'uncheck' | 'skip';
+  version: number;
+  sourceSignature: string;
+  demandSignature: string;
+  amount: Quantity | null;
+};
+
+export const unchecked: GroceryState = { version: 0, covered: null, checkedSignature: null, skippedSignature: null };
+
+export function applyGroceryIntent(row: GroceryRow | undefined, state: GroceryState, intent: GroceryIntent): GroceryState | null {
+  if (!row || state.version !== intent.version || row.sourceSignature !== intent.sourceSignature) return null;
+  if (intent.action === 'uncheck') return { ...unchecked, version: state.version + 1 };
+  if (intent.action === 'skip') {
+    if (row.demandSignature !== intent.demandSignature) return null;
+    return { ...unchecked, version: state.version + 1, skippedSignature: row.demandSignature };
+  }
+  if (!row.amount || !intent.amount) {
+    if (row.demandSignature !== intent.demandSignature) return null;
+    return { ...unchecked, version: state.version + 1, checkedSignature: row.demandSignature };
+  }
+  const covered = compare(row.amount, intent.amount) < 0 ? row.amount : intent.amount;
+  return { ...unchecked, version: state.version + 1, covered };
+}
+
+export function groceryStatus(row: GroceryRow, state: GroceryState = unchecked) {
+  if (state.skippedSignature === row.demandSignature) return { status: 'skipped' as const, remaining: null };
+  if (state.checkedSignature === row.demandSignature) return { status: 'checked' as const, remaining: null };
+  if (row.amount && state.covered) {
+    const remaining = subtract(row.amount, state.covered);
+    if (remaining.numerator <= 0) return { status: 'checked' as const, remaining: null };
+    return { status: 'partial' as const, remaining };
+  }
+  return { status: 'needed' as const, remaining: row.amount };
+}
+
+export function displayGroceryAmount(amount: Quantity | null, unit: string): string {
+  if (!amount) return '';
+  if (unit === 'tsp') {
+    if (compare(amount, quantity(24)) >= 0) return `${formatQuantity(multiply(amount, quantity(1, 48)))} cup`;
+    if (compare(amount, quantity(3)) >= 0) return `${formatQuantity(multiply(amount, quantity(1, 3)))} tbsp`;
+  }
+  return `${formatQuantity(amount)}${unit ? ` ${unit}` : ''}`;
+}

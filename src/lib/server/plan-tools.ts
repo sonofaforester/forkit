@@ -1,0 +1,81 @@
+import type { Change, CommandResult } from '$lib/domain/commands';
+import { addDays } from '$lib/domain/dates';
+import { quantity } from '$lib/domain/quantities';
+import type { Connection } from './database';
+
+type PlanningTool = Extract<Change, { type: 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' }>;
+const done: CommandResult = { status: 'applied' };
+const review = (message: string): CommandResult => ({ status: 'review', message });
+
+export async function applyPlanTool(db: Connection, ws: string, change: PlanningTool): Promise<CommandResult> {
+  switch (change.type) {
+    case 'plan-complete': {
+      const result = await db.query(`update fork_it.plan_entries set completed=$4,version=version+1 where workspace_id=$1 and id=$2 and version=$3`, [ws, change.id, change.expectedVersion, change.completed]);
+      return result.rowCount ? done : review('This meal changed on another device.');
+    }
+    case 'plan-bulk': {
+      const sourceEnd = addDays(change.sourceStart, 6);
+      const targetEnd = addDays(change.targetStart, 6);
+      if (change.sourceStart <= targetEnd && change.targetStart <= sourceEnd) return review('Choose two weeks that do not overlap.');
+      const { rows: [locked] } = await db.query(`select id from fork_it.plan_entries where workspace_id=$1 and kind='frozen' and completed and
+        (local_day between $2::date and $2::date + 6 or ($4 and local_day between $3::date and $3::date + 6)) limit 1`, [ws, change.sourceStart, change.targetStart, change.action === 'swap']);
+      if (locked) return review('A completed freezer meal cannot be moved.');
+      const { rows: moved } = await db.query<{ id: string; day: string }>(`update fork_it.plan_entries p
+        set local_day=case when local_day between $2::date and $2::date + 6 then local_day + ($3::date - $2::date) else local_day + ($2::date - $3::date) end,
+            version=version+1 where workspace_id=$1 and not exists (select 1 from fork_it.freezer_reservations r
+              where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id)) and (local_day between $2::date and $2::date + 6 or ($4 and local_day between $3::date and $3::date + 6))
+        returning id,local_day::text as day`, [ws, change.sourceStart, change.targetStart, change.action === 'swap']);
+      for (const entry of moved) await moveReminder(db, ws, entry.id, entry.day);
+      return done;
+    }
+    case 'menu-save': {
+      const result = await db.query(`insert into fork_it.menus(workspace_id,id,name) values($1,$2,$3) on conflict do nothing`, [ws, change.id, change.name]);
+      if (!result.rowCount) return review('That menu already exists.');
+      await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
+        select p.workspace_id,$2,p.local_day - $3::date,p.slot,p.kind,p.title,p.recipe_id,p.revision_id,p.servings,p.ingredient from fork_it.plan_entries p
+        where p.workspace_id=$1 and p.local_day between $3::date and $3::date + 6 and p.kind <> 'frozen'
+          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))`, [ws, change.id, change.start]);
+      return done;
+    }
+    case 'menu-apply': {
+      const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
+        select workspace_id,gen_random_uuid(),$3::date+day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient from fork_it.menu_entries where workspace_id=$1 and menu_id=$2`, [ws, change.id, change.start]);
+      return result.rowCount ? done : review('This menu is empty or no longer available.');
+    }
+    case 'menu-remove': {
+      await db.query('delete from fork_it.menus where workspace_id=$1 and id=$2', [ws, change.id]);
+      return done;
+    }
+    case 'freezer-prep': {
+      const { rows: [recipe] } = await db.query<{ revision: string; title: string; servings: unknown }>(`select r.current_revision_id as revision,v.content->>'title' as title,v.content->'servings' as servings
+        from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(r.workspace_id,r.id,r.current_revision_id)
+        where r.workspace_id=$1 and r.id=$2 and archived_at is null`, [ws, change.recipeId]);
+      if (!recipe) return review('Choose an available recipe for this batch.');
+      if (change.addPrepMeal && !recipe.servings) return review('Set the recipe yield before creating a scaled prep meal.');
+      const result = await db.query(`insert into fork_it.freezer_batches(workspace_id,id,recipe_id,revision_id,frozen_day,portions) values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [ws, change.id, change.recipeId, recipe.revision, change.day, change.portions]);
+      if (!result.rowCount) return review('That batch already exists.');
+      if (change.addPrepMeal) await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings)
+        values($1,gen_random_uuid(),$2,$3,'recipe',$4,$5,$6,$7)`, [ws, change.day, change.slot, `Prep for freezer: ${recipe.title}`, change.recipeId, recipe.revision, quantity(change.portions)]);
+      return done;
+    }
+    case 'freezer-plan': {
+      const { rows: [batch] } = await db.query<{ recipe_id: string; revision_id: string; title: string; frozen_day: string; available: number }>(`select b.recipe_id,b.revision_id,b.frozen_day::text,v.content->>'title' as title,
+          (b.portions - coalesce((select sum(r.portions) from fork_it.freezer_reservations r where (r.workspace_id,r.batch_id)=(b.workspace_id,b.id)),0))::int as available
+        from fork_it.freezer_batches b join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(b.workspace_id,b.recipe_id,b.revision_id)
+        where b.workspace_id=$1 and b.id=$2 for update of b`, [ws, change.batchId]);
+      if (!batch || batch.available < change.portions || change.day < batch.frozen_day) return review('This batch does not have enough portions available on that date.');
+      const noteId = crypto.randomUUID();
+      const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings)
+        values($1,$2,$3,$4,'frozen',$5,$6,$7,$8) on conflict do nothing`, [ws, change.id, change.day, change.slot, batch.title, batch.recipe_id, batch.revision_id, quantity(change.portions)]);
+      if (!result.rowCount) return review('This freezer meal already exists.');
+      await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title) values($1,$2,$3,'Dinner','note',$4)`, [ws, noteId, addDays(change.day, -1), `Thaw ${batch.title}`]);
+      await db.query('insert into fork_it.freezer_reservations(workspace_id,batch_id,entry_id,thaw_note_id,portions) values($1,$2,$3,$4,$5)', [ws, change.batchId, change.id, noteId, change.portions]);
+      return done;
+    }
+  }
+}
+
+export async function moveReminder(db: Connection, ws: string, id: string, day: string) {
+  await db.query(`update fork_it.plan_entries p set local_day=$3, version=version+1 from fork_it.freezer_reservations r
+    where r.workspace_id=$1 and r.entry_id=$2 and (p.workspace_id,p.id)=(r.workspace_id,r.thaw_note_id)`, [ws, id, addDays(day, -1)]);
+}

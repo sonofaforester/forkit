@@ -1,0 +1,46 @@
+# Fork It product requirements
+
+**Tagline** Why subscribe when you can build it?
+
+**Status** Draft for review. [Product brief](PRODUCT-BRIEF.md) records the reference workflows. [Roadmap](ROADMAP.md) defines release gates.
+
+## Product and audience
+
+Help a household turn its own recipes into a meal plan and a reliable grocery list. A home cook can plan the week on desktop, check the plan while cooking, and shop from an iPhone with intermittent connectivity. Ship one responsive web app with a Home Screen installation option and an original interface.
+
+The first release supports a personal workspace and access from multiple devices with the same account. Invitations and separate household sign-ins follow in the next release. Prioritize getting a usable plan and shopping list over breadth of integrations. Keep hosting, storage, database, CI, and external services within their free tiers. Features that require paid services stay pending until a free approach is available or the scope changes.
+
+## First-release requirements
+
+| ID | Workflow | Required behavior |
+| --- | --- | --- |
+| R1 | Capture and migrate recipes | Create and edit manually, import from a supported recipe URL, and review parsed fields before saving. Keep original ingredient text and the source URL. Import Plan to Eat recipe CSV with row-level preview and errors. Export a documented recipe CSV that can be reimported. Detect exact duplicate source URLs and offer to keep both or skip. |
+| R2 | Find and use recipes | Search by name, filter by labels, manage the Queue, and open the recipe from search or a plan. Support photos, ingredient sections, ordered directions, prep notes, personal notes, and duplication. Preview servings and unit display without saving recipe or planner changes. |
+| R3 | Plan meals | Show a desktop week and a phone agenda. Add a recipe, an ingredient, a note, or a leftover to a date and meal slot. Set servings, move entries, and copy a week. Append copies after previewing overlaps and leave the source intact. Leftovers and notes contribute zero groceries. |
+| R4 | Generate and organize a grocery list | Maintain one active list per workspace with an inclusive date range. Recalculate from planned meals, show each item's contributing meals, and group by store and aisle. Keep user-added items and copied staples independently editable. Support check-off, skip, and undo. |
+| R5 | Shop on iPhone | Install from Safari and sign in to the same account. After loading online, reopen the app offline to view the cached plan, previously opened recipes, and the active grocery list. Check or uncheck items and add manual items offline. Show pending edits, resume syncing on reconnect or app reopen, and explain any edits that need review. |
+| R6 | Protect and recover data | Keep each workspace private by default. Scope all reads, writes, and local caches to the current account and workspace. Clearing the app's data or changing devices must still allow recovery of synced records after sign-in. Use original test recipes and let users access or export their own library. |
+
+## Behavior rules
+
+- A scheduled recipe pins its saved revision. Editing the library creates a new revision used for future plans. A user can apply the latest revision to a scheduled meal explicitly, retaining its planned serving count. Copying a week preserves the source revisions. Archiving a recipe hides it from new plans and preserves existing plans.
+- Quantities scale from the recipe's original servings to the scheduled servings. Merge generated ingredients with the same ingredient identity, compatible measured units, and store assignment. Keep weight and volume distinct unless an explicit ingredient-specific equivalent exists. Keep ambiguous amounts visible. An alternate measurement printed on the same ingredient line represents the same demand.
+- A purchased quantity remains covered when generated demand falls to or below it. When demand grows, show the amount still needed. For unquantified ingredients, scope check-off to the exact set of contributing items. A removed generated item drops out of the list, and a late offline check-off cannot bring it back.
+- A skip applies to the currently shown demand. If the source contributions or requested quantity change, ask the user to review it again. Manual items and staples retain their own state when the calendar or grocery date range changes.
+- Organizing the list updates store and aisle preferences. Users may override an item's placement without changing recipe text. Shopping history and multiple saved lists are open for later scope.
+
+## Later releases
+
+| ID | Scope |
+| --- | --- |
+| R7 | Reusable menus, month view, custom meal slots, completed meals, planner history, bulk move and swap, saved recipe searches, ratings, and ingredient filters. |
+| R8 | Freezer batches, portion reservations, thaw reminders, and cooking from inventory. Reserving a frozen meal contributes zero new recipe ingredients. Canceling it releases the reservation. |
+| R9 | Cook mode with an overview, step-by-step navigation, per-recipe progress, named timers, and screen wake lock where supported. |
+| R10 | Household invitations with individual accounts, recipe visibility controls, grocery sharing and printing, and a revocable iCalendar feed. |
+| R11 | Image and social recipe capture, a desktop clipper, nutrition totals and food logging, friend recipe and menu sharing, and grocery delivery handoff. Sequence these by demand and integration feasibility. |
+
+## Release checks and open decisions
+
+Measure whether a new user can save a recipe, schedule it, and reach a usable grocery list. The launch gate includes an installed-iPhone airplane-mode shopping run and a conflicting desktop edit during that run. [Roadmap](ROADMAP.md) · [Testing](TESTING.md)
+
+Confirm minimum iOS version, first authentication provider, and ownership of any household invitations before their phases. Use GitHub for source, GitHub Actions for deployments, Cloudflare for hosting, and Supabase for PostgreSQL. Paste-link import is the iPhone baseline. The reference app's native share extension has a separate integration path from an installed web app. [Plan to Eat mobile import](https://learn.plantoeat.com/help/how-do-i-add-recipes-using-the-app) · [WebKit Share Target status](https://bugs.webkit.org/show_bug.cgi?id=194593)

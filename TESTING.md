@@ -1,0 +1,37 @@
+# Testing requirements
+
+**Status** Draft verification contract. Add the actual project commands and CI entry points during [Phase 0](ROADMAP.md#phase-0--confirm-the-technical-baseline).
+
+## Automated test layers
+
+| Layer | Required coverage |
+| --- | --- |
+| Unit | Quantity parsing and exact scaling, unit compatibility, identity and grouping, grocery coverage and skips, date-range inclusion, CSV parsing and serialization, and command conflict decisions. Use deterministic clocks and fixtures. |
+| PostgreSQL integration | Apply migrations against a disposable PostgreSQL instance. Exercise constraints, workspace isolation, pinned revisions, range changes, consistent snapshots, transaction rollback, concurrent commands, and repeat-operation semantics. Test both clean setup and defined upgrade paths. |
+| Browser end-to-end | Use Playwright with seeded accounts and desktop and mobile viewports. Cover first-run setup, recipe import and review, planner edits, shopping, accessibility-critical keyboard flows, offline browser relaunch, account switching, and reconciliation across contexts. Run Chromium and WebKit for the core first-release flows. |
+| Accessibility | Automate accessibility checks on the main screen states. Test focus after dialogs and list updates, keyboard equivalents to drag, accessible names for check-off controls, and visible pending and error text. Verify VoiceOver and larger text on a physical iPhone. |
+
+Use original recipes and a disposable database. Stub external recipe pages and providers with representative fixtures, including import errors. In GitHub Actions, run build, type checking, lint, unit and integration tests, and core browser flows on each pull request using local or disposable services. After staging deployment, smoke-test the Cloudflare Worker, its Supabase connection, and PWA assets. Keep a physical-device release checklist separate from browser automation results.
+
+## First-release regression scenarios
+
+| IDs | Scenario and expected result |
+| --- | --- |
+| R1–R2 | Capture a structured recipe with two ingredient sections, mixed fractions, and an alternate metric display. Preview at half yield, reopen, and verify saved amounts are unchanged. Assert the alternate display never creates extra grocery demand. Handle missing fields and inaccessible sources with a useful editable fallback. |
+| R1 | Import a Plan to Eat CSV with a valid row, a malformed row, a duplicate source URL, and multiline directions. Save only selected valid rows and show row-level errors. Reimport an export and compare recipe fields, sections, and source URLs. |
+| R2–R3 | Schedule a recipe, edit its library ingredients, and verify the plan keeps its pinned revision. Apply the newer revision to that meal explicitly and keep its planned servings. Copy a week into a populated destination and verify it appends independent entries. |
+| R3–R4 | Plan two rice dishes, scale one, and add a note, leftover, standalone ingredient, staple, and manual item. Assert the displayed demand equals the source contributions. Move one recipe out of range and confirm manual rows survive. Keep volume, weight, and unquantified ingredients distinct when an exact conversion is unavailable. |
+| R4–R5 | On a cached list, check two cups of an ingredient offline while desktop raises the same contributions to three cups. Reconnect and show one cup still needed. If the source membership changes during the offline action or the row disappears, require review and leave the new projection intact. A newer action to uncheck or skip must survive an older conflicting edit. |
+| R4–R5 | Add a manual item offline, relaunch, retry its command after a simulated lost response, and see one item on both devices. Send concurrent duplicate commands and verify exactly one successful state change. Reuse the command ID with a different payload and expect an error. Switch the list date range during replay and reject stale generated-row commands while keeping independent manual additions. |
+| R5–R6 | Simulate missing local storage, session expiry, and two signed-in browser contexts. Verify that cached data and the queue belong to the original account, sync pauses when sign-in expires, and a different user cannot access its snapshots, mutations, or images. Sign-out clears private data after handling pending edits. |
+
+## Follow-on regression scenarios
+
+- Menus create independent entries and honor local dates across time-zone and daylight-saving boundaries. Bulk operations either complete as a whole or leave the source plan intact on failure.
+- Concurrent freezer reservations cannot overbook a batch. Moving a frozen meal updates its thaw reminder, canceling releases its portions, and cooking from inventory contributes zero new recipe ingredients.
+- Cook mode restores ingredient and step progress and computes remaining time from saved deadlines after resume. Probe wake-lock availability and keep the flow usable without it.
+- Revoked memberships, invitations, and calendar feeds cannot be reused. Private recipes respect visibility rules in direct reads, search, menus, exports, and generated list detail.
+
+## Physical iPhone release check
+
+On the oldest supported iOS version and a current version, install from Safari and launch from the Home Screen. Complete sign-in, recipe viewing, and the desktop-to-offline-shopping scenario in airplane mode. Relaunch while offline, reconnect, and confirm the second device sees the same result. Verify safe areas, VoiceOver, larger text, and account isolation. When cook mode ships, also verify wake lock and timer recovery from backgrounding and lock-screen resume. [iPhone design](UX.md#desktop-to-iphone-workflow) · [Offline behavior](ARCHITECTURE.md#iphone-installation-and-offline-behavior)

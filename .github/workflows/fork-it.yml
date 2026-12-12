@@ -1,0 +1,90 @@
+name: Fork It checks and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: fork_it_test
+          POSTGRES_DB: fork_it_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fork_it_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+        env:
+          FORK_IT_AUTH_FIXTURE: '1'
+      - name: Prepare test database and sign-in fixture
+        run: |
+          for migration in supabase/migrations/*.sql; do
+            psql 'postgresql://postgres:fork_it_test@127.0.0.1:55432/fork_it_test' -v ON_ERROR_STOP=1 -f "$migration"
+          done
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run test:browser
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    concurrency:
+      group: fork-it-hosted-app
+      cancel-in-progress: false
+    env:
+      CLOUDFLARE_ACCOUNT_ID: fe2be8756b239ce70f96ddde52263089
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Prepare the migration connection
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FORKITSUPABASEPASSWORD: ${{ secrets.FORKITSUPABASEPASSWORD }}
+        run: node scripts/hosted-database.mjs
+      - name: Apply Supabase migrations
+        run: npx --yes supabase@2.122.1 db push --db-url "$FORK_IT_MIGRATION_URL" --yes
+      - name: Bind the Worker to Supabase
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          FORKITSUPABASEPASSWORD: ${{ secrets.FORKITSUPABASEPASSWORD }}
+        run: node scripts/hosted-database.mjs bind
+      - run: npm run build
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: npx wrangler deploy
+      - name: Verify the deployed app
+        run: |
+          url=https://fork-it.sonofaforester.workers.dev
+          curl --fail-with-body --retry 5 --retry-all-errors --silent --show-error "$url/api/health"
+          curl --fail --silent --show-error "$url/manifest.webmanifest" | grep -q 'Fork It'
