@@ -1,7 +1,7 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import ArchivedRecipes from './ArchivedRecipes.svelte';
-  import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
+  import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Snowflake, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
   import { ingredientCountLimits, lastPlannedMonthMinimums, planningCountMinimums } from '$lib/domain/model';
@@ -13,8 +13,8 @@
   const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
   type Nutrient = typeof nutrientKeys[number];
 
-  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
-    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
+  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, freezer, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; freezer: () => void; online: boolean; canEdit: boolean;
     weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
@@ -136,6 +136,7 @@
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
+  <button class="secondary" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>
   <button class="secondary" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
 </div>
 {#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}

@@ -159,10 +159,13 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return done;
     }
     case 'freezer-adjust': {
-      const { rows: [batch] } = await db.query<{ reserved: number }>(`select coalesce((select sum(r.portions) from fork_it.freezer_reservations r
+      const { rows: [batch] } = await db.query<{ reserved: number; portions: number }>(`select b.portions, coalesce((select sum(r.portions) from fork_it.freezer_reservations r
           where (r.workspace_id,r.batch_id)=(b.workspace_id,b.id)),0)::int as reserved
         from fork_it.freezer_batches b where b.workspace_id=$1 and b.id=$2 for update of b`, [ws, change.batchId]);
       if (!batch) return review('This freezer batch is unavailable.');
+      if (change.expectedAvailable !== undefined && change.expectedAvailable !== batch.portions - batch.reserved) {
+        return review('Available portions changed. Reopen this batch before adjusting stock.');
+      }
       const total = batch.reserved + change.available;
       if (total > 10_000) return review('This adjustment exceeds the maximum batch size.');
       if (!total) await db.query('delete from fork_it.freezer_batches where workspace_id=$1 and id=$2', [ws, change.batchId]);

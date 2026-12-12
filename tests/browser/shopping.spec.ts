@@ -3592,7 +3592,7 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
-test('frozen meals keep their linked thaw reminders and release portions on cancellation', async ({ page }, testInfo) => {
+test('frozen meals keep their linked thaw reminders and release portions on cancellation', async ({ page, context }, testInfo) => {
   await signIn(page);
   const marker = `Freezer soup ${testInfo.project.name}-${Date.now()}`;
   const request = (path: string, method = 'GET', body?: unknown) => requestOn(page, path, method, body);
@@ -3612,11 +3612,25 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
     ingredients: [{ id: crypto.randomUUID(), section: '', original: '2 cups broth', name: 'broth', amount: { numerator: 2, denominator: 1 }, unit: 'cup' }], steps: ['Warm the broth.'], prepNotes: ''
   } })).status).toBe('applied');
   expect((await apply({ type: 'freezer-prep', id: batchId, recipeId, day, slot: 'Dinner', portions: 3, addPrepMeal: false })).status).toBe('applied');
+  const newerDay = addDays(day, 1);
   await page.reload();
   await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Freezer', exact: true }).click();
-  await dialog.getByRole('combobox', { name: 'Batch', exact: true }).selectOption(batchId);
+  await dialog.getByRole('button', { name: 'New freezer batch' }).click();
+  await dialog.getByLabel('Find recipes', { exact: true }).fill(marker);
+  await dialog.getByRole('combobox', { name: 'Recipe', exact: true }).selectOption(recipeId);
+  await dialog.getByLabel('Frozen on', { exact: true }).fill(newerDay);
+  await dialog.getByLabel('Portions', { exact: true }).fill('5');
+  await dialog.getByRole('button', { name: 'Add batch', exact: true }).click();
+  await expect(dialog.getByText('Freezer batch added.')).toBeVisible();
+  const newerBatch = (await readKitchen()).freezer.find((batch) => batch.recipeId === recipeId && batch.frozenDay === newerDay)!.id;
+  await dialog.getByLabel('Find frozen recipes').fill(marker);
+  await expect(dialog.getByText('8 available across 2 batches')).toBeVisible();
+  const planActions = dialog.getByRole('button', { name: new RegExp(`^Plan meal from ${marker} frozen on`) });
+  await expect(planActions).toHaveCount(2);
+  await expect(planActions.first()).toHaveAccessibleName(`Plan meal from ${marker} frozen on ${day}`);
+  await planActions.first().click();
   await expect(dialog.getByText(`Frozen on ${day}. 3 available, 0 reserved or used.`)).toBeVisible();
   await dialog.getByLabel('Meal date', { exact: true }).fill(mealDay);
   await dialog.getByLabel('Portions', { exact: true }).fill('2');
@@ -3636,6 +3650,30 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
   expect((await apply({ type: 'plan-bulk', sourceStart: earlier, targetStart: week, action: 'swap' })).status).toBe('review');
   expect((await readKitchen()).plan.find((entry) => entry.id === frozen.id)?.day).toBe(mealDay);
 
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Freezer', exact: true }).click();
+  await dialog.getByLabel('Find frozen recipes').fill(marker);
+  const adjust = dialog.getByRole('button', { name: `Adjust stock for ${marker} frozen on ${newerDay}`, exact: true });
+  await adjust.click();
+  expect((await apply({ type: 'freezer-adjust', batchId: newerBatch, available: 4 })).status).toBe('applied');
+  await dialog.getByLabel('Available portions').fill('6');
+  await dialog.getByRole('button', { name: 'Update available portions' }).click();
+  await expect(dialog.getByText('Available portions changed. Reopen this batch before adjusting stock.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Back to freezer inventory' }).click();
+  await adjust.click();
+  await expect(dialog.getByLabel('Available portions')).toHaveValue('4');
+  await dialog.getByLabel('Available portions').fill('2');
+  await dialog.getByRole('button', { name: 'Update available portions' }).click();
+  await expect(dialog.getByText('Freezer stock updated.')).toBeVisible();
+  await expect(dialog.getByText('3 available across 2 batches')).toBeVisible();
+  await context.setOffline(true);
+  await expect(dialog.getByText('Reconnect to change freezer stock or schedule a frozen meal.')).toBeVisible();
+  await expect(dialog.getByText('3 available across 2 batches')).toBeVisible();
+  await expect(adjust).toBeDisabled();
+  await context.setOffline(false);
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
   const meal = page.getByRole('button', { name: new RegExp(`^${marker}`) });
   await meal.click();
   const movedDay = addDays(mealDay, 1);

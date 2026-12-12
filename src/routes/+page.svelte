@@ -20,6 +20,7 @@
   import Household from '$lib/components/Household.svelte';
   import ShareContent from '$lib/components/ShareContent.svelte';
   import Staples from '$lib/components/Staples.svelte';
+  import FreezerInventory from '$lib/components/FreezerInventory.svelte';
   import PlanTools from '$lib/components/PlanTools.svelte';
   import Planner from '$lib/components/Planner.svelte';
   import PlanRecipeBatch from '$lib/components/PlanRecipeBatch.svelte';
@@ -47,7 +48,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -151,7 +152,7 @@
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
     'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
     pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV',
-    settings: 'Settings', 'plan-tools': 'Planning tools', 'food-log': 'Food log',
+    settings: 'Settings', 'plan-tools': 'Planning tools', freezer: 'Freezer', 'food-log': 'Food log',
     cook: (cooking.find(({ key }) => key === cookingKey) ?? cooking[0])?.recipe.title ?? 'Cook mode',
     'shared-menu': incomingMenu?.title ?? 'Shared menu'
   })[dialog ?? 'settings']);
@@ -464,7 +465,11 @@
       if (!isOnline) { message = 'Reconnect to make this change.'; return false; }
       if (offlineChange && !canStoreOffline && record.pending.length) { message = 'Sync pending edits before making another change.'; return false; }
       const result = await sendCommand(command, record.view.accountId);
-      if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
+      if (result.status === 'review') {
+        message = result.message ?? 'This edit needs review.';
+        if (change.type === 'freezer-adjust' || change.type === 'freezer-plan') await refresh();
+        return false;
+      }
       if (recoveredBatchId) await discardGroceryBatch(recoveredBatchId);
       await refresh();
       return true;
@@ -994,7 +999,7 @@
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} today={currentDate} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
-        {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
+        {dispatch} open={openRecipe} freezer={() => { message = ''; dialog = 'freezer'; }} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
         groceryBatchDrafts={record?.groceryBatchDrafts ?? []} {discardGroceryBatch} />{/if}
     </main>
@@ -1024,7 +1029,10 @@
         {/key}
       {:else}<p>Recipe versions are unavailable.</p>{/if}
     {:else if dialog === 'plan-tools'}
-      <PlanTools {view} day={focus} {dispatch} {close} {jump} />
+      <PlanTools {view} day={focus} today={currentDate} online={isOnline} disabled={!canShop || busy || syncing} {dispatch} {close} {jump} />
+    {:else if dialog === 'freezer'}
+      <FreezerInventory {view} day={focus} today={currentDate} online={isOnline} disabled={!canShop || busy || syncing} {dispatch}
+        scheduled={(date) => { panel = 'plan'; jump(date); close(); }} />
     {:else if dialog === 'cook'}
       <CookMode recipes={cooking} bind:activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} />
     {:else if dialog === 'food-log'}
