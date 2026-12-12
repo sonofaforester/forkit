@@ -30,3 +30,20 @@ The signed-in **Paste link** pass used build `a117bd0` on December 12, 2026. Twe
 | Good Housekeeping | [Recipe](https://www.goodhousekeeping.com/uk/food/recipes/a535711/perfect-chocolate-chip-cookie/) | 9 ingredient lines and 7 direction steps | 9 ingredient lines and 7 direction steps |
 
 Retest the same URLs after importer changes. [Full release check](TESTING.md#live-url-import-release-check)
+
+## Live response retest
+
+On December 12, 2026, I retried the eight failed URLs through **Paste link** on build `984c159`. Each publisher response stopped the request before recipe parsing, and the form kept all eight pasted links. [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48971944072)
+
+| Publisher | Response |
+| --- | --- |
+| Allrecipes | HTTP 402 |
+| Serious Eats | HTTP 402 |
+| Food Network | HTTP 403 |
+| The Kitchn | HTTP 403 |
+| RecipeTin Eats | HTTP 403 |
+| Food & Wine | HTTP 402 |
+| Southern Living | HTTP 402 |
+| The Pioneer Woman | HTTP 406 |
+
+Build `5f7a2c5` broadened the accepted response formats while keeping the parser limited to HTML and XHTML. The Pioneer Woman returned HTTP 406 again in a signed-in live retest. The form preserved the link and offered the desktop clipper and pasted-text fallback. The direct URL release check still requires successful saves and reopens in a dedicated test workspace. [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48972447065)
