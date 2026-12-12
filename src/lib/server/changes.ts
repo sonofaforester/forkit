@@ -361,7 +361,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       await db.query('delete from fork_it.plan_entries where workspace_id=$1 and id=$2', [ws, change.id]);
       return applied;
     }
-    case 'plan-copy-week': case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
+    case 'plan-copy-entry': case 'plan-copy-week': case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
       return applyPlanTool(db, ws, change);
     case 'food-log-add': {
       const result = await db.query(`insert into fork_it.food_log(workspace_id,user_id,id,local_day,meal_slot,label,nutrients) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [ws, actor, change.id, change.day, change.slot, change.label, change.nutrients]);

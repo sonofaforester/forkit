@@ -313,6 +313,70 @@ test('multiple recipes can be planned offline with separate mealtimes and servin
   await apply({ type: 'list-range', start: snapshot.groceries.start, end: snapshot.groceries.end });
 });
 
+test('a planned meal can be duplicated or used for leftovers even after its recipe is archived', async ({ page, context }, testInfo) => {
+  await signIn(page, 'offline-planner@example.test');
+  const day = weekStart(localDay());
+  const repeatDay = addDays(day, 1);
+  const leftoverDay = addDays(day, 2);
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${day}`)).text);
+  const snapshot = await load();
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const title = `Roasted squash ${marker}`;
+  const ingredient = `squash ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const originalId = crypto.randomUUID();
+  const post = (change: Change) => requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change });
+  const apply = async (change: Change) => expect(JSON.parse((await post(change)).text)).toEqual({ status: 'applied' });
+  await apply({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title, sourceUrl: '', imageUrl: '', description: '', servings: { numerator: 2, denominator: 1 }, yieldText: '', prepMinutes: null, cookMinutes: 20,
+    ingredients: [{ id: crypto.randomUUID(), name: ingredient, original: `1 cup ${ingredient}`, amount: { numerator: 1, denominator: 1 }, unit: 'cup', section: '' }],
+    steps: ['Roast the squash until tender.'], prepNotes: ''
+  } });
+  const revision = (await load()).recipes.find(({ id }) => id === recipeId)!.revisionId;
+  await apply({ type: 'plan-add', kind: 'recipe', id: originalId, recipeId, recipeRevisionId: revision, day, slot: 'Dinner', servings: { numerator: 3, denominator: 1 } });
+  await apply({ type: 'plan-complete', id: originalId, completed: true, expectedVersion: 0 });
+  await apply({ type: 'recipe-archive', id: recipeId, expectedRevision: revision });
+  await apply({ type: 'list-range', start: day, end: leftoverDay });
+  await page.reload();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  const original = page.getByRole('region', { name: displayDay(day, { weekday: 'long', month: 'long', day: 'numeric' }) })
+    .getByRole('button', { name: new RegExp(title) });
+  await expect(original).toBeVisible();
+  await context.setOffline(true);
+  const editor = page.getByRole('dialog');
+  await original.click();
+  await editor.getByRole('button', { name: 'Duplicate', exact: true }).click();
+  await expect(editor.getByLabel('Date', { exact: true })).toHaveValue(repeatDay);
+  await editor.getByRole('button', { name: 'Add copy', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await original.click();
+  await editor.getByRole('button', { name: 'Plan as leftover', exact: true }).click();
+  await editor.getByLabel('Date', { exact: true }).fill(leftoverDay);
+  await editor.getByLabel('Mealtime').selectOption('Lunch');
+  await editor.getByRole('button', { name: 'Add leftover', exact: true }).click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const groceries = page.locator('.grocery-row').filter({ hasText: ingredient });
+  await expect(groceries.locator('.grocery-amount')).toHaveText('3 cup');
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const result = await load();
+  const entries = result.plan.filter((entry) => 'recipeId' in entry && entry.recipeId === recipeId);
+  expect(entries).toHaveLength(3);
+  expect(entries.find(({ id }) => id === originalId)).toMatchObject({ completed: true, day, slot: 'Dinner', version: 1 });
+  expect(entries.find(({ day }) => day === repeatDay)).toMatchObject({ kind: 'recipe', completed: false, revisionId: revision,
+    servings: { numerator: 3, denominator: 1 }, slot: 'Dinner', version: 0 });
+  expect(entries.find(({ day }) => day === leftoverDay)).toMatchObject({ kind: 'leftover', completed: false, revisionId: revision, servings: null, slot: 'Lunch' });
+  expect(groceryRows(result).find(({ name }) => name === ingredient)?.amount).toEqual({ numerator: 144, denominator: 1 });
+  const staleId = crypto.randomUUID();
+  const stale = await post({ type: 'plan-copy-entry', id: staleId, sourceId: originalId, expectedVersion: 0, day, slot: 'Snack', asLeftover: false });
+  expect(JSON.parse(stale.text)).toMatchObject({ status: 'review' });
+  expect((await load()).plan.some(({ id }) => id === staleId)).toBe(false);
+  await apply({ type: 'list-range', start: snapshot.groceries.start, end: snapshot.groceries.end });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

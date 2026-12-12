@@ -24,6 +24,10 @@ Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Deskto
 
 From **Add to plan**, choose **Plan multiple recipes**. Search the library or choose the Queue, then select recipes. Set one date and choose a mealtime for all selected recipes or a separate mealtime for each. Use the original yield or set servings for each recipe. Select **Plan recipes** to save the selection together.
 
+## Repeat a meal or plan leftovers
+
+Open a planned meal and choose **Duplicate** or **Plan as leftover**. Select the destination date and mealtime. The duplicate starts unchecked with the original servings. Leftovers carry the pinned recipe and add no shopping demand. Both actions work offline on cached meals.
+
 ## Move a meal
 
 In the desktop week view, drag an existing meal to a day and mealtime. The destination highlights while dragging. On touch or with a keyboard, open the meal, change its date or mealtime, and save. Ordinary moves sync after reconnecting.

@@ -4,7 +4,7 @@ import type { CopyWeekPreview, MenuPreview, PlanPreviewEntry } from '$lib/domain
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
+type PlanningTool = Extract<Change, { type: 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const copyableEntry = `p.kind <> 'frozen' and not exists (
@@ -45,6 +45,16 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
 
 export async function applyPlanTool(db: Connection, ws: string, change: PlanningTool): Promise<CommandResult> {
   switch (change.type) {
+    case 'plan-copy-entry': {
+      const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
+        select p.workspace_id,$4,$5,$6,case when $7 then 'leftover' else p.kind end,p.title,p.recipe_id,p.revision_id,
+          case when $7 then null else p.servings end,
+          case when p.kind='ingredient' then p.ingredient || jsonb_build_object('id',$4::uuid) else p.ingredient end
+        from fork_it.plan_entries p where p.workspace_id=$1 and p.id=$2 and p.version=$3
+          and (case when $7 then p.kind in ('recipe','frozen') else ${copyableEntry} end)
+        on conflict do nothing`, [ws, change.sourceId, change.expectedVersion, change.id, change.day, change.slot, change.asLeftover]);
+      return result.rowCount ? done : review('The original meal changed or is unavailable. Open it again before copying.');
+    }
     case 'plan-copy-week': {
       if (change.sourceStart === change.targetStart) return review('Choose a different week.');
       if (change.previewFingerprint) {

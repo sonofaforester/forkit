@@ -3,12 +3,13 @@ import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryRows, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
-type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-add-recipes' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
+type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-add-recipes' | 'plan-copy-entry' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
 type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
 type ManualChange = Extract<Change, { type: 'manual-add' | 'manual-edit' | 'manual-state' | 'manual-restore' }>;
 
 function isPlanChange(change: Change): change is PlanChange {
-  return change.type === 'plan-add' || change.type === 'plan-add-recipes' || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
+  return change.type === 'plan-add' || change.type === 'plan-add-recipes' || change.type === 'plan-copy-entry'
+    || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
 }
 
 function isManualChange(change: Change): change is ManualChange {
@@ -19,9 +20,13 @@ export function canPlanOffline(entry: PlanEntry): boolean {
   return entry.kind !== 'frozen' && !(entry.kind === 'note' && entry.thawFor);
 }
 
+export function canCopyPlannedEntry(entry: PlanEntry, asLeftover: boolean): boolean {
+  return asLeftover ? entry.kind === 'recipe' || entry.kind === 'frozen' : canPlanOffline(entry);
+}
+
 export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
   if (isPlanChange(change)) {
-    if (change.type === 'plan-add' || change.type === 'plan-add-recipes') return true;
+    if (change.type === 'plan-add' || change.type === 'plan-add-recipes' || change.type === 'plan-copy-entry') return true;
     const entry = view.plan.find(({ id }) => id === change.id);
     return !!entry && canPlanOffline(entry);
   }
@@ -83,6 +88,15 @@ function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceVie
     const added = !current && addEntry(view, change);
     return added ? { ...view, plan: [...view.plan, added].sort((a, b) => a.day.localeCompare(b.day)) } : view;
   }
+  if (change.type === 'plan-copy-entry') {
+    const source = view.plan.find(({ id }) => id === change.sourceId);
+    if (current || !source || source.version !== change.expectedVersion || !canCopyPlannedEntry(source, change.asLeftover)) return view;
+    const base = { id: change.id, day: change.day, slot: change.slot, title: source.title, version: 0, completed: false };
+    let addition: PlanEntry = { ...source, ...base };
+    if (change.asLeftover && (source.kind === 'recipe' || source.kind === 'frozen')) addition = { ...source, ...base, kind: 'leftover', servings: null };
+    if (source.kind === 'ingredient') addition = { ...base, kind: 'ingredient', ingredient: { ...source.ingredient, id: change.id } };
+    return { ...view, plan: [...view.plan, addition].sort((a, b) => a.day.localeCompare(b.day)) };
+  }
   if (!current || current.version !== change.expectedVersion || !canPlanOffline(current)) return view;
   if (change.type === 'plan-remove') return { ...view, plan: view.plan.filter(({ id }) => id !== change.id) };
   let next: PlanEntry = { ...current, version: current.version + 1 };
@@ -123,8 +137,9 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
   const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
   if (change.type === 'recipe-save') return recipeChange ? [recipeChange.operationId] : [];
   if (isPlanChange(change)) {
+    const relatedId = change.type === 'plan-copy-entry' ? change.sourceId : change.id;
     const previous = pending.findLast(({ change: edit }) => isPlanChange(edit)
-      && (edit.type === 'plan-add-recipes' ? edit.items.some(({ id }) => id === change.id) : edit.id === change.id));
+      && (edit.type === 'plan-add-recipes' ? edit.items.some(({ id }) => id === relatedId) : edit.id === relatedId));
     return [recipeChange, previous].flatMap((command) => command ? [command.operationId] : []);
   }
   if (change.type !== 'grocery-intent') return [];

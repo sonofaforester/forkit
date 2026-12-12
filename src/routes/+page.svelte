@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { ArrowDown, ArrowUp, BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
-  import { applyOffline, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
+  import { applyOffline, canCopyPlannedEntry, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { downloadCsv } from '$lib/client/csv';
@@ -40,7 +40,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -85,6 +85,7 @@
   let scaleText = $state('');
   let allowDuplicate = $state(false);
   let useLatest = $state(false);
+  let copyAsLeftover = $state(false);
   let pasteUrl = $state('');
   let pastedRecipeText = $state('');
   let pasteCandidates: RecipeContent[] = $state([]);
@@ -562,6 +563,26 @@
     dialog = 'edit-plan';
   }
 
+  function openPlanCopy(entry: PlanEntry, asLeftover: boolean) {
+    editEntry = entry;
+    editDay = addDays(entry.day, 1);
+    editSlot = entry.slot;
+    copyAsLeftover = asLeftover;
+    dialog = 'copy-plan-entry';
+    void focusDialogHeading();
+  }
+
+  async function savePlanCopy(event: SubmitEvent) {
+    event.preventDefault();
+    if (!canShop || !editEntry || !canCopyPlannedEntry(editEntry, copyAsLeftover)) return;
+    const day = editDay;
+    if (await dispatch({ type: 'plan-copy-entry', id: crypto.randomUUID(), sourceId: editEntry.id, expectedVersion: editEntry.version,
+      day, slot: editSlot, asLeftover: copyAsLeftover })) {
+      close();
+      jump(day);
+    }
+  }
+
   function openMeal(entry: PlanEntry) {
     panel = 'plan';
     jump(entry.day);
@@ -972,7 +993,7 @@
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', 'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -980,6 +1001,10 @@
             <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>
           {/if}
           <button class="secondary" disabled={busy || syncing || !canSavePlan} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
+          {#if canCopyPlannedEntry(editEntry, false)}<button class="secondary" disabled={busy || syncing || !canShop}
+            onclick={() => { if (editEntry) openPlanCopy(editEntry, false); }}>Duplicate</button>{/if}
+          {#if canCopyPlannedEntry(editEntry, true)}<button class="secondary" disabled={busy || syncing || !canShop}
+            onclick={() => { if (editEntry) openPlanCopy(editEntry, true); }}>Plan as leftover</button>{/if}
         </div>{/if}
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
           <p>This reminder moves with the scheduled freezer meal.</p>
@@ -1013,6 +1038,16 @@
           <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !canSavePlan} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !canSavePlan}>Save</button></div>
         </form>
         {/if}
+      {:else if dialog === 'copy-plan-entry' && editEntry}
+        <form class="stack" onsubmit={savePlanCopy}>
+          <p>{editEntry.title}</p>
+          {#if copyAsLeftover}<p>Leftovers add no ingredients to the grocery list.</p>{/if}
+          <div class="form-grid"><label>Date<input type="date" bind:value={editDay} required /></label><label>Mealtime<select bind:value={editSlot}>{#each view.mealSlots ?? slots as slot}<option>{slot}</option>{/each}</select></label></div>
+          <div class="dialog-actions">
+            <button class="primary" disabled={!canShop || busy || syncing}>{copyAsLeftover ? 'Add leftover' : 'Add copy'}</button>
+            <button class="quiet" type="button" disabled={busy || syncing} onclick={() => { if (editEntry) updatePlan(editEntry); void focusDialogHeading(); }}>Back to meal</button>
+          </div>
+        </form>
       {:else if dialog === 'paste'}
         {#if pendingDraft}
           {@const existing = view.recipes.find((recipe) => recipe.sourceUrl === pendingDraft?.sourceUrl)}
