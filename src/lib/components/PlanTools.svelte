@@ -1,9 +1,11 @@
 <script lang="ts">
   import { CalendarPlus, Snowflake, X } from '@lucide/svelte';
+  import { tick } from 'svelte';
   import ShareContent from './ShareContent.svelte';
+  import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
-  import { addDays, weekStart } from '$lib/domain/dates';
-  import { slots, type MealSlot, type WorkspaceView } from '$lib/domain/model';
+  import { addDays, displayDay, weekStart } from '$lib/domain/dates';
+  import { slots, type MealSlot, type MenuPreview, type WorkspaceView } from '$lib/domain/model';
 
   let { view, day, dispatch, close, jump }: { view: WorkspaceView; day: string; dispatch: (change: Change) => Promise<boolean>; close: () => void; jump: (day: string) => void } = $props();
   const initial = () => day;
@@ -19,7 +21,38 @@
   let newSlot = $state('');
   let adjustBatch = $state('');
   let adjusted: number | undefined = $state(undefined);
+  let preview: MenuPreview | undefined = $state();
+  let previewHeading: HTMLHeadingElement | undefined = $state();
+  let previewButton: HTMLButtonElement | undefined;
+  let loadingPreview = $state(false);
+  let applyingMenu = $state(false);
+  let previewIssue = $state('');
   const start = $derived(weekStart(day));
+
+  async function previewMenu(id: string, button: HTMLButtonElement) {
+    const date = target;
+    preview = undefined;
+    previewIssue = '';
+    previewButton = button;
+    loadingPreview = true;
+    try {
+      const params = new URLSearchParams({ workspace: view.workspaceId, menu: id, start: date });
+      const result = await api<MenuPreview>(`/api/menu-preview?${params}`);
+      if (target === date && tool === 'menus') { preview = result; await tick(); previewHeading?.focus(); }
+    } catch (cause) {
+      if (target === date) previewIssue = cause instanceof Error ? cause.message : 'The menu preview could not be loaded.';
+    } finally { loadingPreview = false; }
+  }
+
+  async function applyMenu() {
+    if (!preview?.additions.length || preview.start !== target || applyingMenu) return;
+    const { id, start, fingerprint } = preview;
+    applyingMenu = true;
+    try {
+      if (await dispatch({ type: 'menu-apply', id, start, previewFingerprint: fingerprint })) { jump(start); close(); }
+      else { preview = undefined; previewButton?.focus(); }
+    } finally { applyingMenu = false; }
+  }
 </script>
 
 <div class="dialog-heading"><h2>Planning tools</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
@@ -28,8 +61,26 @@
 {#if tool === 'menus'}
   <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start })) menuName = ''; }}><label>Save this week as a menu<input bind:value={menuName} placeholder="Weeknight favorites" required maxlength="250" /></label><button class="primary">Save menu</button></form>
   <h3>Saved menus</h3>
-  {#if view.menus.length}<label>Apply to starting date<input type="date" bind:value={target} required /></label>{:else}<p>Save a week to use it again.</p>{/if}
-  {#each view.menus as menu (menu.id)}<div class="controls"><strong>{menu.name}</strong><small>{menu.entries} entries</small><button class="secondary small" disabled={!target || !menu.entries} onclick={async () => { if (await dispatch({ type: 'menu-apply', id: menu.id, start: target })) { jump(target); close(); } }}>Apply</button><button class="quiet" onclick={() => dispatch({ type: 'menu-remove', id: menu.id })}>Remove</button>{#if menu.entries}<ShareContent workspace={view.workspaceId} kind="menu" id={menu.id} />{/if}</div>{/each}
+  {#if view.menus.length}<label>Apply to starting date<input type="date" bind:value={target} required oninput={() => { preview = undefined; previewIssue = ''; }} /></label>{:else}<p>Save a week to use it again.</p>{/if}
+  {#each view.menus as menu (menu.id)}<div class="controls"><strong>{menu.name}</strong><small>{menu.entries} entries</small><button class="secondary small" aria-label={`Preview ${menu.name}`} disabled={!target || !menu.entries || loadingPreview || applyingMenu} onclick={(event) => previewMenu(menu.id, event.currentTarget)}>Preview</button><button class="quiet" onclick={() => dispatch({ type: 'menu-remove', id: menu.id })}>Remove</button>{#if menu.entries}<ShareContent workspace={view.workspaceId} kind="menu" id={menu.id} />{/if}</div>{/each}
+  {#if loadingPreview}<p role="status">Loading menu preview…</p>{/if}
+  {#if previewIssue}<p class="notice" role="alert">{previewIssue}</p>{/if}
+  {#if preview && preview.start === target}
+    <section class="recipe-filters stack" aria-labelledby="menu-preview-title">
+      <h3 id="menu-preview-title" tabindex="-1" bind:this={previewHeading}>Preview {preview.name}</h3>
+      <p>{displayDay(preview.start, { dateStyle: 'medium' })} to {displayDay(addDays(preview.start, 6), { dateStyle: 'medium' })}</p>
+      {#if preview.additions.length}
+        <h4>Menu entries to add</h4>
+        <ul>{#each preview.additions as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · {entry.slot} · {entry.title}</li>{/each}</ul>
+        {#if preview.overlaps.length}
+          <h4>Already in these meal slots</h4>
+          <ul>{#each preview.overlaps as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · {entry.slot} · {entry.title}</li>{/each}</ul>
+          <p>Menu entries will be added alongside the existing plan.</p>
+        {:else}<p>No existing entries in these meal slots.</p>{/if}
+      {:else}<p>This menu has no entries to apply.</p>{/if}
+      <div class="controls"><button class="primary" disabled={applyingMenu || !preview.additions.length} onclick={applyMenu}>Apply menu</button><button class="quiet" disabled={applyingMenu} onclick={() => { preview = undefined; previewButton?.focus(); }}>Cancel preview</button></div>
+    </section>
+  {/if}
 {:else if tool === 'freezer'}
   <form class="stack" onsubmit={async (event) => {
     event.preventDefault(); if (!portions) return;

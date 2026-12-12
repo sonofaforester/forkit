@@ -1,11 +1,28 @@
 import type { Change, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
+import type { MenuPreview, MenuPreviewEntry } from '$lib/domain/model';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
 type PlanningTool = Extract<Change, { type: 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
+
+export async function loadMenuPreview(db: Connection, ws: string, id: string, start: string): Promise<MenuPreview | null> {
+  const { rows: [menu] } = await db.query<{ name: string }>('select name from fork_it.menus where workspace_id=$1 and id=$2', [ws, id]);
+  if (!menu) return null;
+  const { rows: additions } = await db.query<MenuPreviewEntry>(`select id,($3::date + day_offset)::text as day,slot,title
+    from fork_it.menu_entries where workspace_id=$1 and menu_id=$2 order by day_offset,display_order`, [ws, id, start]);
+  const { rows: occupied } = await db.query<MenuPreviewEntry & { version: number }>(`select p.id,p.local_day::text as day,p.slot,p.title,p.version
+    from fork_it.plan_entries p where p.workspace_id=$1 and exists (
+      select 1 from fork_it.menu_entries m where (m.workspace_id,m.menu_id)=($1,$2)
+        and p.local_day=$3::date + m.day_offset and p.slot=m.slot
+    ) order by p.local_day,p.display_order`, [ws, id, start]);
+  const bytes = new TextEncoder().encode(JSON.stringify([id, start, additions, occupied]));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const fingerprint = Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  return { id, name: menu.name, start, additions, overlaps: occupied.map(({ version, ...entry }) => entry), fingerprint };
+}
 
 export async function applyPlanTool(db: Connection, ws: string, change: PlanningTool): Promise<CommandResult> {
   switch (change.type) {
@@ -39,6 +56,10 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return done;
     }
     case 'menu-apply': {
+      if (change.previewFingerprint) {
+        const preview = await loadMenuPreview(db, ws, change.id, change.start);
+        if (preview?.fingerprint !== change.previewFingerprint) return review('The menu or destination changed. Preview it again before applying.');
+      }
       const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select workspace_id,gen_random_uuid(),$3::date+day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient
         from fork_it.menu_entries where workspace_id=$1 and menu_id=$2 order by display_order`, [ws, change.id, change.start]);

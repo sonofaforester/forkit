@@ -44,7 +44,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
     z.object({ type: z.literal('plan-bulk'), sourceStart: day, targetStart: day, action: z.enum(['move', 'swap']) }),
     z.object({ type: z.literal('menu-save'), id, name, start: day }),
-    z.object({ type: z.literal('menu-apply'), id, start: day }),
+    z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
     z.object({ type: z.literal('menu-remove'), id }),
     z.object({ type: z.literal('freezer-prep'), id, recipeId: id, day, slot, portions: z.number().int().min(1).max(1000), addPrepMeal: z.boolean() }),
     z.object({ type: z.literal('freezer-plan'), id, batchId: id, day, slot, portions: z.number().int().min(1).max(1000) }),
