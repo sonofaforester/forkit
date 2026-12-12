@@ -1,12 +1,22 @@
 <script lang="ts">
-  import { Check, ChevronDown, ListPlus, Plus, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { Check, ChevronDown, ListPlus, Plus, Printer, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { api } from '$lib/client/requests';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryRows, type ManualItem, type WorkspaceView } from '$lib/domain/model';
+  import { formatQuantity } from '$lib/domain/quantities';
 
-  let { view, dispatch, editRange, manage, online }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean } = $props();
+  let { view, dispatch, editRange, manage, online, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; deliveryAvailable: boolean } = $props();
   let itemText = $state('');
   let expanded = $state<string[]>([]);
+  let shareStatus = $state('');
+  let deliveryUrl = $state('');
+  let deliveryBusy = $state(false);
+  let lastRemoved: ManualItem | undefined = $state(undefined);
+  let editItem: ManualItem | undefined = $state(undefined);
+  let editText = $state('');
+  let editStore = $state('');
+  let editAisle = $state('');
   const list = $derived(view.groceries);
   const generated = $derived(groceryRows(view));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
@@ -18,8 +28,15 @@
       intent: { action, version: state.version, sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, amount: row.amount } });
   }
 
-  function manualAction(row: ManualItem, status: 'needed' | 'checked' | 'skipped' | 'removed') {
-    return dispatch({ type: 'manual-state', listId: list.id, id: row.id, expectedVersion: row.version, status });
+  async function manualAction(row: ManualItem, status: 'needed' | 'checked' | 'skipped' | 'removed') {
+    if (await dispatch({ type: 'manual-state', listId: list.id, id: row.id, expectedVersion: row.version, status }) && status === 'removed') lastRemoved = row;
+  }
+
+  function edit(row: ManualItem) {
+    editItem = row;
+    editText = [row.amount ? formatQuantity(row.amount) : '', row.unit, row.name].filter(Boolean).join(' ');
+    editStore = row.storeId;
+    editAisle = row.aisle;
   }
 
   async function add(event: SubmitEvent) {
@@ -27,11 +44,44 @@
     if (!itemText.trim()) return;
     if (await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: itemText.trim(), storeId: '', aisle: '' })) itemText = '';
   }
+
+  async function shareList() {
+    const lines = ['Fork It — Groceries', `${list.start} to ${list.end}`];
+    for (const store of stores) {
+      const rows = generated.flatMap((row) => {
+        if (row.storeId !== store.id) return [];
+        const state = groceryStatus(row, list.generatedState[row.key]);
+        return state.status === 'needed' || state.status === 'partial' ? [`- ${[displayGroceryAmount(state.remaining, row.unit), row.name].filter(Boolean).join(' ')}`] : [];
+      });
+      rows.push(...list.manual.filter((row) => row.storeId === store.id && row.status === 'needed').map((row) => `- ${[displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' ')}`));
+      if (rows.length) lines.push('', store.name, ...rows);
+    }
+    try {
+      if (navigator.share) await navigator.share({ title: 'Fork It groceries', text: lines.join('\n') });
+      else { await navigator.clipboard.writeText(lines.join('\n')); shareStatus = 'Shopping list copied.'; }
+    } catch (cause) {
+      if (!(cause instanceof DOMException) || cause.name !== 'AbortError') shareStatus = 'Sharing is unavailable in this browser. Use Print to save a copy.';
+    }
+  }
+
+  async function delivery() {
+    deliveryBusy = true;
+    deliveryUrl = '';
+    try { deliveryUrl = (await api<{ url: string }>('/api/grocery-delivery', 'POST', { workspace: view.workspaceId, revision: list.revision })).url; }
+    catch (cause) { shareStatus = cause instanceof Error ? cause.message : 'The delivery link could not be created.'; }
+    finally { deliveryBusy = false; }
+  }
 </script>
 
 <header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" disabled={!online} onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
 <section class="grocery-controls"><div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span></div><button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button></section>
+<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" onclick={() => window.print()}><Printer size={16} /> Print</button>{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
+{#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required /><button class="primary" type="submit"><Plus size={18} /> Add item</button></form>
+{#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
+{#if editItem}<form class="recipe-filters stack" onsubmit={async (event) => { event.preventDefault(); if (editItem && await dispatch({ type: 'manual-edit', listId: list.id, id: editItem.id, expectedVersion: editItem.version, input: editText, storeId: editStore, aisle: editAisle })) editItem = undefined; }}>
+  <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!online}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
+</form>{/if}
 
 {#if !generated.length && !list.manual.length}
   <div class="empty"><ShoppingBasket size={32} /><h2>Nothing on the list yet</h2><p>Add an item above or plan a meal in this date range.</p></div>
@@ -61,7 +111,7 @@
           {#each manualHere as row (row.id)}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
               <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} onclick={() => manualAction(row, row.status === 'checked' ? 'needed' : 'checked')}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
-              <div class="grocery-detail"><strong>{row.name}</strong><small>Added item</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit)}</span><button class="quiet" onclick={() => manualAction(row, 'removed')}>Remove</button>
+              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online} onclick={() => edit(row)}>Edit</button><button class="quiet" onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
             </div>
           {/each}
         {/each}

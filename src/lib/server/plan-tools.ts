@@ -3,7 +3,7 @@ import { addDays } from '$lib/domain/dates';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' }>;
+type PlanningTool = Extract<Change, { type: 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 
@@ -43,13 +43,14 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return result.rowCount ? done : review('This menu is empty or no longer available.');
     }
     case 'menu-remove': {
+      await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='menu'`, [ws, change.id]);
       await db.query('delete from fork_it.menus where workspace_id=$1 and id=$2', [ws, change.id]);
       return done;
     }
     case 'freezer-prep': {
       const { rows: [recipe] } = await db.query<{ revision: string; title: string; servings: unknown }>(`select r.current_revision_id as revision,v.content->>'title' as title,v.content->'servings' as servings
         from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(r.workspace_id,r.id,r.current_revision_id)
-        where r.workspace_id=$1 and r.id=$2 and archived_at is null`, [ws, change.recipeId]);
+        where r.workspace_id=$1 and r.id=$2 and archived_at is null and r.private_to is null`, [ws, change.recipeId]);
       if (!recipe) return review('Choose an available recipe for this batch.');
       if (change.addPrepMeal && !recipe.servings) return review('Set the recipe yield before creating a scaled prep meal.');
       const result = await db.query(`insert into fork_it.freezer_batches(workspace_id,id,recipe_id,revision_id,frozen_day,portions) values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [ws, change.id, change.recipeId, recipe.revision, change.day, change.portions]);
@@ -70,6 +71,17 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       if (!result.rowCount) return review('This freezer meal already exists.');
       await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title) values($1,$2,$3,'Dinner','note',$4)`, [ws, noteId, addDays(change.day, -1), `Thaw ${batch.title}`]);
       await db.query('insert into fork_it.freezer_reservations(workspace_id,batch_id,entry_id,thaw_note_id,portions) values($1,$2,$3,$4,$5)', [ws, change.batchId, change.id, noteId, change.portions]);
+      return done;
+    }
+    case 'freezer-adjust': {
+      const { rows: [batch] } = await db.query<{ reserved: number }>(`select coalesce((select sum(r.portions) from fork_it.freezer_reservations r
+          where (r.workspace_id,r.batch_id)=(b.workspace_id,b.id)),0)::int as reserved
+        from fork_it.freezer_batches b where b.workspace_id=$1 and b.id=$2 for update of b`, [ws, change.batchId]);
+      if (!batch) return review('This freezer batch is unavailable.');
+      const total = batch.reserved + change.available;
+      if (total > 10_000) return review('This adjustment exceeds the maximum batch size.');
+      if (!total) await db.query('delete from fork_it.freezer_batches where workspace_id=$1 and id=$2', [ws, change.batchId]);
+      else await db.query('update fork_it.freezer_batches set portions=$3 where workspace_id=$1 and id=$2', [ws, change.batchId, total]);
       return done;
     }
   }

@@ -1,9 +1,10 @@
 import { parseIngredient, type Ingredient } from './ingredients.ts';
 import { projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, multiply, type Quantity } from './quantities.ts';
+import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
-export type MealSlot = (typeof slots)[number];
+export type MealSlot = string;
 
 export type RecipeContent = {
   title: string;
@@ -17,6 +18,7 @@ export type RecipeContent = {
   ingredients: Ingredient[];
   steps: string[];
   prepNotes: string;
+  nutrition?: RecipeNutrition | null;
 };
 
 export type Recipe = RecipeContent & {
@@ -25,6 +27,9 @@ export type Recipe = RecipeContent & {
   labels: string[];
   queued: boolean;
   personalNotes: string;
+  rating?: number | null;
+  lastPlanned?: string | null;
+  onlyMe?: boolean;
 };
 
 type PlanBase = { id: string; day: string; slot: MealSlot; title: string; version: number; completed?: boolean };
@@ -50,6 +55,10 @@ export type Store = { id: string; name: string; aisles: string[] };
 export type Preference = { ingredientId: string; storeId: string; aisle: string };
 export type Menu = { id: string; name: string; entries: number };
 export type FreezerBatch = { id: string; recipeId: string; revisionId: string; name: string; frozenDay: string; total: number; available: number };
+export type Kitchen = { id: string; name: string; role: 'owner' | 'member' };
+export type KitchenMember = { id: string; label: string; role: 'owner' | 'member' };
+export type RecipeFilters = { query: string; label: string; queued: boolean; includes: string; excludes: string; minimumRating: number; neverPlanned: boolean };
+export type SavedSearch = { id: string; name: string; filters: RecipeFilters };
 
 export type GroceryList = {
   id: string;
@@ -73,6 +82,12 @@ export type WorkspaceView = {
   preferences: Preference[];
   menus: Menu[];
   freezer: FreezerBatch[];
+  foodLog: FoodLogEntry[];
+  nutritionGoals: Nutrients | null;
+  kitchens: Kitchen[];
+  members: KitchenMember[];
+  savedSearches: SavedSearch[];
+  mealSlots: MealSlot[];
 };
 
 export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = []): Contribution[] {

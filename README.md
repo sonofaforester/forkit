@@ -8,6 +8,10 @@ Fork It is a recipe book, meal planner, and grocery list with an installable iPh
 
 Install dependencies with `npm ci`. Put local Worker settings in `.dev.vars` using [.env.example](.env.example) as a reference. Use a local Supabase project or another authorized test project. Apply the SQL files in `supabase/migrations` in order before signing in.
 
+Use Node 24.22 or newer within the Node 24 release line for the Cloudflare deployment tools. The app supports recipe link, CSV, text, and photo capture, a shared meal calendar, saved menus, freezer batches, cook mode, and a nutrition log. Recipe capture from a public social link depends on the page providing readable recipe text. You can paste the caption when the site prevents link import.
+
+Recipe photo uploads are compressed on-device and kept in Supabase PostgreSQL with kitchen membership checks. Limit the kitchen to 150 uploads of at most 256 KiB each to keep photo usage predictable on the free plan.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Run the development app |
@@ -21,6 +25,10 @@ The browser suite targets a disposable PostgreSQL database named `fork_it_test` 
 ## Deployment
 
 GitHub Actions builds and checks the app before applying Supabase migrations, binding the Worker to PostgreSQL through Hyperdrive, and deploying. Configure `FORKITSUPABASEPASSWORD` and the account-scoped `CLOUDFLARE_API_TOKEN` as GitHub Actions secrets. The Cloudflare token needs Workers Scripts Edit and Hyperdrive Edit. The workflow targets only the Fork It project. [Deployment workflow](.github/workflows/fork-it.yml) · [Architecture](ARCHITECTURE.md)
+
+Once the Worker URL exists, use it as the Site URL in Supabase Auth and allow its `/auth/confirm` callback. Test real account confirmation before inviting users. If the project's email provider limits recipients, configure an authorized free email provider or enroll test accounts through the Supabase dashboard. [Supabase redirect URLs](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase email provider](https://supabase.com/docs/guides/auth/auth-smtp)
+
+Instacart delivery links are optional. An approved `INSTACART_API_KEY` Worker secret turns the handoff on. Fork It sends the unchecked grocery items when requested and gives the shopper a link to review. Ordering takes place in Instacart. [Instacart Developer Platform](https://docs.instacart.com/developer_platform_api/get_started/api-keys)
 
 To install the deployed PWA on iPhone, open the app in Safari and choose **Share → Add to Home Screen**. Sign in from the installed app and load a grocery list while online before using it offline. [Apple's installation guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)
 

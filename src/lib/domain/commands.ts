@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { slots } from './model';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -8,27 +7,36 @@ const day = z.iso.date();
 const version = z.number().int().nonnegative().max(2_147_483_646);
 const amount = z.object({ numerator: z.number().int().min(1).max(100_000_000), denominator: z.number().int().min(1).max(1_000_000) });
 const densitySafeAmount = z.object({ numerator: z.number().int().positive(), denominator: z.number().int().positive() });
-const slot = z.enum(slots);
+const slot = z.string().trim().min(1).max(40);
 const store = z.union([id, z.literal('')]);
 const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
+const recipeImage = z.union([webUrl, z.string().regex(/^\/api\/recipe-photo\?workspace=[a-f0-9-]{36}&id=[a-f0-9-]{36}$/i)]);
 const ingredient = z.object({ id, original: name, name, section: z.string().max(250), amount: amount.nullable(), unit: z.string().max(60) });
+const nutrients = z.object({ calories: z.number().nonnegative().max(100_000), protein: z.number().nonnegative().max(10_000), carbs: z.number().nonnegative().max(10_000), fat: z.number().nonnegative().max(10_000) });
 
 export const recipeContent = z.object({
-  title: name, description: text, sourceUrl: webUrl, imageUrl: webUrl,
+  title: name, description: text, sourceUrl: webUrl, imageUrl: recipeImage,
   servings: amount.nullable(), yieldText: z.string().max(250),
   prepMinutes: z.number().int().nonnegative().max(10_080).nullable(),
   cookMinutes: z.number().int().nonnegative().max(10_080).nullable(),
-  ingredients: z.array(ingredient).max(250), steps: z.array(text).max(200), prepNotes: text
+  ingredients: z.array(ingredient).max(250), steps: z.array(text).max(200), prepNotes: text,
+  nutrition: nutrients.extend({ source: name }).nullable().optional()
 });
 
 export const commandSchema = z.object({
   operationId: id,
+  workspaceId: id.optional(),
   change: z.discriminatedUnion('type', [
     z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: z.array(name).max(30), personalNotes: text }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
+    z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),
+    z.object({ type: z.literal('recipe-privacy'), id, onlyMe: z.boolean() }),
+    z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean() }) }),
+    z.object({ type: z.literal('search-remove'), id }),
+    z.object({ type: z.literal('meal-slot-add'), name: slot }),
     z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
-    z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), useLatestRecipe: z.boolean().optional() }),
+    z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
     z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
@@ -38,10 +46,16 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('menu-remove'), id }),
     z.object({ type: z.literal('freezer-prep'), id, recipeId: id, day, slot, portions: z.number().int().min(1).max(1000), addPrepMeal: z.boolean() }),
     z.object({ type: z.literal('freezer-plan'), id, batchId: id, day, slot, portions: z.number().int().min(1).max(1000) }),
+    z.object({ type: z.literal('freezer-adjust'), batchId: id, available: z.number().int().min(0).max(1000) }),
+    z.object({ type: z.literal('food-log-add'), id, day, slot, label: name, nutrients }),
+    z.object({ type: z.literal('food-log-remove'), id }),
+    z.object({ type: z.literal('nutrition-goals'), nutrients }),
     z.object({ type: z.literal('list-range'), start: day, end: day }),
     z.object({ type: z.literal('grocery-intent'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), intent: z.object({ action: z.enum(['check', 'uncheck', 'skip']), version, sourceSignature: z.string().max(32_000), demandSignature: z.string().max(64_000), amount: densitySafeAmount.nullable() }) }),
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
+    z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name, storeId: store, aisle: z.string().max(100) }),
+    z.object({ type: z.literal('manual-restore'), listId: id, id, expectedVersion: version }),
     z.object({ type: z.literal('staple-add'), id, name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('staple-remove'), id }),
     z.object({ type: z.literal('store-save'), id, name, aisles: z.array(z.string().trim().min(1).max(100)).max(40) }),

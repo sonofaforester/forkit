@@ -121,3 +121,13 @@ export function displayGroceryAmount(amount: Quantity | null, unit: string): str
   }
   return `${formatQuantity(amount)}${unit ? ` ${unit}` : ''}`;
 }
+
+export function displayRecipeAmount(amount: Quantity, rawUnit: string, metric: boolean): string {
+  const unit = normalizeUnit(rawUnit);
+  if (!metric) return `${formatQuantity(amount)}${rawUnit ? ` ${rawUnit}` : ''}`;
+  const definition = units[unit];
+  if (!definition) return `${formatQuantity(amount)}${rawUnit ? ` ${rawUnit}` : ''}`;
+  const canonical = multiply(amount, definition.factor);
+  if (definition.family === 'us-volume') return `${formatQuantity(multiply(canonical, quantity(157_725_491, 32_000_000)))} ml`;
+  return `${formatQuantity(canonical)} ${definition.canonical}`;
+}

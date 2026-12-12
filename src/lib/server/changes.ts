@@ -2,7 +2,7 @@ import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, normalizeIngredient, projectGroceries, unchecked, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { listContributions, manualItem, type ManualItem, type RecipeContent } from '$lib/domain/model';
+import { listContributions, manualItem, slots, type ManualItem, type RecipeContent } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
 import { groceryList, loadPlan, loadPreferences, type ListRecord } from './workspace';
@@ -11,10 +11,10 @@ const applied: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const changed = review('This item changed on another device. Reload it and try again.');
 
-async function currentRecipe(db: Connection, ws: string, id: string) {
+async function currentRecipe(db: Connection, ws: string, id: string, privateActor?: string) {
   const { rows: [recipe] } = await db.query<{ id: string; content: RecipeContent }>(`select v.id, v.content
     from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, r.current_revision_id)
-    where r.workspace_id = $1 and r.id = $2 and r.archived_at is null`, [ws, id]);
+    where r.workspace_id = $1 and r.id = $2 and r.archived_at is null and (r.private_to is null or r.private_to=$3)`, [ws, id, privateActor ?? null]);
   return recipe;
 }
 
@@ -25,12 +25,16 @@ async function validDestination(db: Connection, ws: string, store: string, aisle
 }
 
 async function applyChange(db: Connection, ws: string, actor: string, list: ListRecord, change: Change): Promise<CommandResult> {
+  if ('slot' in change && !slots.some((slot) => slot === change.slot)) {
+    const { rowCount } = await db.query('select 1 from fork_it.custom_meal_slots where workspace_id=$1 and name=$2', [ws, change.slot]);
+    if (!rowCount) return review('Choose an available mealtime.');
+  }
   switch (change.type) {
     case 'recipe-save': {
-      const existing = await currentRecipe(db, ws, change.id);
+      const existing = await currentRecipe(db, ws, change.id, actor);
       if ((existing?.id ?? null) !== change.expectedRevision) return changed;
       if (!existing) {
-        const result = await db.query(`insert into fork_it.recipes(workspace_id, id) values ($1, $2) on conflict do nothing`, [ws, change.id]);
+        const result = await db.query(`insert into fork_it.recipes(workspace_id, id, created_by) values ($1, $2, $3) on conflict do nothing`, [ws, change.id, actor]);
         if (!result.rowCount) return changed;
       }
       const revision = crypto.randomUUID();
@@ -41,14 +45,50 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'recipe-archive': {
-      const result = await db.query('update fork_it.recipes set archived_at = now() where workspace_id = $1 and id = $2 and current_revision_id = $3 and archived_at is null', [ws, change.id, change.expectedRevision]);
+      const result = await db.query('update fork_it.recipes set archived_at = now() where workspace_id = $1 and id = $2 and current_revision_id = $3 and archived_at is null and (private_to is null or private_to=$4)', [ws, change.id, change.expectedRevision, actor]);
+      if (result.rowCount) await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
       return result.rowCount ? applied : changed;
     }
     case 'recipe-queue': {
       const result = await db.query(`insert into fork_it.recipe_user_details(workspace_id, recipe_id, user_id, queued)
-        select $1, id, $3, $4 from fork_it.recipes where workspace_id = $1 and id = $2 and archived_at is null
+        select $1, id, $3, $4 from fork_it.recipes where workspace_id = $1 and id = $2 and archived_at is null and (private_to is null or private_to=$3)
         on conflict (workspace_id, recipe_id, user_id) do update set queued = excluded.queued`, [ws, change.id, actor, change.queued]);
       return result.rowCount ? applied : changed;
+    }
+    case 'recipe-rate': {
+      const result = await db.query(`insert into fork_it.recipe_user_details(workspace_id,recipe_id,user_id,rating)
+        select $1,id,$3,$4 from fork_it.recipes where workspace_id=$1 and id=$2 and archived_at is null and (private_to is null or private_to=$3)
+        on conflict (workspace_id,recipe_id,user_id) do update set rating=excluded.rating`, [ws, change.id, actor, change.rating]);
+      return result.rowCount ? applied : changed;
+    }
+    case 'recipe-privacy': {
+      const { rows: [owned] } = await db.query(`select 1 from fork_it.recipes r join fork_it.workspaces w on w.id=r.workspace_id
+        where r.workspace_id=$1 and r.id=$2 and r.archived_at is null and coalesce(r.created_by,w.owner_id)=$3`, [ws, change.id, actor]);
+      if (!owned) return review('Only the recipe creator can change its visibility.');
+      if (change.onlyMe) {
+        const { rows: [inUse] } = await db.query(`select exists(select 1 from fork_it.plan_entries where workspace_id=$1 and recipe_id=$2)
+          or exists(select 1 from fork_it.menu_entries where workspace_id=$1 and recipe_id=$2)
+          or exists(select 1 from fork_it.freezer_batches where workspace_id=$1 and recipe_id=$2) as shared`, [ws, change.id]);
+        if (inUse?.shared) return review('This recipe is used by a meal, menu, or freezer batch. Duplicate it to keep a private version.');
+        await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
+      }
+      await db.query('update fork_it.recipes set created_by=coalesce(created_by,$3), private_to=$4 where workspace_id=$1 and id=$2', [ws, change.id, actor, change.onlyMe ? actor : null]);
+      return applied;
+    }
+    case 'search-save': {
+      await db.query('insert into fork_it.recipe_searches(workspace_id,user_id,id,name,filters) values($1,$2,$3,$4,$5) on conflict do nothing', [ws, actor, change.id, change.name, change.filters]);
+      return applied;
+    }
+    case 'search-remove': {
+      await db.query('delete from fork_it.recipe_searches where workspace_id=$1 and user_id=$2 and id=$3', [ws, actor, change.id]);
+      return applied;
+    }
+    case 'meal-slot-add': {
+      if (slots.some((slot) => slot.toLowerCase() === change.name.toLowerCase())) return review('That mealtime is already available.');
+      const { rows: [existing] } = await db.query('select 1 from fork_it.custom_meal_slots where workspace_id=$1 and lower(name)=lower($2)', [ws, change.name]);
+      if (existing) return review('That mealtime is already available.');
+      await db.query('insert into fork_it.custom_meal_slots(workspace_id,name) values($1,$2)', [ws, change.name]);
+      return applied;
     }
     case 'plan-add': {
       const recipe = change.recipeId && (change.kind === 'recipe' || change.kind === 'leftover') ? await currentRecipe(db, ws, change.recipeId) : null;
@@ -74,7 +114,9 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (change.useLatestRecipe && !latest) return review('The original recipe is unavailable.');
       const servings = entry.kind === 'recipe' ? (change.servings === undefined ? entry.servings : change.servings) : entry.kind === 'frozen' ? entry.servings : null;
       if (entry.kind === 'recipe' && servings && !(latest?.content ?? entry.content)?.servings) return review('Save the original servings on the recipe before scaling this meal.');
-      await db.query(`update fork_it.plan_entries set local_day=$3,slot=$4,servings=$5,revision_id=$6,title=$7,version=version+1 where workspace_id=$1 and id=$2`, [ws, change.id, change.day, change.slot, servings, latest?.id ?? entry.revision_id, latest?.content.title ?? entry.title]);
+      const title = entry.kind === 'note' || entry.kind === 'ingredient' ? change.title ?? entry.title : latest?.content.title ?? entry.title;
+      const ingredient = entry.kind === 'ingredient' ? parseIngredient(title, '', change.id) : null;
+      await db.query(`update fork_it.plan_entries set local_day=$3,slot=$4,servings=$5,revision_id=$6,title=$7,ingredient=$8,version=version+1 where workspace_id=$1 and id=$2`, [ws, change.id, change.day, change.slot, servings, latest?.id ?? entry.revision_id, title, ingredient]);
       if (entry.kind === 'frozen') await moveReminder(db, ws, change.id, change.day);
       return applied;
     }
@@ -97,8 +139,21 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
           and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))`, [ws, change.sourceStart, change.targetStart]);
       return applied;
     }
-    case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan':
+    case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
       return applyPlanTool(db, ws, change);
+    case 'food-log-add': {
+      const result = await db.query(`insert into fork_it.food_log(workspace_id,user_id,id,local_day,meal_slot,label,nutrients) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [ws, actor, change.id, change.day, change.slot, change.label, change.nutrients]);
+      return result.rowCount ? applied : changed;
+    }
+    case 'food-log-remove': {
+      await db.query('delete from fork_it.food_log where workspace_id=$1 and user_id=$2 and id=$3', [ws, actor, change.id]);
+      return applied;
+    }
+    case 'nutrition-goals': {
+      await db.query(`insert into fork_it.nutrition_goals(workspace_id,user_id,nutrients) values($1,$2,$3)
+        on conflict (workspace_id,user_id) do update set nutrients=excluded.nutrients`, [ws, actor, change.nutrients]);
+      return applied;
+    }
     case 'list-range': {
       if (change.end < change.start || change.end > addDays(change.start, 90)) return review('Choose a grocery range of 91 days or fewer.');
       if (change.start !== list.start || change.end !== list.end) {
@@ -129,8 +184,24 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (change.listId !== list.id) return review('The active list changed.');
       const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is null', [ws, change.id]);
       if (!found || found.item.version !== change.expectedVersion) return changed;
-      if (change.status === 'removed') await db.query('update fork_it.grocery_manual_items set removed_at = now() where workspace_id=$1 and id=$2', [ws, change.id]);
+      if (change.status === 'removed') await db.query('update fork_it.grocery_manual_items set removed_at = now(),item=$3 where workspace_id=$1 and id=$2', [ws, change.id, { ...found.item, version: found.item.version + 1 }]);
       else await db.query('update fork_it.grocery_manual_items set item=$3 where workspace_id=$1 and id=$2', [ws, change.id, { ...found.item, status: change.status, version: found.item.version + 1 }]);
+      return applied;
+    }
+    case 'manual-edit': {
+      if (change.listId !== list.id) return review('The active list changed.');
+      if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
+      const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is null', [ws, change.id]);
+      if (!found || found.item.version !== change.expectedVersion) return changed;
+      const item = { ...manualItem(change.id, change.input, change.storeId, change.aisle), version: found.item.version + 1 };
+      await db.query('update fork_it.grocery_manual_items set item=$3 where workspace_id=$1 and id=$2', [ws, change.id, item]);
+      return applied;
+    }
+    case 'manual-restore': {
+      if (change.listId !== list.id) return review('The active list changed.');
+      const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is not null', [ws, change.id]);
+      if (!found || found.item.version !== change.expectedVersion) return changed;
+      await db.query('update fork_it.grocery_manual_items set removed_at=null,item=$3 where workspace_id=$1 and id=$2', [ws, change.id, { ...found.item, version: found.item.version + 1 }]);
       return applied;
     }
     case 'staple-add': {

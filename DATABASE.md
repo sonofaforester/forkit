@@ -2,6 +2,8 @@
 
 **Status** Draft logical schema for Supabase PostgreSQL. Store SQL migrations in `supabase/migrations` in GitHub. Apply them from GitHub Actions using a migration credential separate from the restricted Worker runtime role. Test migrations against local or disposable databases in pull requests. [Architecture](ARCHITECTURE.md) · [Product requirements](PRD.md)
 
+The checked-in [SQL migrations](supabase/migrations) are the physical schema. They currently store immutable ingredient sections and steps in the `recipe_revisions.content` document, template entries in `menu_entries`, personal Queue state, ratings and notes in `recipe_user_details`, and ordered aisle names on each `stores` record. Recipe photos are capped JPEG records scoped to the kitchen. This keeps revision reads atomic and avoids provisioning separate object storage for the free-tier deployment.
+
 ## Storage conventions
 
 Use UUIDs for stable records and client-created commands, `date` for household calendar days, and `timestamptz` for instants. A workspace stores an IANA time zone. Store explicit decimals or fractions as reduced rational quantities with positive denominators. Normalize units and perform exact scaling and comparison in the grocery module. Round only for display. Preserve the original ingredient text even when parsing produces no numeric quantity.

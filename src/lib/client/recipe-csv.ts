@@ -2,7 +2,7 @@ import { parseIngredients } from '$lib/domain/ingredients';
 import { parseQuantity } from '$lib/domain/quantities';
 import type { Recipe, RecipeContent } from '$lib/domain/model';
 
-const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags'];
+const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source'];
 
 function csvLine(cells: string[]): string {
   return cells.map((value) => {
@@ -25,7 +25,8 @@ export function exportRecipes(recipes: Recipe[]): string {
     recipe.title, recipe.description, recipe.sourceUrl, recipe.imageUrl,
     recipe.servings ? `${recipe.servings.numerator}/${recipe.servings.denominator}` : '', recipe.yieldText,
     recipe.prepMinutes?.toString() ?? '', recipe.cookMinutes?.toString() ?? '',
-    ingredientsText(recipe.ingredients), recipe.steps.join('\n'), recipe.prepNotes, recipe.labels.join(', ')
+    ingredientsText(recipe.ingredients), recipe.steps.join('\n'), recipe.prepNotes, recipe.labels.join(', '),
+    recipe.nutrition?.calories.toString() ?? '', recipe.nutrition?.protein.toString() ?? '', recipe.nutrition?.carbs.toString() ?? '', recipe.nutrition?.fat.toString() ?? '', recipe.nutrition?.source ?? ''
   ]))].join('\r\n');
 }
 
@@ -72,11 +73,13 @@ export function importRecipes(csv: string, existingSources: string[] = []): Impo
     if (sourceUrl) used.add(sourceUrl);
     const error = row.length !== columns.length ? 'Column count differs from the header.' : !title ? 'This row needs a recipe title.' : undefined;
     const minutes = (value: string) => /^\d+$/.test(value) ? Number(value) : null;
+    const [calories, protein, carbs, fat] = ['caloriesperserving', 'proteing', 'carbsg', 'fatg'].map((key) => /^\d+(?:\.\d+)?$/.test(get(key)) ? Number(get(key)) : null);
     const recipe = {
       title, sourceUrl, description: get('description', 'summary'), imageUrl: get('photourl', 'imageurl', 'photo'),
       servings: parseQuantity(get('serves', 'servings')), yieldText: get('yield'),
       ingredients: parseIngredients(get('ingredients')), steps: get('directions', 'instructions', 'steps').split(/\r?\n/).filter(Boolean),
-      prepMinutes: minutes(get('preptime', 'prepminutes')), cookMinutes: minutes(get('cooktime', 'cookminutes')), prepNotes: get('notes', 'prepnotes')
+      prepMinutes: minutes(get('preptime', 'prepminutes')), cookMinutes: minutes(get('cooktime', 'cookminutes')), prepNotes: get('notes', 'prepnotes'),
+      nutrition: calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: get('nutritionsource') || 'Imported recipe' }
     };
     return [{ index: offset + 2, recipe, labels: get('tags', 'labels').split(',').map((label) => label.trim()).filter(Boolean), error: error ?? (duplicate ? 'Source URL already appears in the library or this file.' : undefined), selected: !error && !duplicate }];
   });

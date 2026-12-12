@@ -16,8 +16,10 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   return result as T;
 }
 
-export function loadView(day: string) {
-  return api<WorkspaceView>(`/api/workspace?${new URLSearchParams({ day, zone: Intl.DateTimeFormat().resolvedOptions().timeZone })}`);
+export function loadView(day: string, workspaceId?: string) {
+  const params = new URLSearchParams({ day, zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+  if (workspaceId) params.set('workspace', workspaceId);
+  return api<WorkspaceView>(`/api/workspace?${params}`);
 }
 
 export function sendCommand(command: Command) {

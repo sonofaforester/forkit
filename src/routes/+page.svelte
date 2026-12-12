@@ -6,21 +6,27 @@
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
   import Groceries from '$lib/components/Groceries.svelte';
+  import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CookMode from '$lib/components/CookMode.svelte';
+  import FoodLog from '$lib/components/FoodLog.svelte';
+  import Household from '$lib/components/Household.svelte';
+  import ShareContent from '$lib/components/ShareContent.svelte';
   import PlanTools from '$lib/components/PlanTools.svelte';
   import Planner from '$lib/components/Planner.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
-  import { displayGroceryAmount } from '$lib/domain/groceries';
+  import { displayRecipeAmount } from '$lib/domain/groceries';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent } from '$lib/domain/model';
   import { divide, formatQuantity, multiply, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { recipeFromText } from '$lib/domain/recipe-text';
+  import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
 
-  type Session = { configured?: boolean; accountId: string | null; email: string | null };
+  type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean };
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let record: OfflineRecord | null = $state(null);
@@ -30,6 +36,7 @@
   let configured = $state(true);
   let ready = $state(false);
   let isOnline = $state(false);
+  let deliveryAvailable = $state(false);
   let busy = $state(false);
   let syncing = $state(false);
   let message = $state('');
@@ -49,8 +56,14 @@
   let chooseRecipe = $state('');
   let servings = $state('');
   let scaleText = $state('');
+  let metricPreview = $state(false);
+  let allowDuplicate = $state(false);
   let useLatest = $state(false);
   let pasteUrl = $state('');
+  let pastedRecipeText = $state('');
+  let scanStatus = $state('');
+  let clipper = $state('');
+  let clippedUrl = $state('');
   let csvRows: ImportRow[] = $state([]);
   let stapleText = $state('');
   let storeName = $state('');
@@ -60,6 +73,10 @@
   let placementAisle = $state('');
   let cooking: { key: string; recipe: RecipeContent; servings: Quantity | null }[] = $state([]);
   let cookingKey = $state('');
+  let requestedWorkspace = $state<string | undefined>(undefined);
+  let joinToken = $state('');
+  let shareToken = $state('');
+  let incomingMenu: Extract<SharedContent, { kind: 'menu' }> | undefined = $state(undefined);
 
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
@@ -83,6 +100,7 @@
       if (latest) record = latest;
       const session = await api<Session>('/api/session');
       configured = session.configured ?? true;
+      deliveryAvailable = session.deliveryAvailable ?? false;
       if (!session.accountId) {
         isOnline = false;
         account = null;
@@ -110,7 +128,14 @@
         record = await updateOffline((draft) => draft?.view.accountId === session.accountId && draft
           ? { ...draft, pending: draft.pending.filter((item) => item.operationId !== command.operationId) } : draft);
       }
-      const loaded = await loadView(focus);
+      const preferred = requestedWorkspace ?? record?.view.workspaceId;
+      const loaded = await loadView(focus, preferred).catch(async (cause) => {
+        if (!(cause instanceof RequestFailure) || cause.status !== 403 || !preferred) throw cause;
+        if (record?.view.workspaceId === preferred) await persist(null);
+        requestedWorkspace = undefined;
+        message = 'That kitchen is no longer available. Your default kitchen is open.';
+        return loadView(focus);
+      });
       record = await updateOffline((draft) => {
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
         return { view: loaded, pending: draft?.view.workspaceId === loaded.workspaceId ? draft.pending : [], syncedAt: Date.now() };
@@ -123,6 +148,26 @@
   }
 
   onMount(() => {
+    const link = new URL(location.href);
+    const token = link.searchParams.get('join');
+    const share = link.searchParams.get('share');
+    const capture = link.searchParams.get('import');
+    clipper = `javascript:void(window.open(${JSON.stringify(`${link.origin}/?import=`)}+encodeURIComponent(location.href),'_blank','noopener'))`;
+    if (capture && /^https?:\/\//i.test(capture) && capture.length <= 2000) {
+      clippedUrl = capture;
+      link.searchParams.delete('import');
+      history.replaceState(history.state, '', link);
+    }
+    if (share && /^[a-f0-9]{64}$/.test(share)) {
+      shareToken = share;
+      link.searchParams.delete('share');
+      history.replaceState(history.state, '', link);
+    }
+    if (token && /^[0-9a-f]{64}$/.test(token)) {
+      joinToken = token;
+      link.searchParams.delete('join');
+      history.replaceState(history.state, '', link);
+    }
     void (async () => {
       try { record = await loadOffline(); if (record) account = record.view.accountId; }
       catch { message = 'Offline storage could not be opened on this device.'; }
@@ -152,14 +197,14 @@
     try {
       await api('/api/session', 'DELETE');
       if (record) localStorage.removeItem(`fork-it-cooking:${record.view.accountId}:${record.view.workspaceId}`);
-      await persist(null); account = null; isOnline = false; close();
+      await persist(null); account = null; requestedWorkspace = undefined; isOnline = false; close();
     }
     catch (cause) { message = describe(cause); }
   }
 
   async function dispatch(change: Change): Promise<boolean> {
     if (!record || account !== record.view.accountId || busy || syncing) return false;
-    const command: Command = { operationId: crypto.randomUUID(), change: $state.snapshot(change) };
+    const command: Command = { operationId: crypto.randomUUID(), workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
     message = '';
     busy = true;
     try {
@@ -182,8 +227,8 @@
     finally { busy = false; }
   }
 
-  function showEditor(recipe?: Recipe, draft?: RecipeContent) { editingRecipe = recipe; initialRecipe = draft; dialog = 'recipe-editor'; }
-  function openRecipe(recipe: Recipe) { selected = recipe; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; dialog = 'recipe-detail'; }
+  function showEditor(recipe?: Recipe, draft?: RecipeContent) { editingRecipe = recipe; initialRecipe = draft; allowDuplicate = false; dialog = 'recipe-editor'; }
+  function openRecipe(recipe: Recipe) { selected = recipe; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; metricPreview = false; dialog = 'recipe-detail'; }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes[0]?.id ?? '';
@@ -192,14 +237,15 @@
 
   function updatePlan(entry: PlanEntry) {
     editEntry = entry; editDay = entry.day; editSlot = entry.slot; useLatest = false;
+    entryTitle = entry.title;
     servings = entry.kind === 'recipe' && entry.servings ? formatQuantity(entry.servings) : '';
     dialog = 'edit-plan';
   }
 
   function openCooking(recipe: RecipeContent, key: string, planned?: PlanEntry) {
-    cookingKey = key;
+    cookingKey = planned && 'recipe' in planned ? `${planned.id}/${planned.revisionId}` : key;
     cooking = planned ? (view?.plan ?? []).flatMap((entry) => entry.day === planned.day && entry.slot === planned.slot && 'recipe' in entry
-      ? [{ key: entry.id, recipe: entry.recipe, servings: entry.servings }] : [])
+      ? [{ key: `${entry.id}/${entry.revisionId}`, recipe: entry.recipe, servings: entry.servings }] : [])
       : [{ key, recipe, servings: parseQuantity(scaleText) ?? recipe.servings }];
     dialog = 'cook';
   }
@@ -209,7 +255,8 @@
     const amount = servings.trim() ? parseQuantity(servings) : null;
     if (servings.trim() && (!amount || amount.numerator < 1)) { message = 'Enter a positive serving quantity.'; return; }
     const change: Change = dialog === 'edit-plan' && editEntry
-      ? { type: 'plan-edit', id: editEntry.id, day: editDay, slot: editSlot, expectedVersion: editEntry.version, servings: amount, useLatestRecipe: useLatest }
+      ? { type: 'plan-edit', id: editEntry.id, day: editDay, slot: editSlot, expectedVersion: editEntry.version, servings: amount, useLatestRecipe: useLatest,
+          ...(editEntry.kind === 'note' || editEntry.kind === 'ingredient' ? { title: entryTitle } : {}) }
       : { type: 'plan-add', id: crypto.randomUUID(), day: editDay, slot: editSlot, kind: editKind,
           ...(['recipe', 'leftover'].includes(editKind) ? { recipeId: chooseRecipe || undefined } : { title: entryTitle }),
           ...(editKind === 'recipe' ? { servings: amount } : {}) };
@@ -232,6 +279,31 @@
     } catch (cause) { message = describe(cause); }
   }
 
+  async function scan(event: Event) {
+    const files = Array.from((event.currentTarget as HTMLInputElement).files ?? []);
+    if (!files.length) return;
+    busy = true; message = '';
+    try {
+      const { recognizePhotos } = await import('$lib/client/recipe-ocr');
+      pastedRecipeText = await recognizePhotos(files, (status) => scanStatus = status);
+    } catch (cause) { message = describe(cause); }
+    finally { busy = false; scanStatus = ''; }
+  }
+
+  async function loadRecipeFile(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    busy = true; message = '';
+    try {
+      if (file.size > 1_750_000) throw new Error('Choose a recipe file smaller than 1.75 MB.');
+      const text = await file.text();
+      const format = file.name.split('.').pop()?.toLowerCase();
+      if (format === 'txt') { pastedRecipeText = text; return; }
+      showEditor(undefined, await api<RecipeContent>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html' }));
+    } catch (cause) { message = describe(cause); }
+    finally { busy = false; }
+  }
+
   function download() {
     if (!view) return;
     const url = URL.createObjectURL(new Blob([exportRecipes(view.recipes)], { type: 'text/csv' }));
@@ -240,14 +312,40 @@
   }
 
   function jump(day: string) { focus = day; if (isOnline) void refresh(); }
+
+  async function switchWorkspace(workspaceId: string) {
+    if (record?.pending.length) { message = 'Sync this kitchen’s pending changes before switching.'; return; }
+    requestedWorkspace = workspaceId;
+    await refresh();
+  }
+
+  async function acceptHousehold() {
+    if (!joinToken || record?.pending.length) { message = 'Sync pending shopping changes before joining another kitchen.'; return; }
+    try {
+      const result = await api<{ workspace: string }>('/api/households', 'POST', { action: 'accept', token: joinToken });
+      joinToken = '';
+      await switchWorkspace(result.workspace);
+    } catch (cause) { message = describe(cause); }
+  }
+
+  async function openShare() {
+    if (!shareToken) return;
+    try {
+      const shared = await api<SharedContent>(`/api/shares?${new URLSearchParams({ token: shareToken })}`);
+      if (shared.kind === 'recipe') { shareToken = ''; showEditor(undefined, shared.content); }
+      else { incomingMenu = shared; dialog = 'shared-menu'; }
+    } catch (cause) { message = describe(cause); }
+  }
 </script>
 
-<svelte:head><title>Fork It — Meal planning and recipes</title><meta name="description" content="Plan your meals, save your recipes, and shop from one list." /></svelte:head>
+<svelte:head><title>Fork It — Meal planning and recipes</title><meta name="description" content="Plan your meals, save your recipes, and shop from one list." /><meta name="referrer" content="no-referrer" /></svelte:head>
 
 {#if !view || !account || account !== view.accountId}
   <main class="welcome">
     <div class="welcome-art"><div class="welcome-brand"><ForkKnife size={34} strokeWidth={1.6} /> Fork It</div><div class="welcome-copy"><h1>Why subscribe<br />when you can<br /><em>build it?</em></h1><p>Recipes, meal plans, and groceries in one kitchen.</p></div><div class="welcome-decoration" aria-hidden="true"><ChefHat size={170} strokeWidth={0.55} /></div></div>
     <section class="welcome-content"><div class="auth-box"><h2>{authMode === 'signup' ? 'Create your account' : 'Welcome to Fork It'}</h2>
+      {#if joinToken}<p>Sign in or create an account to accept a household invitation.</p>{/if}
+      {#if shareToken}<p>Sign in to review a recipe or menu someone shared with you.</p>{/if}
       {#if !ready}<p>Opening your kitchen…</p>{:else}
         <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || !configured}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
         <button class="quiet auth-toggle" onclick={() => authMode = authMode === 'signin' ? 'signup' : 'signin'}>{authMode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}</button>
@@ -261,10 +359,13 @@
     <aside class="navigation"><div class="brand"><ForkKnife size={29} /> <strong>Fork It</strong></div><nav aria-label="Main navigation">{#each tabItems as item (item.id)}<button class:active={panel === item.id} aria-current={panel === item.id ? 'page' : undefined} onclick={() => panel = item.id}><item.Icon size={21} /><span>{item.label}</span></button>{/each}</nav><button class="settings-link" onclick={() => dialog = 'settings'}><PanelTop size={20} /><span>Settings</span></button></aside>
     <main class="workspace" id="main-content">
       <div class="app-bar"><span class="mobile-brand"><ForkKnife size={18} /> Fork It</span><span class="connection">{#if view && (!isOnline || record?.pending.length)}<CloudOff size={16} /> {record?.pending.length ? `${record.pending.length} pending` : 'Offline'}{:else}<Wifi size={16} /> Synced{/if}</span></div>
+      {#if joinToken}<div class="notice app-message"><span>You have a kitchen invitation.</span><button class="primary" disabled={!isOnline} onclick={acceptHousehold}>Accept invitation</button><button class="icon-button" aria-label="Dismiss invitation" onclick={() => joinToken = ''}><X size={17} /></button></div>{/if}
+      {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
+      {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { pasteUrl = clippedUrl; clippedUrl = ''; pastedRecipeText = ''; dialog = 'paste'; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
-      {#if panel === 'plan'}<Planner {view} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} copy={() => { targetStart = addDays(weekStart(focus), 7); dialog = 'copy'; }} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} open={openRecipe} add={() => showEditor()} paste={() => { pasteUrl = ''; message = ''; dialog = 'paste'; }} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} online={isOnline} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
+      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => { targetStart = addDays(weekStart(focus), 7); dialog = 'copy'; }} />
+      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={() => { pasteUrl = ''; pastedRecipeText = ''; scanStatus = ''; message = ''; dialog = 'paste'; }} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
     </main>
   </div>
 {/if}
@@ -275,22 +376,40 @@
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}
       <CookMode recipes={cooking} activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} {close} />
+    {:else if dialog === 'food-log'}
+      <FoodLog {view} startDay={focus} {dispatch} {close} />
+    {:else if dialog === 'shared-menu' && incomingMenu}
+      <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div><ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · {entry.slot} · {entry.title}</li>{/each}</ul><button class="primary" onclick={async () => {
+        try { await api('/api/shares', 'POST', { action: 'save-menu', workspace: view.workspaceId, token: shareToken }); shareToken = ''; await refresh(); dialog = 'plan-tools'; }
+        catch (cause) { message = describe(cause); }
+      }}>Save menu and recipes</button>
     {:else if dialog === 'recipe-editor'}
-      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} save={(content, labels, personalNotes) => dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null, content, labels, personalNotes })} {close} />
+      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} workspace={view.workspaceId} save={async (content, labels, personalNotes) => {
+        if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
+          message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
+        }
+        return dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null, content, labels, personalNotes });
+      }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
       <div class="dialog-heading"><h2>{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if selected.imageUrl}<img class="detail-image" src={selected.imageUrl} alt="" referrerpolicy="no-referrer" />{/if}
       {#if selected.description}<p>{selected.description}</p>{/if}
       {#if selected.sourceUrl}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Original recipe <ExternalLink size={14} /></a>{/if}
-      <div class="controls"><button class="primary" disabled={!isOnline} onclick={() => addPlan(focus, 'Dinner', selected)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(selected)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, selected)}>Duplicate</button><button class="secondary" disabled={!isOnline} onclick={async () => { if (selected && await dispatch({ type: 'recipe-queue', id: selected.id, queued: !selected.queued })) selected = { ...selected, queued: !selected.queued }; }}>{selected.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <div class="form-grid"><label>My rating<select value={selected.rating ?? 0} disabled={!isOnline} onchange={async (event) => { const rating = Number(event.currentTarget.value) || null; if (selected && await dispatch({ type: 'recipe-rate', id: selected.id, rating })) selected = { ...selected, rating }; }}><option value="0">Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if selected.lastPlanned}<p>Last planned {selected.lastPlanned}</p>{/if}</div>
+      <div class="controls"><button class="primary" disabled={!isOnline || selected.onlyMe} onclick={() => addPlan(focus, 'Dinner', selected)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(selected)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, selected)}>Duplicate</button><button class="secondary" disabled={!isOnline} onclick={async () => { if (selected && await dispatch({ type: 'recipe-queue', id: selected.id, queued: !selected.queued })) selected = { ...selected, queued: !selected.queued }; }}>{selected.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <label class="check-label"><input type="checkbox" checked={!!selected.onlyMe} disabled={!isOnline} onchange={async (event) => { const onlyMe = event.currentTarget.checked; if (selected && await dispatch({ type: 'recipe-privacy', id: selected.id, onlyMe })) selected = { ...selected, onlyMe }; }} /> Only me</label>{#if selected.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
+      <label class="check-label"><input type="checkbox" bind:checked={metricPreview} /> Show metric amounts</label>
       {@const requested = parseQuantity(scaleText)}
       <h3>Ingredients</h3><ul>{#each selected.ingredients as ingredient, index (ingredient.id)}
         {#if ingredient.section && ingredient.section !== selected.ingredients[index - 1]?.section}<li class="ingredient-section">{ingredient.section}</li>{/if}
-        <li>{ingredient.amount && selected.servings && requested && requested.numerator > 0 ? `${displayGroceryAmount(multiply(ingredient.amount, divide(requested, selected.servings)), ingredient.unit)} ${ingredient.name}` : ingredient.original}</li>
+        {@const scale = selected.servings && requested && requested.numerator > 0 ? divide(requested, selected.servings) : null}
+        <li>{ingredient.amount && (metricPreview || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metricPreview)} ${ingredient.name}` : ingredient.original}</li>
       {/each}</ul><h3>Directions</h3><ol>{#each selected.steps as step}<li>{step}</li>{/each}</ol>
       {#if selected.prepNotes}<h3>Prep notes</h3><p>{selected.prepNotes}</p>{/if}{#if selected.personalNotes}<h3>Personal notes</h3><p>{selected.personalNotes}</p>{/if}
+      {#if selected.nutrition}<h3>Nutrition per serving</h3><p>{selected.nutrition.calories} kcal · {selected.nutrition.protein} g protein · {selected.nutrition.carbs} g carbs · {selected.nutrition.fat} g fat</p><small>Source: {selected.nutrition.source}</small>{/if}
       <button class="secondary" onclick={() => selected && openCooking(selected, selected.revisionId)}><ChefHat size={17} /> Start cooking</button>
+      {#if isOnline && !selected.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={selected.id} />{/if}
       <button class="quiet" disabled={!isOnline} onclick={async () => { if (selected && confirm(`Archive ${selected.title}?`) && await dispatch({ type: 'recipe-archive', id: selected.id, expectedRevision: selected.revisionId })) close(); }}>Archive recipe</button>
     {:else}
       <div class="dialog-heading"><h2>{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
@@ -301,15 +420,17 @@
         </div>{/if}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
-            {#if ['recipe', 'leftover'].includes(editKind)}<label>Recipe<select bind:value={chooseRecipe} required><option value="">Choose a recipe</option>{#each view.recipes as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label>{:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
+            {#if ['recipe', 'leftover'].includes(editKind)}<label>Recipe<select bind:value={chooseRecipe} required><option value="">Choose a recipe</option>{#each view.recipes.filter((recipe) => !recipe.onlyMe) as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label>{:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {/if}
-          <div class="form-grid"><label>Date<input type="date" bind:value={editDay} required /></label><label>Mealtime<select bind:value={editSlot}>{#each slots as slot}<option>{slot}</option>{/each}</select></label></div>
+          <div class="form-grid"><label>Date<input type="date" bind:value={editDay} required /></label><label>Mealtime<select bind:value={editSlot}>{#each view.mealSlots ?? slots as slot}<option>{slot}</option>{/each}</select></label></div>
+          {#if dialog === 'edit-plan' && (editEntry?.kind === 'note' || editEntry?.kind === 'ingredient')}<label>{editEntry.kind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {#if dialog === 'add-plan' ? editKind === 'recipe' : editEntry?.kind === 'recipe'}<label>Servings<input bind:value={servings} placeholder="Recipe yield" /></label>{/if}
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'recipe' || editEntry?.kind === 'leftover')}<label class="check-label"><input type="checkbox" bind:checked={useLatest} /> Use the latest saved recipe version</label>{/if}
           <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-remove', id: editEntry.id, expectedVersion: editEntry.version })) close(); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || !isOnline}>Save</button></div>
         </form>
       {:else if dialog === 'paste'}
         <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><p>Review the title, ingredients, and directions before saving.</p><div class="dialog-actions"><button type="button" class="secondary" onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>Import link</button></div></form>
+        <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label><label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => showEditor(undefined, recipeFromText(pastedRecipeText, pasteUrl))}>Review recipe draft</button></div>
       {:else if dialog === 'csv'}
         <label>Recipe CSV<input type="file" accept=".csv,text/csv" onchange={selectCsv} /></label>
         {#if csvRows.length}<ul class="import-rows">{#each csvRows as item (item.index)}<li><label class="check-label"><input type="checkbox" bind:checked={item.selected} disabled={!!item.error && !item.error.startsWith('Source URL')} /> {item.recipe.title || `Row ${item.index}`}</label>{#if item.error}<small>{item.error}</small>{/if}</li>{/each}</ul><button class="primary" disabled={busy || !csvRows.some((item) => item.selected)} onclick={async () => {
@@ -319,14 +440,15 @@
       {:else if dialog === 'range'}
         <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'list-range', start: targetStart, end: targetEnd })) close(); }}><div class="form-grid"><label>From<input type="date" bind:value={targetStart} required /></label><label>To<input type="date" bind:value={targetEnd} min={targetStart} required /></label></div><button class="primary" disabled={busy}>Update dates</button></form>
       {:else if dialog === 'copy'}
-        <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'plan-copy-week', sourceStart: weekStart(focus), targetStart })) { jump(targetStart); close(); } }}><label>Destination start date<input type="date" bind:value={targetStart} required /></label><p>Recipes, ingredients, leftovers, and notes will be added to the destination alongside any existing meals.</p><button class="primary" disabled={busy || !isOnline}>Copy week</button></form>
+        {@const destinationCount = targetStart ? view.plan.filter((entry) => entry.day >= targetStart && entry.day <= addDays(targetStart, 6)).length : 0}
+        <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'plan-copy-week', sourceStart: weekStart(focus), targetStart })) { jump(targetStart); close(); } }}><label>Destination start date<input type="date" bind:value={targetStart} required /></label><p>Recipes, ingredients, leftovers, and notes are copied. Freezer reservations and thaw reminders stay with their original meals.</p>{#if destinationCount}<p class="notice">The destination has {destinationCount} {destinationCount === 1 ? 'entry' : 'entries'}. Copies will be added alongside them.</p>{/if}<button class="primary" disabled={busy || !isOnline}>Copy week</button></form>
       {:else if dialog === 'pantry'}
         <h3>Staples</h3><form class="quick-add" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'staple-add', id: crypto.randomUUID(), name: stapleText, storeId: '', aisle: '' })) stapleText = ''; }}><label class="sr-only" for="new-staple">New staple</label><input id="new-staple" bind:value={stapleText} required maxlength="250" placeholder="Save a frequent purchase" /><button class="primary" disabled={busy}>Save staple</button></form>
         {#each view.staples as staple (staple.id)}<div class="controls"><strong>{staple.name}</strong><button class="secondary small" onclick={() => dispatch({ type: 'manual-add', listId: view.groceries.id, id: crypto.randomUUID(), input: staple.name, storeId: staple.storeId, aisle: staple.aisle })}>Add to list</button><button class="quiet" onclick={() => dispatch({ type: 'staple-remove', id: staple.id })}>Remove</button></div>{/each}
         <h3>Stores</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'store-save', id: crypto.randomUUID(), name: storeName, aisles: aisles.split(',').map((item) => item.trim()).filter(Boolean) })) { storeName = ''; aisles = ''; } }}><div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>Aisles<input bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div><button class="secondary" disabled={busy}>Add store</button></form>
         {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary">Save placement</button></form>{/if}
       {:else if dialog === 'settings'}
-        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button><div><h3>Install on iPhone</h3><p>Open Fork It in Safari, tap Share, then Add to Home Screen. Open your groceries while online before heading to the store.</p></div><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
+        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark in your browser and paste this code as its address. Open a recipe site and select the bookmark to bring its link into Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><div><h3>Install on iPhone</h3><p>Open Fork It in Safari, tap Share, then Add to Home Screen. Open your groceries while online before heading to the store.</p></div><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}
     {#if message}<p class="notice" role="status">{message}</p>{/if}

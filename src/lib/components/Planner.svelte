@@ -1,15 +1,46 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Plus, Copy, CalendarDays } from '@lucide/svelte';
+  import { api } from '$lib/client/requests';
   import { addDays, displayDay, weekStart } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
-  let { view, day, today, changeDay, add, edit, copy, tools }: {
+  let { view, day, today, changeDay, add, edit, copy, tools, nutrition, online }: {
     view: WorkspaceView; day: string; today: string; changeDay: (day: string) => void;
-    add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; copy: () => void; tools: () => void;
+    add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; copy: () => void; tools: () => void; nutrition: () => void; online: boolean;
   } = $props();
   const start = $derived(weekStart(day));
   const dates = $derived(Array.from({ length: 7 }, (_, index) => addDays(start, index)));
   const count = $derived(view.plan.filter((entry) => entry.day >= start && entry.day <= dates[6] && entry.kind === 'recipe').length);
+  let mode: 'week' | 'month' | 'history' = $state('week');
+  let query = $state('');
+  let remoteRows: PlanEntry[] | null = $state(null);
+  let searchStatus = $state('');
+  const monthStart = $derived(`${day.slice(0, 7)}-01`);
+  const monthEnd = $derived(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate());
+  const monthDates = $derived(Array.from({ length: monthEnd }, (_, index) => addDays(monthStart, index)));
+  const monthOffset = $derived((new Date(`${monthStart}T00:00:00Z`).getUTCDay() + 6) % 7);
+  const historyRows = $derived(remoteRows ?? (query.trim() ? view.plan.filter((entry) => entry.title.toLowerCase().includes(query.trim().toLowerCase())).slice().reverse() : []));
+
+  $effect(() => {
+    const q = query.trim();
+    const workspace = view.workspaceId;
+    const enabled = online && mode === 'history' && !!q;
+    remoteRows = null;
+    searchStatus = '';
+    if (!enabled) return;
+    let stale = false;
+    const timer = setTimeout(() => {
+      void api<PlanEntry[]>(`/api/planner-history?${new URLSearchParams({ workspace, q })}`).then((rows) => {
+        if (!stale) remoteRows = rows;
+      }).catch(() => { if (!stale) searchStatus = 'Showing loaded calendar entries. Full-history search could not connect.'; });
+    }, 250);
+    return () => { stale = true; clearTimeout(timer); };
+  });
+
+  function stepDate(direction: -1 | 1) {
+    if (mode !== 'month') changeDay(addDays(day, 7 * direction));
+    else changeDay(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)) - 1 + direction, 1)).toISOString().slice(0, 10));
+  }
 
   function itemText(entry: PlanEntry) {
     switch (entry.kind) {
@@ -24,15 +55,23 @@
 
 <header class="page-heading"><div><h1>Meal plan</h1><p>{count ? `${count} planned ${count === 1 ? 'recipe' : 'recipes'} this week` : 'Choose what to cook this week.'}</p></div><button class="primary" onclick={() => add(day, 'Dinner')}><Plus size={19} /> Add to plan</button></header>
 <div class="planner-bar">
-  <div class="planner-date"><CalendarDays size={22} /><h2>{displayDay(start, { month: 'long', day: 'numeric' })} – {displayDay(dates[6], { month: 'short', day: 'numeric', year: 'numeric' })}</h2></div>
-  <div class="controls"><button class="icon-button" aria-label="Previous week" onclick={() => changeDay(addDays(day, -7))}><ChevronLeft size={19} /></button><button class="secondary small" onclick={() => changeDay(today)}>Today</button><button class="icon-button" aria-label="Next week" onclick={() => changeDay(addDays(day, 7))}><ChevronRight size={19} /></button><button class="secondary small copy-week" onclick={copy}><Copy size={16} /> Copy week</button><button class="secondary small" onclick={tools}>Planning tools</button></div>
+  <div class="planner-date"><CalendarDays size={22} /><h2>{mode === 'month' ? displayDay(day, { month: 'long', year: 'numeric' }) : mode === 'history' ? 'Planner history' : `${displayDay(start, { month: 'long', day: 'numeric' })} – ${displayDay(dates[6], { month: 'short', day: 'numeric', year: 'numeric' })}`}</h2></div>
+  <div class="controls"><button class="icon-button" aria-label={`Previous ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(-1)}><ChevronLeft size={19} /></button><button class="secondary small" onclick={() => changeDay(today)}>Today</button><button class="icon-button" aria-label={`Next ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(1)}><ChevronRight size={19} /></button><button class="secondary small copy-week" onclick={copy}><Copy size={16} /> Copy week</button><button class="secondary small" onclick={tools}>Planning tools</button></div>
 </div>
 
+<div class="planner-modes controls" aria-label="Calendar view">
+  <button class="secondary small" aria-pressed={mode === 'week'} onclick={() => mode = 'week'}>Week</button>
+  <button class="secondary small" aria-pressed={mode === 'month'} onclick={() => mode = 'month'}>Month</button>
+  <button class="secondary small" aria-pressed={mode === 'history'} onclick={() => mode = 'history'}>History</button>
+  <button class="secondary small" onclick={nutrition}>Food log</button>
+</div>
+
+{#if mode === 'week'}
 <div class="week-grid">
   {#each dates as date (date)}
     <section class:today={date === today} class="day-card" aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}>
       <div class="date-heading"><span>{displayDay(date, { weekday: 'short' })}</span><strong>{displayDay(date, { day: 'numeric' })}</strong>{#if date === today}<span class="today-marker">Today</span>{/if}</div>
-      {#each slots as slot}
+      {#each view.mealSlots ?? slots as slot}
         <div class="meal-slot"><div class="slot-heading"><span>{slot}</span><button class="icon-button slot-add" aria-label={`Add ${slot.toLowerCase()} on ${displayDay(date, { weekday: 'long' })}`} onclick={() => add(date, slot)}><Plus size={16} /></button></div>
           {#each view.plan.filter((entry) => entry.day === date && entry.slot === slot) as entry (entry.id)}
             <button class="plan-entry" class:note={entry.kind === 'note'} onclick={() => edit(entry)}><strong>{entry.title}</strong><small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></button>
@@ -42,3 +81,19 @@
     </section>
   {/each}
 </div>
+{:else if mode === 'month'}
+  <div class="month-grid" aria-label="Month overview">
+    {#each ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as weekday}<small>{weekday}</small>{/each}
+    {#each Array(monthOffset) as _}<span aria-hidden="true"></span>{/each}
+    {#each monthDates as date (date)}
+      {@const entries = view.plan.filter((entry) => entry.day === date)}
+      <button class="month-day" class:today={date === today} aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' }) + `, ${entries.length} entries`} onclick={() => { changeDay(date); mode = 'week'; }}>
+        <strong>{Number(date.slice(-2))}</strong>{#if entries.length}<span>{entries.length} <span class="month-caption">planned</span></span>{/if}
+      </button>
+    {/each}
+  </div>
+{:else}
+  <label>Search planned recipes, notes and ingredients<input bind:value={query} maxlength="250" placeholder="Search the meal plan" /></label>
+  {#if searchStatus}<p role="status">{searchStatus}</p>{:else if !online}<p>Showing cached calendar entries while offline.</p>{/if}
+  <div class="history-list">{#each historyRows as entry (entry.id)}<button class="secondary" onclick={() => { changeDay(entry.day); edit(entry); }}><strong>{entry.title}</strong><span>{displayDay(entry.day, { month: 'short', day: 'numeric', year: 'numeric' })} · {entry.slot}</span></button>{:else}<p>{query.trim() && remoteRows ? 'No matching plan entries.' : 'Enter a name or phrase to find a planned entry.'}</p>{/each}</div>
+{/if}

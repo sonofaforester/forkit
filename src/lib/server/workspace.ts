@@ -1,16 +1,19 @@
 import { addDays, localDay } from '$lib/domain/dates';
+import { error } from '@sveltejs/kit';
 import type { GroceryState } from '$lib/domain/groceries';
-import type { FreezerBatch, ManualItem, Menu, PlanEntry, Preference, Recipe, Staple, Store, WorkspaceView } from '$lib/domain/model';
+import { slots, type FreezerBatch, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
+import type { FoodLogEntry, Nutrients } from '$lib/domain/nutrition';
 import type { Connection } from './database';
 
 export type Workspace = { id: string; timeZone: string };
 export type ListRecord = { id: string; start: string; end: string; revision: number; rangeRevision: number };
 
-export async function findWorkspace(db: Connection, user: string, zone?: string): Promise<Workspace> {
+export async function findWorkspace(db: Connection, user: string, zone?: string, wanted?: string): Promise<Workspace> {
   let { rows: [workspace] } = await db.query<Workspace>(`select w.id, w.time_zone as "timeZone"
     from fork_it.workspaces w join fork_it.workspace_members m on m.workspace_id = w.id
-    where m.user_id = $1 order by (m.role = 'owner') desc, w.created_at limit 1`, [user]);
+    where m.user_id = $1 and ($2::uuid is null or w.id=$2) order by (m.role = 'owner') desc, w.created_at limit 1`, [user, wanted ?? null]);
   if (workspace) return workspace;
+  if (wanted) error(403, 'You no longer have access to this kitchen.');
   let timeZone = 'UTC';
   if (zone && zone.length <= 100) {
     try {
@@ -32,14 +35,21 @@ export async function groceryList(db: Connection, workspaceId: string, lock = fa
   return list;
 }
 
-export async function loadPlan(db: Connection, workspaceId: string, start: string, end: string): Promise<PlanEntry[]> {
+async function queryPlan(db: Connection, parameters: (string | null)[], predicate: string, order: string): Promise<PlanEntry[]> {
   const result = await db.query<PlanEntry>(`select p.id, p.local_day::text as day, p.slot, p.kind, p.title, p.version, p.completed,
       p.recipe_id as "recipeId", p.revision_id as "revisionId", p.servings, p.ingredient, v.content as recipe
     from fork_it.plan_entries p
     left join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (p.workspace_id, p.recipe_id, p.revision_id)
-    where p.workspace_id = $1 and p.local_day between $2 and $3
-    order by p.local_day, array_position(array['Breakfast','Lunch','Dinner','Snack'], p.slot), p.id`, [workspaceId, start, end]);
+    where p.workspace_id = $1 and (${predicate}) order by ${order}`, parameters);
   return result.rows;
+}
+
+export function loadPlan(db: Connection, workspaceId: string, start: string, end: string) {
+  return queryPlan(db, [workspaceId, start, end], 'p.local_day between $2 and $3', 'p.local_day, array_position(array[\'Breakfast\',\'Lunch\',\'Dinner\',\'Snack\'], p.slot), p.id');
+}
+
+export function searchPlan(db: Connection, workspaceId: string, title: string) {
+  return queryPlan(db, [workspaceId, title], 'position(lower($2) in lower(p.title)) > 0', 'p.local_day desc, p.id limit 100');
 }
 
 export async function loadPreferences(db: Connection, workspaceId: string): Promise<Preference[]> {
@@ -52,14 +62,16 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const list = await groceryList(db, workspace.id);
   const focus = day ?? localDay(new Date(), workspace.timeZone);
   // Include the surrounding months and every active grocery date, even when they are outside the planner viewport.
-  const start = [addDays(focus, -42), list.start].sort()[0];
-  const end = [addDays(focus, 42), list.end].sort()[1];
-  const plan = await loadPlan(db, workspace.id, start, end);
-  const { rows: recipeRows } = await db.query<{ content: Omit<Recipe, 'id' | 'revisionId' | 'queued' | 'personalNotes' | 'labels'>; id: string; revisionId: string; labels: string[]; queued: boolean; personalNotes: string }>(`select r.id, r.current_revision_id as "revisionId", r.labels, v.content,
-      coalesce(u.queued, false) as queued, coalesce(u.notes, '') as "personalNotes"
+  const start = addDays(focus, -42);
+  const end = addDays(focus, 42);
+  const plan = await queryPlan(db, [workspace.id, start, end, list.start, list.end], 'p.local_day between $2 and $3 or p.local_day between $4 and $5',
+    'p.local_day, array_position(array[\'Breakfast\',\'Lunch\',\'Dinner\',\'Snack\'], p.slot), p.id');
+  const { rows: recipeRows } = await db.query<{ content: Omit<Recipe, 'id' | 'revisionId' | 'queued' | 'personalNotes' | 'labels'>; id: string; revisionId: string; labels: string[]; queued: boolean; personalNotes: string; rating: number | null; lastPlanned: string | null; onlyMe: boolean }>(`select r.id, r.current_revision_id as "revisionId", r.labels, v.content,
+      coalesce(u.queued, false) as queued, coalesce(u.notes, '') as "personalNotes",u.rating,r.private_to is not null as "onlyMe",
+      (select max(p.local_day)::text from fork_it.plan_entries p where p.workspace_id=r.workspace_id and p.recipe_id=r.id) as "lastPlanned"
     from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, r.current_revision_id)
     left join fork_it.recipe_user_details u on (u.workspace_id, u.recipe_id, u.user_id) = (r.workspace_id, r.id, $2::uuid)
-    where r.workspace_id = $1 and r.archived_at is null order by lower(v.content->>'title'), r.id`, [workspace.id, user]);
+    where r.workspace_id = $1 and r.archived_at is null and (r.private_to is null or r.private_to=$2) order by lower(v.content->>'title'), r.id`, [workspace.id, user]);
   const { rows: stateRows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key, state from fork_it.grocery_generated_state
     where workspace_id = $1 and range_revision = $2`, [workspace.id, list.rangeRevision]);
   const { rows: manual } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
@@ -75,7 +87,15 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     left join fork_it.freezer_reservations r on (r.workspace_id,r.batch_id)=(b.workspace_id,b.id)
     where b.workspace_id=$1 group by b.id,b.recipe_id,b.revision_id,v.content,b.frozen_day,b.portions order by b.frozen_day,b.id`, [workspace.id]);
   const preferences = await loadPreferences(db, workspace.id);
+  const { rows: foodLog } = await db.query<FoodLogEntry>(`select id,local_day::text as day,meal_slot as slot,label,nutrients from fork_it.food_log
+    where workspace_id=$1 and user_id=$2 and local_day between $3 and $4 order by local_day,meal_slot,id`, [workspace.id, user, start, end]);
+  const { rows: [goal] } = await db.query<{ nutrients: Nutrients }>('select nutrients from fork_it.nutrition_goals where workspace_id=$1 and user_id=$2', [workspace.id, user]);
+  const { rows: kitchens } = await db.query<Kitchen>(`select w.id,w.name,m.role from fork_it.workspaces w join fork_it.workspace_members m on m.workspace_id=w.id
+    where m.user_id=$1 order by (m.role='owner') desc,w.name`, [user]);
+  const { rows: members } = await db.query<KitchenMember>(`select user_id as id,label,role from fork_it.workspace_members where workspace_id=$1 order by (role='owner') desc,label,user_id`, [workspace.id]);
+  const { rows: savedSearches } = await db.query<SavedSearch>('select id,name,filters from fork_it.recipe_searches where workspace_id=$1 and user_id=$2 order by name', [workspace.id, user]);
+  const { rows: customSlots } = await db.query<{ name: string }>('select name from fork_it.custom_meal_slots where workspace_id=$1 order by created_at,name', [workspace.id]);
   return { accountId: user, workspaceId: workspace.id, timeZone: workspace.timeZone,
-    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, stores, staples, preferences, menus, freezer,
+    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, stores, staples, preferences, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
     groceries: { ...list, generatedState: Object.fromEntries(stateRows.map((row) => [row.row_key, row.state])), manual: manual.map((row) => row.item) } };
 }

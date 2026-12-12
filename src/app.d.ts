@@ -12,6 +12,7 @@ declare global {
         SUPABASE_URL?: string;
         SUPABASE_PUBLISHABLE_KEY?: string;
         DATABASE_URL?: string;
+        INSTACART_API_KEY?: string;
       };
     }
   }

@@ -1,13 +1,20 @@
-import { parseIngredients } from '$lib/domain/ingredients';
-import type { RecipeContent } from '$lib/domain/model';
-import { parseQuantity } from '$lib/domain/quantities';
+import { parseIngredients } from '../domain/ingredients.ts';
+import type { RecipeContent } from '../domain/model.ts';
+import type { RecipeNutrition } from '../domain/nutrition.ts';
+import { parseQuantity } from '../domain/quantities.ts';
+import { recipeFromText } from '../domain/recipe-text.ts';
 
 const publishers = ['sallysbakingaddiction.com', 'allrecipes.com', 'seriouseats.com', 'budgetbytes.com', 'simplyrecipes.com', 'skinnytaste.com', 'recipetineats.com', 'cookieandkate.com', 'minimalistbaker.com', 'loveandlemons.com', 'bbcgoodfood.com', 'foodnetwork.com', 'kingarthurbaking.com', 'thekitchn.com'];
+const social = ['instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be'];
+
+function matchesHost(hostname: string, candidates: string[]) {
+  return candidates.some((host) => hostname === host || hostname === `www.${host}` || (host === 'tiktok.com' && hostname === 'vm.tiktok.com'));
+}
 
 function urlForImport(raw: string, base?: string): URL {
   let url: URL;
   try { url = new URL(raw, base); } catch { throw new Error('Enter a valid recipe link.'); }
-  if (url.protocol !== 'https:' || url.port || url.username || url.password || !publishers.some((host) => url.hostname === host || url.hostname === `www.${host}`)) {
+  if (url.protocol !== 'https:' || url.port || url.username || url.password || !matchesHost(url.hostname, [...publishers, ...social])) {
     throw new Error('This site is not supported for automatic import yet. You can save the link and add the recipe by hand.');
   }
   return url;
@@ -60,24 +67,58 @@ function image(value: unknown, base: string): string {
   if (Array.isArray(value)) return image(value[0], base);
   if (value && typeof value === 'object') return image((value as RecordValue).url, base);
   if (typeof value !== 'string') return '';
-  try { const url = new URL(value, base); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
+  try { const url = new URL(value, base || undefined); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
+}
+
+function nutrition(value: unknown, url: string): RecipeNutrition | null {
+  if (!value || typeof value !== 'object') return null;
+  const object = value as RecordValue;
+  const parse = (input: unknown, unit: RegExp) => {
+    if (typeof input === 'number' && Number.isFinite(input) && input >= 0) return input;
+    const match = unit.exec(clean(input));
+    return match ? Number(match[1]) : null;
+  };
+  const calories = parse(object.calories, /^(\d+(?:\.\d+)?)\s*(?:kcal|calories?)?$/i);
+  const protein = parse(object.proteinContent, /^(\d+(?:\.\d+)?)\s*g?$/i);
+  const carbs = parse(object.carbohydrateContent, /^(\d+(?:\.\d+)?)\s*g?$/i);
+  const fat = parse(object.fatContent, /^(\d+(?:\.\d+)?)\s*g?$/i);
+  return calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: url ? new URL(url).hostname : 'Imported recipe' };
 }
 
 export function parseRecipePage(html: string, url: string): RecipeContent | null {
   const scripts = html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi);
   for (const [, data] of scripts) {
-    let recipe: RecordValue | undefined;
-    try { recipe = findRecipe(JSON.parse(data)); } catch { continue; }
-    if (!recipe || !clean(recipe.name)) continue;
-    const value = Array.isArray(recipe.recipeYield) ? recipe.recipeYield[0] : recipe.recipeYield;
-    const yieldText = typeof value === 'number' ? String(value) : clean(value);
-    const serves = /^(?:serves?\s+)?(\d+(?:\.\d+)?)(?:\s+servings?)?$/i.exec(yieldText);
-    return { title: clean(recipe.name), description: clean(recipe.description), sourceUrl: url, imageUrl: image(recipe.image, url),
-      servings: serves ? parseQuantity(serves[1]) : null, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
-      ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
-      steps: instructions(recipe.recipeInstructions), prepNotes: '' };
+    const recipe = parseRecipeJson(data, url);
+    if (recipe) return recipe;
+  }
+  if (url && matchesHost(new URL(url).hostname, social)) {
+    const metadata = new Map<string, string>();
+    for (const [tag] of html.matchAll(/<meta\s+[^>]*>/gi)) {
+      const property = /(?:\sproperty|\sname)=["'](og:title|og:description|description)["']/i.exec(tag)?.[1].toLowerCase();
+      const value = /\scontent=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+      if (property && value) metadata.set(property, clean(value[1] ?? value[2]));
+    }
+    const caption = metadata.get('og:description') || metadata.get('description');
+    if (caption) {
+      const title = metadata.get('og:title');
+      const result = recipeFromText(title ? `${title}\n${caption}` : caption, url);
+      if (result.title && result.ingredients.length && result.steps.length) return result;
+    }
   }
   return null;
+}
+
+export function parseRecipeJson(data: string, url = ''): RecipeContent | null {
+  let recipe: RecordValue | undefined;
+  try { recipe = findRecipe(JSON.parse(data)); } catch { return null; }
+  if (!recipe || !clean(recipe.name)) return null;
+  const value = Array.isArray(recipe.recipeYield) ? recipe.recipeYield[0] : recipe.recipeYield;
+  const yieldText = typeof value === 'number' ? String(value) : clean(value);
+  const serves = /^(?:serves?\s+)?(\d+(?:\.\d+)?)(?:\s+servings?)?$/i.exec(yieldText);
+  return { title: clean(recipe.name), description: clean(recipe.description), sourceUrl: url, imageUrl: image(recipe.image, url),
+    servings: serves ? parseQuantity(serves[1]) : null, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
+    ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
+    steps: instructions(recipe.recipeInstructions), prepNotes: '', nutrition: nutrition(recipe.nutrition, url) };
 }
 
 export async function fetchRecipe(raw: string): Promise<RecipeContent> {

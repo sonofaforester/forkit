@@ -1,11 +1,12 @@
 <script lang="ts">
   import { X } from '@lucide/svelte';
   import { ingredientsText } from '$lib/client/recipe-csv';
+  import { uploadRecipePhoto } from '$lib/client/photo-upload';
   import { parseIngredients } from '$lib/domain/ingredients';
   import type { Recipe, RecipeContent } from '$lib/domain/model';
   import { parseQuantity } from '$lib/domain/quantities';
 
-  let { recipe, initial, save, close }: { recipe?: Recipe; initial?: RecipeContent; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void } = $props();
+  let { recipe, initial, workspace, save, close }: { recipe?: Recipe; initial?: RecipeContent; workspace: string; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void } = $props();
   const start = () => recipe ?? initial;
   const originalNotes = () => recipe?.personalNotes ?? '';
   const originalLabels = () => recipe?.labels.join(', ') ?? '';
@@ -20,9 +21,16 @@
   let ingredients = $state(ingredientsText(start()?.ingredients ?? []));
   let steps = $state(start()?.steps.join('\n') ?? '');
   let prepNotes = $state(start()?.prepNotes ?? '');
+  let hasNutrition = $state(!!start()?.nutrition);
+  let calories = $state(start()?.nutrition?.calories ?? 0);
+  let protein = $state(start()?.nutrition?.protein ?? 0);
+  let carbs = $state(start()?.nutrition?.carbs ?? 0);
+  let fat = $state(start()?.nutrition?.fat ?? 0);
+  let nutritionSource = $state(start()?.nutrition?.source || 'Entered by cook');
   let notes = $state(originalNotes());
   let labels = $state(originalLabels());
   let busy = $state(false);
+  let uploading = $state(false);
   let issue = $state('');
 
   async function submit(event: SubmitEvent) {
@@ -32,9 +40,19 @@
     if (servings.trim() && (!base || base.numerator <= 0)) { issue = 'Enter a positive serving quantity, such as 4 or 1 1/2.'; return; }
     busy = true;
     const content = { title: title.trim(), description, sourceUrl, imageUrl, servings: base, yieldText, prepMinutes: prepMinutes ?? null, cookMinutes: cookMinutes ?? null,
-      ingredients: parseIngredients(ingredients), steps: steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean), prepNotes };
+      ingredients: parseIngredients(ingredients), steps: steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean), prepNotes,
+      nutrition: hasNutrition ? { calories, protein, carbs, fat, source: nutritionSource.trim() } : null };
     try { if (await save(content, labels.split(',').map((label) => label.trim()).filter(Boolean), notes)) close(); }
     finally { busy = false; }
+  }
+
+  async function selectPhoto(event: Event) {
+    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    if (!file) return;
+    uploading = true; issue = '';
+    try { imageUrl = await uploadRecipePhoto(file, workspace); }
+    catch (cause) { issue = cause instanceof Error ? cause.message : 'The photo could not be uploaded.'; }
+    finally { uploading = false; }
   }
 </script>
 
@@ -50,10 +68,16 @@
   </div>
   <div><label>Ingredients<textarea bind:value={ingredients} rows="5" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
   <label>Directions<textarea bind:value={steps} rows="5" placeholder="One step per line"></textarea></label>
-  <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo URL<input type="url" bind:value={imageUrl} /></label></div>
+  <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo address<input type="text" inputmode="url" bind:value={imageUrl} placeholder="https://…" /></label></div>
+  <label>Upload photo<input type="file" accept="image/*" disabled={uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{/if}
   <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
   <label>Prep notes<textarea bind:value={prepNotes} rows="2"></textarea></label>
   <label>Personal notes<textarea bind:value={notes} rows="2"></textarea></label>
+  <label class="check-label"><input type="checkbox" bind:checked={hasNutrition} /> Add nutrition per serving</label>
+  {#if hasNutrition}
+    <div class="form-grid"><label>Calories<input type="number" bind:value={calories} min="0" max="100000" step="any" required /></label><label>Protein (g)<input type="number" bind:value={protein} min="0" max="10000" step="any" required /></label><label>Carbs (g)<input type="number" bind:value={carbs} min="0" max="10000" step="any" required /></label><label>Fat (g)<input type="number" bind:value={fat} min="0" max="10000" step="any" required /></label></div>
+    <label>Nutrition source<input bind:value={nutritionSource} required maxlength="250" /></label>
+  {/if}
   {#if issue}<p class="notice" role="alert">{issue}</p>{/if}
-  <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={busy}>{busy ? 'Saving…' : 'Save recipe'}</button></div>
+  <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={busy || uploading}>{busy ? 'Saving…' : 'Save recipe'}</button></div>
 </form>

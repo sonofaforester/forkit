@@ -4,9 +4,9 @@ import type { RequestHandler } from './$types';
 
 const credentials = z.object({ email: z.email(), password: z.string().min(8).max(128), action: z.enum(['signin', 'signup']) });
 
-export const GET: RequestHandler = async ({ locals }) => {
+export const GET: RequestHandler = async ({ locals, platform }) => {
   const user = await locals.getVerifiedUser();
-  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null });
+  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null, deliveryAvailable: !!(platform?.env.INSTACART_API_KEY ?? process.env.INSTACART_API_KEY) });
 };
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {

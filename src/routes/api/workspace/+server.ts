@@ -10,8 +10,9 @@ export const GET: RequestHandler = async ({ locals, platform, url }) => {
   const user = await locals.getVerifiedUser();
   if (!user) error(401, 'Sign in to load your workspace.');
   const day = z.iso.date().safeParse(url.searchParams.get('day'));
+  const chosen = z.uuid().safeParse(url.searchParams.get('workspace'));
   return json(await transaction(platform, async (db) => {
-    const workspace = await findWorkspace(db, user.id, url.searchParams.get('zone') ?? undefined);
+    const workspace = await findWorkspace(db, user.id, url.searchParams.get('zone') ?? undefined, chosen.success ? chosen.data : undefined);
     return loadWorkspace(db, workspace, user.id, day.success ? day.data : undefined);
   }));
 };
@@ -25,7 +26,7 @@ export const POST: RequestHandler = async ({ locals, platform, request, url }) =
   const input = commandSchema.safeParse(parseJson(raw));
   if (!input.success) error(400, 'Some fields are missing or invalid.');
   const result = await transaction(platform, async (db) => {
-    const workspace = await findWorkspace(db, user.id);
+    const workspace = await findWorkspace(db, user.id, undefined, input.data.workspaceId);
     return applyCommand(db, workspace.id, user.id, input.data);
   });
   return json(result);
