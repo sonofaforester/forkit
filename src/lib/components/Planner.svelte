@@ -4,7 +4,7 @@
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
-  import { addDays, displayDay, weekStart } from '$lib/domain/dates';
+  import { addDays, defaultWeekStartsOn, displayDay, weekOffset, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
@@ -13,7 +13,8 @@
     add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; move: (entry: PlanEntry, day: string, slot: MealSlot) => Promise<void>;
     copy: () => void; tools: () => void; nutrition: () => void; online: boolean; canMove: boolean;
   } = $props();
-  const start = $derived(weekStart(day));
+  const firstWeekday = $derived(view.weekStartsOn ?? defaultWeekStartsOn);
+  const start = $derived(weekStart(day, firstWeekday));
   const dates = $derived(Array.from({ length: 7 }, (_, index) => addDays(start, index)));
   const count = $derived(view.plan.filter((entry) => entry.day >= start && entry.day <= dates[6] && entry.kind === 'recipe').length);
   let mode: 'week' | 'month' | 'history' = $state('week');
@@ -28,7 +29,8 @@
   const monthStart = $derived(`${day.slice(0, 7)}-01`);
   const monthEnd = $derived(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate());
   const monthDates = $derived(Array.from({ length: monthEnd }, (_, index) => addDays(monthStart, index)));
-  const monthOffset = $derived((new Date(`${monthStart}T00:00:00Z`).getUTCDay() + 6) % 7);
+  const monthOffset = $derived(weekOffset(monthStart, firstWeekday));
+  const monthWeekdays = $derived([...weekdays.slice(firstWeekday), ...weekdays.slice(0, firstWeekday)]);
   const dateHeading = $derived.by(() => {
     if (mode === 'month') return displayDay(day, { month: 'long', year: 'numeric' });
     if (mode === 'history') return 'Planner history';
@@ -165,7 +167,7 @@
 </div>
 {:else if mode === 'month'}
   <div class="month-grid" aria-label="Month overview">
-    {#each ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as weekday}<small>{weekday}</small>{/each}
+    {#each monthWeekdays as weekday (weekday)}<small>{weekday.slice(0, 3)}</small>{/each}
     {#each Array(monthOffset) as _}<span aria-hidden="true"></span>{/each}
     {#each monthDates as date (date)}
       {@const entries = view.plan.filter((entry) => entry.day === date)}

@@ -10,7 +10,8 @@
   let { view, day, dispatch, close, jump }: { view: WorkspaceView; day: string; dispatch: (change: Change) => Promise<boolean>; close: () => void; jump: (day: string) => void } = $props();
   const initial = () => day;
   let menuName = $state('');
-  let target = $state(addDays(weekStart(initial()), 7));
+  const initialWeek = () => weekStart(day, view.weekStartsOn);
+  let target = $state(addDays(initialWeek(), 7));
   let tool: 'menus' | 'freezer' | 'bulk' = $state('menus');
   let source = $state('');
   let batchId = $state('');
@@ -27,7 +28,7 @@
   let loadingPreview = $state(false);
   let applyingMenu = $state(false);
   let previewIssue = $state('');
-  const start = $derived(weekStart(day));
+  const start = $derived(weekStart(day, view.weekStartsOn));
 
   async function previewMenu(id: string, button: HTMLButtonElement) {
     const date = target;

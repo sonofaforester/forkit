@@ -10,9 +10,16 @@ export function addDays(day: string, offset: number): string {
   return value.toISOString().slice(0, 10);
 }
 
-export function weekStart(day: string): string {
+export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
+export const defaultWeekStartsOn = 1;
+
+export function weekOffset(day: string, firstWeekday = defaultWeekStartsOn): number {
   const weekday = new Date(`${day}T00:00:00Z`).getUTCDay();
-  return addDays(day, -((weekday + 6) % 7));
+  return (weekday - firstWeekday + 7) % weekdays.length;
+}
+
+export function weekStart(day: string, firstWeekday = defaultWeekStartsOn): string {
+  return addDays(day, -weekOffset(day, firstWeekday));
 }
 
 export function displayDay(day: string, options: Intl.DateTimeFormatOptions): string {

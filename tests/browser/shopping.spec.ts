@@ -377,6 +377,65 @@ test('a planned meal can be duplicated or used for leftovers even after its reci
   await apply({ type: 'list-range', start: snapshot.groceries.start, end: snapshot.groceries.end });
 });
 
+test('the personal week start applies offline and follows the account across devices', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const snapshot = await load();
+  const previous = snapshot.weekStartsOn ?? 1;
+  const firstWeekday = previous === 0 ? 6 : 0;
+  const date = localDay();
+  const start = weekStart(date, firstWeekday);
+  const startLabel = displayDay(start, { weekday: 'long', month: 'long', day: 'numeric' });
+  const shortDay = displayDay(start, { weekday: 'short' });
+  const note = `Week boundary ${crypto.randomUUID().slice(0, 8)}`;
+  const command = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change
+  })).text);
+  expect(await command({ type: 'plan-add', kind: 'note', id: crypto.randomUUID(), day: start, slot: 'Dinner', title: note })).toEqual({ status: 'applied' });
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const firstDay = dialog.getByRole('combobox', { name: 'First day of the week', exact: true });
+  await firstDay.selectOption(String(firstWeekday));
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.day-card').first()).toHaveAttribute('aria-label', startLabel);
+  await expect(page.locator('.planner-print > section > h2').first()).toHaveText(startLabel);
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
+  await expect(page.locator('.month-grid > small').first()).toHaveText(shortDay);
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, email);
+    await expect(peer.locator('.day-card').first()).toHaveAttribute('aria-label', startLabel);
+    const saved = await load(peer);
+    expect(saved.weekStartsOn).toBe(firstWeekday);
+    expect(saved.metricUnits).toBe(snapshot.metricUnits);
+    expect(saved.groceries).toMatchObject({ start: snapshot.groceries.start, end: snapshot.groceries.end, rangeRevision: snapshot.groceries.rangeRevision });
+  } finally { await peer.close(); }
+
+  await page.getByRole('button', { name: 'Copy week', exact: true }).click();
+  await expect(dialog.getByLabel('Destination start date')).toHaveValue(addDays(start, 7));
+  const preview = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/copy-week-preview');
+  await dialog.getByRole('button', { name: 'Preview copy', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Copy week preview' })).toBeVisible();
+  expect((await (await preview).json()).additions).toEqual(expect.arrayContaining([expect.objectContaining({ title: note, day: addDays(start, 7) })]));
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'Change dates', exact: true }).click();
+  await dialog.getByRole('button', { name: 'This week', exact: true }).click();
+  await expect(dialog.getByLabel('From', { exact: true })).toHaveValue(start);
+  await expect(dialog.getByLabel('To', { exact: true })).toHaveValue(addDays(start, 6));
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  expect(await command({ type: 'week-start', day: previous })).toEqual({ status: 'applied' });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

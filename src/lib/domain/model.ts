@@ -84,6 +84,7 @@ export type GroceryList = {
 export type WorkspaceView = {
   accountId: string;
   metricUnits?: boolean;
+  weekStartsOn?: number;
   workspaceId: string;
   timeZone: string;
   recipes: Recipe[];

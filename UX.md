@@ -28,6 +28,10 @@ From **Add to plan**, choose **Plan multiple recipes**. Search the library or ch
 
 Open a planned meal and choose **Duplicate** or **Plan as leftover**. Select the destination date and mealtime. The duplicate starts unchecked with the original servings. Leftovers carry the pinned recipe and add no shopping demand. Both actions work offline on cached meals.
 
+## First day of the week
+
+Choose **First day of the week** in **Settings**. The calendar and week-based tools use that day, including while offline after the account has loaded. **This week** fills the grocery dates from the preferred day. Save the range to update the shared grocery list.
+
 ## Move a meal
 
 In the desktop week view, drag an existing meal to a day and mealtime. The destination highlights while dragging. On touch or with a keyboard, open the meal, change its date or mealtime, and save. Ordinary moves sync after reconnecting.

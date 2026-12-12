@@ -38,6 +38,7 @@ export const commandSchema = z.object({
   after: z.array(id).optional(),
   change: z.discriminatedUnion('type', [
     z.object({ type: z.literal('unit-display'), metric: z.boolean() }),
+    z.object({ type: z.literal('week-start'), day: z.number().int().min(0).max(6) }),
     z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), revisionId: id.optional(), content: recipeContent, labels: recipeLabels, personalNotes: text,
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),

@@ -240,6 +240,11 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         on conflict (user_id) do update set metric_units=excluded.metric_units`, [actor, change.metric]);
       return applied;
     }
+    case 'week-start': {
+      await db.query(`insert into fork_it.account_preferences(user_id,week_starts_on) values($1,$2)
+        on conflict (user_id) do update set week_starts_on=excluded.week_starts_on`, [actor, change.day]);
+      return applied;
+    }
     case 'recipe-archive': {
       const result = await db.query('update fork_it.recipes set archived_at = now() where workspace_id = $1 and id = $2 and current_revision_id = $3 and archived_at is null and (private_to is null or private_to=$4)', [ws, change.id, change.expectedRevision, actor]);
       if (result.rowCount) await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
@@ -521,7 +526,7 @@ export async function applyCommand(db: Connection, ws: string, actor: string, co
     ? review('An earlier offline edit could not sync. Review the current plan and grocery list.')
     : await applyChange(db, ws, actor, list, command.change);
   await db.query('insert into fork_it.processed_operations(workspace_id, operation_id, actor_id, fingerprint, result) values($1,$2,$3,$4,$5)', [ws, command.operationId, actor, fingerprint, result]);
-  if (result.status === 'applied' && command.change.type !== 'unit-display') {
+  if (result.status === 'applied' && command.change.type !== 'unit-display' && command.change.type !== 'week-start') {
     await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [ws]);
   }
   return result;

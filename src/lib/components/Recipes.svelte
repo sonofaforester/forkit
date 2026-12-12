@@ -6,8 +6,9 @@
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
 
-  let { recipes, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+  let { recipes, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
     recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
+    weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
   } = $props();
@@ -45,7 +46,7 @@
 
   function openQueueActions() {
     if (!showQueueActions) {
-      queueStart = weekStart(localDay());
+      queueStart = weekStart(localDay(), weekStartsOn);
       queueEnd = addDays(queueStart, 6);
     }
     showQueueActions = !showQueueActions;

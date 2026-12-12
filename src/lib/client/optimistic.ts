@@ -30,7 +30,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     const entry = view.plan.find(({ id }) => id === change.id);
     return !!entry && canPlanOffline(entry);
   }
-  return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
+  return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display' || change.type === 'week-start'
     || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
@@ -191,6 +191,7 @@ function applyManualOffline(view: WorkspaceView, change: ManualChange): Workspac
 
 export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView {
   if (change.type === 'unit-display') return { ...view, metricUnits: change.metric };
+  if (change.type === 'week-start') return { ...view, weekStartsOn: change.day };
   if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);

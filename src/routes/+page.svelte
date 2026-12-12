@@ -29,7 +29,7 @@
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
-  import { addDays, displayDay, localDay, weekStart } from '$lib/domain/dates';
+  import { addDays, defaultWeekStartsOn, displayDay, localDay, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
   import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
@@ -119,6 +119,7 @@
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
   const metricUnits = $derived(view?.metricUnits ?? false);
+  const weekStartsOn = $derived(view?.weekStartsOn ?? defaultWeekStartsOn);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
   const planRecipes = $derived((view?.recipes ?? []).filter((recipe) => !recipe.onlyMe && (!plannerQueue || recipe.queued)));
@@ -901,7 +902,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan}
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
+      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
@@ -1091,7 +1092,7 @@
           <div class="controls" aria-label="Shopping date presets">
             <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate)}>Today</button>
             <button type="button" class="secondary small" onclick={() => useShoppingDates(addDays(currentDate, 1))}>Tomorrow</button>
-            <button type="button" class="secondary small" onclick={() => useShoppingDates(weekStart(currentDate), 7)}>This week</button>
+            <button type="button" class="secondary small" onclick={() => useShoppingDates(weekStart(currentDate, weekStartsOn), 7)}>This week</button>
             <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate, 7)}>Next 7 days</button>
             <button type="button" class="secondary small" onclick={() => useShoppingDates(currentDate, 14)}>Next 14 days</button>
           </div>
@@ -1106,7 +1107,9 @@
           <div class="dialog-actions"><button type="button" class="secondary" onclick={close}>Cancel</button><button class="primary" disabled={!isOnline || busy || syncing || resetTarget.revision !== view.groceries.revision}>Reset list</button></div>
         </form>
       {:else if dialog === 'copy'}
-        <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
+        {#key weekStart(focus, weekStartsOn)}
+          <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus, weekStartsOn)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
+        {/key}
       {:else if dialog === 'pantry'}
         {#key view.workspaceId}<Staples staples={view.staples} stores={view.stores} listId={view.groceries.id} online={isOnline} {canShop} busy={busy || syncing} {dispatch} />{/key}
         {#if isOnline}
@@ -1142,6 +1145,10 @@
         {:else}<p>Reconnect to change stores and aisle defaults.</p>{/if}
       {:else if dialog === 'settings'}
         <MetricToggle metric={metricUnits} disabled={!canShop || busy || syncing} change={setMetricUnits} />
+        <label>First day of the week<select value={weekStartsOn} disabled={!canShop || busy || syncing} onchange={async (event) => {
+          const select = event.currentTarget;
+          if (!await dispatch({ type: 'week-start', day: Number(select.value) })) select.value = String(weekStartsOn);
+        }}>{#each weekdays as weekday, index (weekday)}<option value={index}>{weekday}</option>{/each}</select></label>
         <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><AppUpdate disabled={busy || syncing} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}

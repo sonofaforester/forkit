@@ -2,7 +2,7 @@ import { groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-outpu
 import { groceryRows } from '$lib/domain/model';
 import { transaction } from '$lib/server/database';
 import { tokenHash } from '$lib/server/sharing';
-import { loadGroceryView, loadMetricUnits } from '$lib/server/workspace';
+import { loadAccountPreferences, loadGroceryView } from '$lib/server/workspace';
 import { error } from '@sveltejs/kit';
 import type { PageServerLoad } from './$types';
 
@@ -14,8 +14,9 @@ export const load: PageServerLoad = async ({ params }) => {
       'select workspace_id,user_id from fork_it.grocery_shares where token_hash=$1', [hash]);
     if (!shared) error(404, 'This grocery list is unavailable.');
     const view = await loadGroceryView(db, shared.workspace_id);
+    const { metricUnits } = await loadAccountPreferences(db, shared.user_id);
     return {
-      start: view.groceries.start, end: view.groceries.end, metric: await loadMetricUnits(db, shared.user_id),
+      start: view.groceries.start, end: view.groceries.end, metric: metricUnits,
       groups: groupGroceryItems(remainingGroceries(groceryRows(view), view.groceries), view.stores, view.groceries.defaultStoreId)
     };
   });

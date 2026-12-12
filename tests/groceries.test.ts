@@ -91,4 +91,7 @@ test('meal-plan days remain local through daylight saving changes', () => {
   assert.equal(localDay(new Date('2026-11-02T04:30:00Z'), 'America/New_York'), '2026-11-01');
   assert.equal(addDays('2026-11-01', 1), '2026-11-02');
   assert.equal(weekStart('2026-11-01'), '2026-10-26');
+  assert.equal(weekStart('2026-11-01', 0), '2026-11-01');
+  assert.equal(weekStart('2026-01-01', 0), '2025-12-28');
+  assert.equal(weekStart('2026-01-01', 4), '2026-01-01');
 });
