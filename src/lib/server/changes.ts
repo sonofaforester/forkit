@@ -277,6 +277,14 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       const result = await db.query('insert into fork_it.staples(workspace_id,id,name,store_id,aisle) values($1,$2,$3,$4,$5) on conflict do nothing', [ws, change.id, change.name, change.storeId || null, change.aisle]);
       return result.rowCount ? applied : changed;
     }
+    case 'staple-edit': {
+      if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
+      const { previous } = change;
+      const result = await db.query(`update fork_it.staples set name=$3,store_id=$4,aisle=$5
+        where workspace_id=$1 and id=$2 and name=$6 and store_id is not distinct from $7::uuid and aisle=$8`,
+      [ws, change.id, change.name, change.storeId || null, change.aisle, previous.name, previous.storeId || null, previous.aisle]);
+      return result.rowCount ? applied : changed;
+    }
     case 'staple-remove': {
       await db.query('delete from fork_it.staples where workspace_id=$1 and id=$2', [ws, change.id]);
       return applied;

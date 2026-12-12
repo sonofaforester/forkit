@@ -13,6 +13,7 @@
   import FoodLog from '$lib/components/FoodLog.svelte';
   import Household from '$lib/components/Household.svelte';
   import ShareContent from '$lib/components/ShareContent.svelte';
+  import Staples from '$lib/components/Staples.svelte';
   import PlanTools from '$lib/components/PlanTools.svelte';
   import Planner from '$lib/components/Planner.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
@@ -77,7 +78,6 @@
   let clipper = $state('');
   let recipeClip: RecipeClip | undefined = $state();
   let csvRows: ImportRow[] = $state([]);
-  let stapleText = $state('');
   let storeName = $state('');
   let aisles = $state('');
   let editedStore: Store | undefined = $state();
@@ -94,6 +94,7 @@
 
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
+  const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const selected = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const currentDate = $derived(localDay(new Date(), view?.timeZone));
   const tabItems = [{ id: 'recipes', label: 'Recipes', Icon: BookOpen }, { id: 'plan', label: 'Plan', Icon: CalendarDays }, { id: 'groceries', label: 'Groceries', Icon: ShoppingBasket }] as const;
@@ -549,7 +550,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} canShop={canStoreOffline || (isOnline && !record?.pending.length)} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} {canShop} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}
@@ -661,8 +662,7 @@
       {:else if dialog === 'copy'}
         <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
       {:else if dialog === 'pantry'}
-        <h3>Staples</h3><form class="quick-add" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'staple-add', id: crypto.randomUUID(), name: stapleText, storeId: '', aisle: '' })) stapleText = ''; }}><label class="sr-only" for="new-staple">New staple</label><input id="new-staple" bind:value={stapleText} required maxlength="250" placeholder="Save a frequent purchase" /><button class="primary" disabled={busy}>Save staple</button></form>
-        {#each view.staples as staple (staple.id)}<div class="controls"><strong>{staple.name}</strong><button class="secondary small" onclick={() => dispatch({ type: 'manual-add', listId: view.groceries.id, id: crypto.randomUUID(), input: staple.name, storeId: staple.storeId, aisle: staple.aisle })}>Add to list</button><button class="quiet" onclick={() => dispatch({ type: 'staple-remove', id: staple.id })}>Remove</button></div>{/each}
+        {#key view.workspaceId}<Staples staples={view.staples} stores={view.stores} listId={view.groceries.id} online={isOnline} {canShop} {busy} {dispatch} />{/key}
         <h3>Stores</h3>
         <form class="stack" onsubmit={saveStore}>
           {#if view.stores.length}<label>Store to edit<select value={editedStore?.id ?? ''} onchange={(event) => editStore(view.stores.find((store) => store.id === event.currentTarget.value))}>

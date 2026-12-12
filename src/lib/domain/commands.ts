@@ -12,6 +12,7 @@ const densitySafeAmount = z.object({ numerator: z.number().int().positive(), den
 const slot = z.string().trim().min(1).max(40);
 const store = z.union([id, z.literal('')]);
 const aisleNames = z.array(z.string().trim().min(1).max(100)).max(40);
+const stapleFields = { name, storeId: store, aisle: z.string().max(100) };
 const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
 const recipeImage = z.union([webUrl, z.string().regex(/^\/api\/recipe-photo\?workspace=[a-f0-9-]{36}&id=[a-f0-9-]{36}$/i)]);
 const ingredient = z.object({ id, original: name, name, section: z.string().max(250), amount: amount.nullable(), unit: z.string().max(60) });
@@ -62,7 +63,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
     z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-restore'), listId: id, id, expectedVersion: version }),
-    z.object({ type: z.literal('staple-add'), id, name, storeId: store, aisle: z.string().max(100) }),
+    z.object({ type: z.literal('staple-add'), id, ...stapleFields }),
+    z.object({ type: z.literal('staple-edit'), id, ...stapleFields, previous: z.object(stapleFields) }),
     z.object({ type: z.literal('staple-remove'), id }),
     z.object({ type: z.literal('store-save'), id, name, aisles: aisleNames, previous: z.object({ name, aisles: aisleNames }).optional() }),
     z.object({ type: z.literal('preference-save'), ingredient: name, storeId: id, aisle: z.string().max(100) })

@@ -427,6 +427,55 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
   } finally { await other.close(); }
 });
 
+test('staple edits change future copies and preserve items already on the list', async ({ page }, testInfo) => {
+  await signIn(page);
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const storeId = crypto.randomUUID();
+  const original = `lemons ${marker}`;
+  const updated = `oat rolls ${marker}`;
+  const store = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change: {
+    type: 'store-save', id: storeId, name: `Market ${marker}`, aisles: ['Produce', 'Bakery']
+  } });
+  expect(JSON.parse(store.text)).toEqual({ status: 'applied' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const open = page.getByRole('button', { name: 'Stores & staples', exact: true });
+  await open.click();
+  const organizer = page.getByRole('dialog');
+  const staples = organizer.getByRole('region', { name: 'Staples', exact: true });
+  const row = (text: string) => staples.getByRole('listitem').filter({ hasText: text });
+  const name = staples.getByLabel('Staple', { exact: true });
+  const aisle = staples.getByRole('combobox', { name: 'Staple aisle', exact: true });
+  const copy = async (text: string) => {
+    const button = row(text).getByRole('button', { name: 'Add to list', exact: true });
+    await button.click();
+    await expect(button).toBeEnabled();
+    await organizer.getByRole('button', { name: 'Close', exact: true }).click();
+  };
+  await name.fill(`2 ${original}`);
+  await staples.getByRole('combobox', { name: 'Staple store', exact: true }).selectOption(storeId);
+  await aisle.selectOption('Produce');
+  await staples.getByRole('button', { name: 'Save staple', exact: true }).click();
+  await expect(row(original)).toContainText('Produce');
+  await copy(original);
+  await page.getByRole('button', { name: `Check off ${original}`, exact: true }).click();
+  await expect(page.getByRole('button', { name: `Uncheck ${original}`, exact: true })).toBeVisible();
+
+  await open.click();
+  await row(original).getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(name).toHaveValue(`2 ${original}`);
+  await expect(aisle).toHaveValue('Produce');
+  await name.fill(`3 ${updated}`);
+  await aisle.selectOption('Bakery');
+  await staples.getByRole('button', { name: 'Save changes', exact: true }).click();
+  await expect(row(updated)).toContainText('Bakery');
+  await expect(row(original)).toHaveCount(0);
+  await copy(updated);
+  const kitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(kitchen.groceries.manual.find((item) => item.name === original)).toMatchObject({ storeId, aisle: 'Produce', status: 'checked', amount: { numerator: 2, denominator: 1 } });
+  expect(kitchen.groceries.manual.find((item) => item.name === updated)).toMatchObject({ storeId, aisle: 'Bakery', status: 'needed', amount: { numerator: 3, denominator: 1 } });
+});
+
 test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open;
