@@ -12,13 +12,14 @@ const offlineFiles = [...new Set([...offlinePages, ...publicAssets])];
 const shellMarker = `<meta name="fork-it-build" content="${version}"`;
 let preparing: Promise<void> | undefined;
 
-function prepareOfflineApp() {
+function prepareOfflineApp(checkBuild = false) {
   preparing ??= (async () => {
     const cache = await caches.open(cacheName);
     const cached = await Promise.all(offlineFiles.map((path) => cache.match(path, { ignoreVary: true })));
     const missing = offlineFiles.filter((_, index) => !cached[index]);
-    const pages = await Promise.all(missing.filter((path) => offlinePages.has(path)).map(async (path) => {
-      const response = await fetch(path, { cache: 'reload', redirect: 'error' });
+    const pagesToFetch = checkBuild ? [...offlinePages] : missing.filter((path) => offlinePages.has(path));
+    const pages = await Promise.all(pagesToFetch.map(async (path) => {
+      const response = await fetch(path, { cache: 'no-store', credentials: 'omit', redirect: 'error' });
       if (!response.ok || !(await response.clone().text()).includes(shellMarker)) {
         throw new Error('The offline page belongs to a different Fork It build.');
       }
@@ -32,7 +33,8 @@ function prepareOfflineApp() {
 }
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(prepareOfflineApp());
+  // A stale script can be installed again while a newer worker is waiting.
+  event.waitUntil(prepareOfflineApp(true));
 });
 
 self.addEventListener('activate', (event) => {

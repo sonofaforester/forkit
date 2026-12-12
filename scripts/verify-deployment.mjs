@@ -45,6 +45,7 @@ await verifyWithRetry(async () => {
   assert.equal(install.status, 200, 'iPhone installation guide status');
   assert.equal(worker.status, 200, 'Service worker status');
   assert.match(worker.headers.get('content-type') ?? '', /javascript/);
+  assert.match(worker.headers.get('cache-control') ?? '', /\bno-store\b/, 'Service worker update caching');
   const [{ version }, shellHtml, installHtml, workerCode] = await Promise.all([
     versionResponse.json(), shell.text(), install.text(), worker.text()
   ]);

@@ -38,14 +38,16 @@ test('a mixed deployment cannot replace the offline shell and an upgrade preserv
   const nextVersion = `${version}-upgrade`;
   expect(originals[1]).toContain(version);
   expect(originals[2]).toContain(version);
-  let release: 'original' | 'mixed' | 'next' | 'unavailable' = 'original';
+  let release: 'original' | 'mixed' | 'next' | 'stale-worker' | 'unavailable' = 'original';
   const server = createServer((incoming, outgoing) => {
     const url = new URL(incoming.url!, origin);
     if (url.origin !== origin.origin) { outgoing.writeHead(400).end(); return; }
     const route = shellPaths.indexOf(url.pathname);
     if (route >= 0) {
       if (release === 'unavailable' && route !== 2) { outgoing.writeHead(503).end(); return; }
-      const current = release === 'next' || (release !== 'original' && route === 2);
+      const isWorker = route === 2;
+      const current = release === 'next' || (release === 'stale-worker' && !isWorker) ||
+        ((release === 'mixed' || release === 'unavailable') && isWorker);
       const body = current ? originals[route].replaceAll(version!, nextVersion) : originals[route];
       outgoing.writeHead(200, {
         'Content-Type': route === 2 ? 'application/javascript' : 'text/html; charset=utf-8', 'Cache-Control': 'no-store'
@@ -90,6 +92,10 @@ test('a mixed deployment cannot replace the offline shell and an upgrade preserv
     release = 'next';
     expect(await observeUpdate(page)).toBe('installed');
     expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state)).toBe('installed');
+    release = 'stale-worker';
+    expect(await observeUpdate(page)).toBe('redundant');
+    expect(await page.evaluate(async () => (await navigator.serviceWorker.ready).waiting?.state)).toBe('installed');
+    release = 'next';
     expect(await page.evaluate(async (name) => (await caches.open(name)).delete('/install'), oldCache)).toBe(true);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await expect(page.getByText('Reconnect and reopen Fork It to download the offline app.', { exact: true })).toBeVisible();
