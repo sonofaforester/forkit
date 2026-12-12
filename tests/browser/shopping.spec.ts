@@ -1475,6 +1475,99 @@ test('grocery reset restores the current range and rejects check-offs from befor
   expect(groceryRows(await load()).find(({ name }) => name === laterItem)).toMatchObject({ storeId: alternate, aisle: 'Bulk' });
 });
 
+test('the kitchen default store keeps explicit placements and cached shopping intent', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const marker = first.slice(0, 8);
+  const rice = `store rice ${marker}`;
+  const oil = `store oil ${marker}`;
+  const salt = `store salt ${marker}`;
+  const apples = `apples ${marker}`;
+  const paper = `paper ${marker}`;
+  const { id: listId, start: day } = initial.groceries;
+  const send = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  if (initial.groceries.defaultStoreId) await send({ type: 'store-default', storeId: '', previousStoreId: initial.groceries.defaultStoreId });
+  await send({ type: 'store-save', id: first, name: `Organic Market ${marker}`, aisles: [] });
+  await send({ type: 'store-save', id: second, name: `Corner Shop ${marker}`, aisles: ['Pantry'] });
+  async function plan(title: string) {
+    await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title });
+  }
+  const place = async (name: string, storeId: string) => {
+    const current = await load();
+    const row = groceryRows(current).find((item) => item.name === name)!;
+    await send({ type: 'grocery-place', listId, rangeRevision: current.groceries.rangeRevision, rowKey: row.key, sourceSignature: row.sourceSignature,
+      destination: { storeId, aisle: '' } });
+  };
+  await plan(`1 cup ${rice}`);
+  await place(rice, first);
+  await plan(`2 cups ${rice}`);
+  await plan(`2 cups ${salt}`);
+  await place(salt, '');
+  await plan(`1 tbsp ${oil}`);
+  await send({ type: 'preference-save', ingredient: oil, storeId: second, aisle: 'Pantry' });
+  const before = await load();
+  for (const row of groceryRows(before).filter(({ name }) => name === rice)) {
+    await send({ type: 'grocery-intent', listId, rangeRevision: before.groceries.rangeRevision, rowKey: row.key,
+      intent: { action: 'check', version: before.groceries.generatedState[row.key]?.version ?? 0, sourceSignature: row.sourceSignature,
+        demandSignature: row.demandSignature, amount: { numerator: 48, denominator: 1 } } });
+  }
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Default grocery store').selectOption(first);
+  await dialog.getByRole('button', { name: 'Save default store', exact: true }).click();
+  await expect(dialog.getByText('Default grocery store updated.', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(page.locator('.store-list h2').first()).toHaveText(`Organic Market ${marker}`);
+  const combined = await load();
+  expect(combined.groceries.defaultStoreId).toBe(first);
+  const merged = groceryRows(combined).filter(({ name }) => name === rice);
+  expect(merged).toHaveLength(1);
+  expect(merged[0]).toMatchObject({ storeId: first, amount: { numerator: 144, denominator: 1 } });
+  expect(combined.groceries.generatedState[merged[0].key].covered).toEqual({ numerator: 96, denominator: 1 });
+  expect(groceryRows(combined).find(({ name }) => name === salt)?.storeId).toBe('');
+  expect(groceryRows(combined).find(({ name }) => name === oil)).toMatchObject({ storeId: second, aisle: 'Pantry' });
+
+  const peer = await browser.newPage();
+  try {
+    await signIn(peer, email);
+    await context.setOffline(true);
+    const add = async (name: string) => {
+      await page.getByLabel('Add grocery item').fill(name);
+      await page.getByRole('button', { name: 'Add item', exact: true }).click();
+      await expect(page.getByRole('button', { name: `Check off ${name}`, exact: true })).toBeVisible();
+    };
+    await add(apples);
+    await page.getByLabel('Add grocery item').fill(`1 tbsp ${oil}`);
+    await page.getByRole('button', { name: 'Add item', exact: true }).click();
+    await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+    await page.getByLabel('Shop by store').selectOption('');
+    await add(paper);
+    await send({ type: 'store-default', storeId: second, previousStoreId: first }, peer);
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    const synced = await load(peer);
+    expect(synced.groceries.defaultStoreId).toBe(second);
+    expect(synced.groceries.manual.find(({ name }) => name === apples)?.storeId).toBe(first);
+    expect(synced.groceries.manual.find(({ name }) => name === oil)).toMatchObject({ storeId: second, aisle: 'Pantry' });
+    expect(synced.groceries.manual.find(({ name }) => name === paper)?.storeId).toBe('');
+    const split = groceryRows(synced).filter(({ name }) => name === rice);
+    expect(split).toHaveLength(2);
+    const newFallback = split.find(({ storeId }) => storeId === second)!;
+    expect(synced.groceries.generatedState[newFallback.key].covered).toEqual({ numerator: 48, denominator: 1 });
+    await send({ type: 'store-default', storeId: '', previousStoreId: second }, peer);
+  } finally { await peer.close(); }
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

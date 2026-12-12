@@ -116,6 +116,43 @@ export function groceryStatus(row: GroceryRow, state: GroceryState = unchecked) 
   return { status: 'needed' as const, remaining: row.amount };
 }
 
+export function reassignGroceryStates(previous: GroceryRow[], next: GroceryRow[], saved: Record<string, GroceryState>): Map<string, GroceryState> {
+  const previousByKey = new Map(previous.map((row) => [row.key, row]));
+  const previousBySource = new Map(previous.flatMap((row) => row.sources.map((source) => [source.id, row] as const)));
+  const nextByKey = new Map(next.map((row) => [row.key, row]));
+  const changes = new Map<string, GroceryState>();
+
+  for (const row of previous) {
+    if (!nextByKey.has(row.key)) changes.set(row.key, { ...unchecked, version: (saved[row.key]?.version ?? 0) + 1 });
+  }
+  for (const row of next) {
+    if (previousByKey.get(row.key)?.demandSignature === row.demandSignature) continue;
+    const origins = new Map<GroceryRow, Quantity>();
+    for (const source of row.sources) {
+      const origin = previousBySource.get(source.id);
+      if (origin) origins.set(origin, add(origins.get(origin) ?? quantity(0), source.amount ?? quantity(0)));
+    }
+    const version = [...origins.keys()].reduce((highest, origin) => Math.max(highest, saved[origin.key]?.version ?? 0), saved[row.key]?.version ?? 0) + 1;
+    const [original] = origins.keys();
+    if (origins.size === 1 && original.demandSignature === row.demandSignature) {
+      changes.set(row.key, { ...(saved[original.key] ?? unchecked), version });
+      continue;
+    }
+
+    let covered = quantity(0);
+    for (const [origin, moved] of origins) {
+      const purchased = saved[origin.key]?.covered;
+      if (!purchased || !origin.amount) continue;
+      const used = compare(purchased, origin.amount) < 0 ? purchased : origin.amount;
+      // The purchased quantity could already cover demand that stayed elsewhere.
+      const guaranteed = subtract(used, subtract(origin.amount, moved));
+      if (guaranteed.numerator > 0) covered = add(covered, guaranteed);
+    }
+    changes.set(row.key, { ...unchecked, covered: covered.numerator ? covered : null, version });
+  }
+  return changes;
+}
+
 function metricMeasurement(amount: Quantity, rawUnit: string) {
   const definition = units[normalizeUnit(rawUnit)];
   if (!definition) return { amount, unit: rawUnit };

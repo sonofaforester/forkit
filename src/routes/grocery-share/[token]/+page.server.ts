@@ -16,7 +16,7 @@ export const load: PageServerLoad = async ({ params }) => {
     const view = await loadGroceryView(db, shared.workspace_id);
     return {
       start: view.groceries.start, end: view.groceries.end, metric: await loadMetricUnits(db, shared.user_id),
-      groups: groupGroceryItems(remainingGroceries(groceryRows(view), view.groceries), view.stores)
+      groups: groupGroceryItems(remainingGroceries(groceryRows(view), view.groceries), view.stores, view.groceries.defaultStoreId)
     };
   });
 };

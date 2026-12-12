@@ -1,6 +1,6 @@
 import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
-import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
+import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, reassignGroceryStates, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
@@ -24,11 +24,36 @@ async function validDestination(db: Connection, ws: string, store: string, aisle
   return !!destination;
 }
 
-async function generatedRows(db: Connection, ws: string, list: ListRecord) {
+async function loadGroceryProjection(db: Connection, ws: string, list: ListRecord) {
   const entries = await loadPlan(db, ws, list.start, list.end);
   const preferences = await loadPreferences(db, ws);
   const placements = await loadPlacements(db, ws, list.start, list.end);
-  return projectGroceries(listContributions(entries, list.start, list.end, preferences, placements));
+  return (defaultStoreId = list.defaultStoreId) => projectGroceries(listContributions(entries, list.start, list.end, preferences, placements, defaultStoreId));
+}
+
+async function generatedRows(db: Connection, ws: string, list: ListRecord) {
+  const project = await loadGroceryProjection(db, ws, list);
+  return project();
+}
+
+async function changeDefaultStore(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'store-default' }>): Promise<CommandResult> {
+  if (list.defaultStoreId !== change.previousStoreId) return review('The default store changed. Review the current setting and try again.');
+  if (list.defaultStoreId === change.storeId) return applied;
+  if (!await validDestination(db, ws, change.storeId, '')) return review('That store is unavailable.');
+  const project = await loadGroceryProjection(db, ws, list);
+  const previous = project();
+  const next = project(change.storeId);
+  const { rows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
+    where workspace_id=$1 and range_revision=$2`, [ws, list.rangeRevision]);
+  const reassigned = reassignGroceryStates(previous, next, Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state])));
+  if (reassigned.size) {
+    const updates = [...reassigned].map(([row_key, state]) => ({ row_key, state }));
+    await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state)
+      select $1,$2,row_key,state from jsonb_to_recordset($3::jsonb) as updated(row_key text,state jsonb)
+      on conflict (workspace_id,range_revision,row_key) do update set state=excluded.state`, [ws, list.rangeRevision, JSON.stringify(updates)]);
+  }
+  await db.query('update fork_it.grocery_lists set default_store_id=$2 where workspace_id=$1', [ws, change.storeId || null]);
+  return applied;
 }
 
 async function generatedState(db: Connection, ws: string, list: ListRecord, key: string) {
@@ -405,6 +430,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         on conflict (workspace_id,id) do update set name=excluded.name, aisles=excluded.aisles`, [ws, change.id, change.name, [...new Set(change.aisles)]]);
       return applied;
     }
+    case 'store-default': return changeDefaultStore(db, ws, list, change);
     case 'preference-save': {
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
       await db.query(`insert into fork_it.grocery_preferences(workspace_id,ingredient_id,store_id,aisle) values($1,$2,$3,$4)

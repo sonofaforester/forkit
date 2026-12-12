@@ -98,6 +98,8 @@
   let aisles = $state('');
   let editedStore: Store | undefined = $state();
   let editedAisles: string[] = $state([]);
+  let defaultStoreChoice = $state('');
+  let originalDefaultStore = $state('');
   let placementIngredient = $state('');
   let placementStore = $state('');
   let placementAisle = $state('');
@@ -584,6 +586,25 @@
     aisles = '';
   }
 
+  function openPantry() {
+    editStore();
+    originalDefaultStore = view?.groceries.defaultStoreId ?? '';
+    defaultStoreChoice = originalDefaultStore;
+    dialog = 'pantry';
+  }
+
+  async function saveDefaultStore(event: SubmitEvent) {
+    event.preventDefault();
+    if (await dispatch({ type: 'store-default', storeId: defaultStoreChoice, previousStoreId: originalDefaultStore })) {
+      originalDefaultStore = defaultStoreChoice;
+      message = 'Default grocery store updated.';
+    } else if (isOnline) {
+      await refresh();
+      originalDefaultStore = view?.groceries.defaultStoreId ?? '';
+      defaultStoreChoice = originalDefaultStore;
+    }
+  }
+
   async function saveStore(event: SubmitEvent) {
     event.preventDefault();
     const previous = editedStore;
@@ -785,7 +806,7 @@
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry} />{/if}
     </main>
   </div>
 {/if}
@@ -960,6 +981,15 @@
         {#key view.workspaceId}<Staples staples={view.staples} stores={view.stores} listId={view.groceries.id} online={isOnline} {canShop} busy={busy || syncing} {dispatch} />{/key}
         {#if isOnline}
           <h3>Stores</h3>
+          {#if view.stores.length}
+            <form class="stack" onsubmit={saveDefaultStore}>
+              <label for="default-grocery-store">Default grocery store</label>
+              <select id="default-grocery-store" bind:value={defaultStoreChoice}>
+                <option value="">No default store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}
+              </select>
+              <button class="secondary" disabled={busy || syncing || defaultStoreChoice === originalDefaultStore}>Save default store</button>
+            </form>
+          {/if}
           <form class="stack" onsubmit={saveStore}>
             {#if view.stores.length}<label>Store to edit<select value={editedStore?.id ?? ''} onchange={(event) => editStore(view.stores.find((store) => store.id === event.currentTarget.value))}>
               <option value="">Add a new store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}

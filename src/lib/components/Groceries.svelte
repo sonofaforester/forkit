@@ -11,8 +11,9 @@
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { parseIngredient } from '$lib/domain/ingredients';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
-  import { groceryItemInput, groceryRows, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
+  import { groceryItemInput, groceryRows, shoppingStores, type ManualItem, type PlanEntry, type Store, type WorkspaceView } from '$lib/domain/model';
 
   let { view, dispatch, editRange, resetList, manage, openMeal, online, canShop, busy, syncedAt, deliveryAvailable, wakeAllowed }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; resetList: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; busy: boolean; syncedAt?: number; deliveryAvailable: boolean; wakeAllowed: boolean } = $props();
   const wakePreference = 'fork-it-shopping-keep-awake';
@@ -54,7 +55,7 @@
   const syncLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const generated = $derived(groceryRows(view));
   const meals = $derived(new Map(view.plan.map((entry) => [entry.id, entry])));
-  const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
+  const stores = $derived(shoppingStores(view.stores, list.defaultStoreId));
   const storeFilter = $derived(stores.find(({ id }) => id === selectedStore)?.id);
   const visibleStores = $derived(storeFilter === undefined ? stores : stores.filter(({ id }) => id === storeFilter));
   const query = $derived(normalizeIngredient(search));
@@ -76,7 +77,7 @@
   });
   const selectedItems = $derived(storeFilter === undefined ? needed : needed.filter(({ storeId }) => storeId === storeFilter));
   const count = $derived(selectedItems.length);
-  const shareGroups = $derived(groupGroceryItems(selectedItems, view.stores));
+  const shareGroups = $derived(groupGroceryItems(selectedItems, view.stores, list.defaultStoreId));
 
   onMount(() => {
     wakeSupported = typeof navigator.wakeLock?.request === 'function';
@@ -245,7 +246,12 @@
     event.preventDefault();
     const submitted = itemText;
     if (!submitted.trim()) return;
-    const added = await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: submitted.trim(), storeId: storeFilter ?? '', aisle: '' });
+    const id = crypto.randomUUID();
+    const input = submitted.trim();
+    const ingredient = normalizeIngredient(parseIngredient(input, '', id).name);
+    const saved = view.preferences.find(({ ingredientId }) => ingredientId === ingredient);
+    const destination = storeFilter !== undefined ? { storeId: storeFilter, aisle: '' } : saved ?? { storeId: list.defaultStoreId ?? '', aisle: '' };
+    const added = await dispatch({ type: 'manual-add', listId: list.id, id, input, storeId: destination.storeId, aisle: destination.aisle });
     if (added && itemText === submitted) itemText = '';
   }
 

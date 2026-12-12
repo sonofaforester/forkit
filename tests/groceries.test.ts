@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
+import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, reassignGroceryStates, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
 import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
 import { parseIngredient } from '../src/lib/domain/ingredients.ts';
 import { add, formatExactQuantity, formatQuantity, parseQuantity, quantity } from '../src/lib/domain/quantities.ts';
@@ -69,6 +69,22 @@ test('stale operations cannot revive rows or overwrite newer shopping decisions'
   assert.equal(applyGroceryIntent(row, { ...unchecked, version: 1 }, intent), null);
   const [changed] = projectGroceries([{ ...rice, id: 'replacement/rice' }]);
   assert.equal(applyGroceryIntent(changed, unchecked, intent), null);
+});
+
+test('default store changes preserve exact coverage without double-counting when rows merge or split', () => {
+  const second = { ...rice, id: 'meal-b/rice', amount: quantity(1), storeId: 'market' };
+  const unassigned = projectGroceries([rice, second]).find((row) => row.storeId === '')!;
+  const assigned = projectGroceries([rice, second]).find((row) => row.storeId === 'market')!;
+  const [merged] = projectGroceries([{ ...rice, storeId: 'market' }, second]);
+  const moved = reassignGroceryStates([unassigned, assigned], [merged], {
+    [unassigned.key]: { ...unchecked, covered: quantity(48), version: 3 },
+    [assigned.key]: { ...unchecked, covered: quantity(48), version: 4 }
+  });
+  assert.deepEqual(moved.get(merged.key), { ...unchecked, covered: quantity(96), version: 5 });
+  assert.deepEqual(moved.get(unassigned.key), { ...unchecked, version: 4 });
+  const split = reassignGroceryStates([merged], [unassigned, assigned], Object.fromEntries(moved));
+  assert.deepEqual(split.get(unassigned.key), { ...unchecked, covered: quantity(48), version: 6 });
+  assert.deepEqual(split.get(assigned.key), { ...unchecked, version: 6 });
 });
 
 test('meal-plan days remain local through daylight saving changes', () => {

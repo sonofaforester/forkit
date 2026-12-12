@@ -74,6 +74,7 @@ export type GroceryList = {
   end: string;
   revision: number;
   rangeRevision: number;
+  defaultStoreId?: string;
   generatedState: Record<string, GroceryState>;
   manual: ManualItem[];
   lastRemovedManual?: ManualItem;
@@ -101,7 +102,7 @@ export type WorkspaceView = {
   mealSlots: MealSlot[];
 };
 
-export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = [], placements: GroceryPlacement[] = []): Contribution[] {
+export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = [], placements: GroceryPlacement[] = [], defaultStoreId = ''): Contribution[] {
   const destinations = new Map(preferences.map((preference) => [preference.ingredientId, preference]));
   const localDestinations = new Map(placements.map((placement) => [placement.sourceId, placement]));
   return entries.flatMap((entry) => {
@@ -116,7 +117,7 @@ export function listContributions(entries: PlanEntry[], start: string, end: stri
         name: ingredient.name,
         amount: ingredient.amount && scale ? multiply(ingredient.amount, scale) : ingredient.amount,
         unit: ingredient.unit,
-        storeId: destination?.storeId ?? '',
+        storeId: destination?.storeId ?? defaultStoreId,
         aisle: destination?.aisle ?? '',
         source: `${entry.title} · ${entry.day}`
       };
@@ -127,7 +128,13 @@ export function listContributions(entries: PlanEntry[], start: string, end: stri
 export type GroceryView = Pick<WorkspaceView, 'plan' | 'groceries' | 'stores' | 'preferences' | 'placements'>;
 
 export function groceryRows(view: Omit<GroceryView, 'stores'>): GroceryRow[] {
-  return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements));
+  return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements, view.groceries.defaultStoreId));
+}
+
+export function shoppingStores(stores: Store[], defaultStoreId = ''): Store[] {
+  const available = [{ id: '', name: 'Unassigned', aisles: [] }, ...stores];
+  const preferred = stores.find((store) => store.id === defaultStoreId);
+  return preferred ? [preferred, ...available.filter((store) => store.id !== preferred.id)] : available;
 }
 
 export function manualItem(id: string, input: string, storeId = '', aisle = ''): ManualItem {

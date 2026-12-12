@@ -1,5 +1,5 @@
 import { displayGroceryAmount, groceryStatus, type GroceryRow } from './groceries.ts';
-import type { GroceryList, Store } from './model.ts';
+import { shoppingStores, type GroceryList, type Store } from './model.ts';
 import type { Quantity } from './quantities.ts';
 
 type GroceryItem = { name: string; amount: Quantity | null; unit: string };
@@ -16,8 +16,8 @@ export function remainingGroceries(generated: GroceryRow[], list: Pick<GroceryLi
   ];
 }
 
-export function groupGroceryItems(items: PlacedItem[], stores: Store[]): GroceryGroup[] {
-  return [{ id: '', name: 'Unassigned', aisles: [] }, ...stores].map((store) => {
+export function groupGroceryItems(items: PlacedItem[], stores: Store[], defaultStoreId = ''): GroceryGroup[] {
+  return shoppingStores(stores, defaultStoreId).map((store) => {
     const atStore = items.filter((item) => item.storeId === store.id);
     const aisles = [...store.aisles, ''].map((aisle) => ({
       name: aisle,
