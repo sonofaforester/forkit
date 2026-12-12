@@ -18,8 +18,8 @@ function shareableRecipe(content: RecipeContent): RecipeContent {
   return content.imageUrl.startsWith('/api/recipe-photo?') ? { ...content, imageUrl: '' } : content;
 }
 
-async function lookup(db: Connection, token: string): Promise<SharedContent> {
-  const { rows: [shared] } = await db.query<SharedContent>('select kind,title,content from fork_it.content_shares where token_hash=$1 and expires_at>now()', [await tokenHash(token)]);
+async function lookup(db: Connection, hash: string): Promise<SharedContent> {
+  const { rows: [shared] } = await db.query<SharedContent>('select kind,title,content from fork_it.content_shares where token_hash=$1 and expires_at>now()', [hash]);
   if (!shared) error(404, 'This share link expired or was revoked.');
   return shared;
 }
@@ -28,7 +28,8 @@ export const GET: RequestHandler = async ({ locals, url }) => {
   if (!await locals.getVerifiedUser()) error(401, 'Sign in to review a shared recipe or menu.');
   const token = tokenSchema.safeParse(url.searchParams.get('token'));
   if (!token.success) error(404, 'This share link is not valid.');
-  return json(await transaction((db) => lookup(db, token.data)));
+  const hash = await tokenHash(token.data);
+  return json(await transaction((db) => lookup(db, hash)));
 };
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {
@@ -41,11 +42,14 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   return json(await transaction(async (db) => {
     const workspace = await findWorkspace(db, user.id, undefined, input.workspace);
     if (input.action === 'save-menu') {
-      const shared = await lookup(db, input.token);
+      const hash = await tokenHash(input.token);
+      const shared = await lookup(db, hash);
       if (shared.kind !== 'menu') error(400, 'This link contains a recipe, not a menu.');
       await groceryList(db, workspace.id, true);
       const menuId = crypto.randomUUID();
-      await db.query('insert into fork_it.menus(workspace_id,id,name) values($1,$2,$3)', [workspace.id, menuId, shared.title]);
+      const inserted = await db.query(`insert into fork_it.menus(workspace_id,id,name,source_share_hash) values($1,$2,$3,$4)
+        on conflict (workspace_id,source_share_hash) do nothing`, [workspace.id, menuId, shared.title, hash]);
+      if (!inserted.rowCount) return { saved: true };
       const recipes = new Map<string, { id: string; revision: string; content: RecipeContent }>();
       for (const entry of shared.content) if (entry.revision_id && entry.recipe && !recipes.has(entry.revision_id)) {
         recipes.set(entry.revision_id, { id: crypto.randomUUID(), revision: crypto.randomUUID(), content: entry.recipe });

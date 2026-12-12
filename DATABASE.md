@@ -42,6 +42,7 @@ All workspace-owned tables carry `workspace_id`. Apply composite foreign keys co
 | Area | Records and invariants |
 | --- | --- |
 | Reusable menus | `menus`, `menu_entries` store entries by relative day and meal slot. Applying a menu creates independent plan entries in one transaction. |
+| Shared menu copies | `menus.source_share_hash` records the link hash for an imported menu. The combination of kitchen and link hash is unique among retained copies. Manual menus leave the hash empty. |
 | Freezer | `freezer_batches` record the recipe revision, prep date, yield, and portions. `freezer_reservations` link a batch and a frozen plan entry. Lock the batch on reserve, release, or consume. Enforce available portions and create or move the thaw reminder with the reservation. |
 | Cooking | `cook_sessions` keep recipe revision and optional plan-entry links. Progress tracks completed stable step and ingredient IDs. Named timers persist absolute deadlines. Scope sessions to their user. |
 | Sharing and discovery | Invitations, saved searches, ratings, recipe visibility rules, feed credentials, and revocation state arrive with the workflows that use them. Keep public or invite tokens separate from membership. |

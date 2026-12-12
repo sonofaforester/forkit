@@ -100,6 +100,8 @@
   let joinToken = $state('');
   let shareToken = $state('');
   let incomingMenu: Extract<SharedContent, { kind: 'menu' }> | undefined = $state(undefined);
+  let savingSharedMenu = $state(false);
+  let sharedMenuIssue = $state('');
 
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
@@ -654,7 +656,7 @@
     try {
       const shared = await api<SharedContent>(`/api/shares?${new URLSearchParams({ token: shareToken })}`);
       if (shared.kind === 'recipe') { shareToken = ''; showEditor(undefined, shared.content); }
-      else { incomingMenu = shared; dialog = 'shared-menu'; }
+      else { incomingMenu = shared; sharedMenuIssue = ''; dialog = 'shared-menu'; }
     } catch (cause) { message = describe(cause); }
   }
 </script>
@@ -708,10 +710,22 @@
     {:else if dialog === 'food-log'}
       <FoodLog {view} startDay={focus} {dispatch} {close} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
-      <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div><ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · {entry.slot} · {entry.title}</li>{/each}</ul><button class="primary" onclick={async () => {
-        try { await api('/api/shares', 'POST', { action: 'save-menu', workspace: view.workspaceId, token: shareToken }); shareToken = ''; await refresh(); dialog = 'plan-tools'; }
-        catch (cause) { message = describe(cause); }
-      }}>Save menu and recipes</button>
+      <div class="dialog-heading"><h2>{incomingMenu.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+      <ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · {entry.slot} · {entry.title}</li>{/each}</ul>
+      {#if sharedMenuIssue}<p role="alert">{sharedMenuIssue}</p>{/if}
+      <button class="primary" disabled={savingSharedMenu} onclick={async () => {
+        const token = shareToken;
+        savingSharedMenu = true;
+        sharedMenuIssue = '';
+        try {
+          await api('/api/shares', 'POST', { action: 'save-menu', workspace: view.workspaceId, token });
+          if (shareToken === token) shareToken = '';
+          await refresh();
+          if (dialog === 'shared-menu' && !shareToken) dialog = 'plan-tools';
+        } catch (cause) {
+          if (shareToken === token) sharedMenuIssue = describe(cause);
+        } finally { savingSharedMenu = false; }
+      }}>{savingSharedMenu ? 'Saving menu…' : 'Save menu and recipes'}</button>
     {:else if dialog === 'recipe-editor'}
       <RecipeEditor recipe={editingRecipe} initial={initialRecipe} {importNotes} workspace={view.workspaceId} save={async (content, labels, personalNotes) => {
         if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {

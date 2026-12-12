@@ -28,6 +28,7 @@ Use original recipes and a disposable database. Stub external recipe pages and p
 ## Follow-on regression scenarios
 
 - Menus create independent entries and honor local dates across time-zone and daylight-saving boundaries. Bulk operations either complete as a whole or leave the source plan intact on failure.
+- Import a friend’s shared menu twice by retrying a lost response. Verify one copy, preserved recipe versions and servings, and exclusion of personal notes and private uploads. Revoke the link and verify the recipient can still apply the saved menu while new imports fail.
 - Concurrent freezer reservations cannot overbook a batch. Moving a frozen meal updates its thaw reminder, canceling releases its portions, and cooking from inventory contributes zero new recipe ingredients.
 - Cook mode restores ingredient and step progress and computes remaining time from saved deadlines after resume. Probe wake-lock availability and keep the flow usable without it.
 - Revoked memberships, invitations, and calendar feeds cannot be reused. Private recipes respect visibility rules in direct reads, search, menus, exports, and generated list detail.

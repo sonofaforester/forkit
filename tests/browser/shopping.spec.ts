@@ -1294,6 +1294,100 @@ test('opened recipe photos survive an offline relaunch and clear on sign-out', a
   await expect.poll(stored).toBe(false);
 });
 
+test('a shared menu imports once, keeps pinned recipes and applies after revocation', async ({ page, browser }, testInfo) => {
+  await signIn(page, 'planner@example.test');
+  const owner: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const start = owner.groceries.start;
+  const id = crypto.randomUUID();
+  const menuId = crypto.randomUUID();
+  const menuName = `Hike meals ${menuId.slice(0, 8)}`;
+  const slot = `Trail lunch ${id.slice(0, 8)}`;
+  const title = `Almond biscuits ${id.slice(0, 8)}`;
+  const photo = await uploadTestPhoto(page, owner.workspaceId, '#b5aa7b');
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: '', imageUrl: photo, servings: { numerator: 2, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, ingredients: [], steps: ['Use the original dough.'], prepNotes: ''
+  };
+  const send = async (change: Record<string, unknown>) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: owner.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: 'Private picnic notes' });
+  const original: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const revisionId = original.recipes.find((recipe) => recipe.id === id)!.revisionId;
+  const servings = { numerator: 3, denominator: 2 };
+  await send({ type: 'meal-slot-add', name: slot });
+  for (const day of [start, addDays(start, 1)]) {
+    await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot, kind: 'recipe', recipeId: id, servings });
+  }
+  await send({ type: 'menu-save', id: menuId, name: menuName, start });
+  await send({ type: 'recipe-save', id, expectedRevision: revisionId, content: { ...content, steps: ['Use the revised dough.'] }, labels: [], personalNotes: '' });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+  const menuRow = page.getByRole('button', { name: `Preview ${menuName}`, exact: true }).locator('..');
+  await menuRow.getByRole('button', { name: 'Share menu', exact: true }).click();
+  await menuRow.getByRole('button', { name: 'Create or replace link' }).click();
+  const link = await menuRow.getByRole('textbox', { name: 'Share link' }).inputValue();
+
+  const recipient = await browser.newPage(testInfo.project.use);
+  try {
+    await recipient.goto(link);
+    await submitCredentials(recipient, 'other@example.test');
+    await recipient.getByRole('button', { name: 'Review shared item' }).click();
+    const dialog = recipient.getByRole('dialog');
+    await expect(dialog.getByRole('heading', { name: menuName })).toBeVisible();
+    await expect(dialog.getByText(`Day 2 · ${slot} · ${title}`)).toBeVisible();
+    const token = new URL(link).searchParams.get('share');
+    const offered = await requestOn(recipient, `/api/shares?token=${token}`);
+    expect(offered.status).toBe(200);
+    expect(offered.text).not.toContain('Private picnic notes');
+    expect(offered.text).not.toContain(photo);
+
+    await recipient.evaluate(() => {
+      const normal = window.fetch.bind(window);
+      window.fetch = async (input, options) => {
+        if (input === '/api/shares' && options?.method === 'POST') {
+          const copies = await Promise.all([normal(input, options), normal(input, options)]);
+          if (copies.every((response) => response.ok)) {
+            window.fetch = normal;
+            throw new Error('The menu save response was lost.');
+          }
+          return copies.find((response) => !response.ok)!;
+        }
+        return normal(input, options);
+      };
+    });
+    const save = dialog.getByRole('button', { name: 'Save menu and recipes' });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toHaveText('The menu save response was lost.');
+    await save.click();
+    const copiedMenu = dialog.getByRole('button', { name: `Preview ${menuName}`, exact: true });
+    await expect(copiedMenu).toHaveCount(1);
+    const kitchen: WorkspaceView = JSON.parse((await requestOn(recipient, '/api/workspace')).text);
+    const copies = kitchen.recipes.filter((recipe) => recipe.title === title);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toMatchObject({ steps: ['Use the original dough.'], imageUrl: '', personalNotes: '' });
+    expect(copies[0].id).not.toBe(id);
+    expect(copies[0].revisionId).not.toBe(revisionId);
+
+    await menuRow.getByRole('button', { name: 'Revoke link', exact: true }).click();
+    await expect(menuRow.getByRole('status')).toHaveText('Share link revoked.');
+    expect((await requestOn(recipient, `/api/shares?token=${token}`)).status).toBe(404);
+    expect((await requestOn(recipient, '/api/shares', 'POST', { action: 'save-menu', workspace: kitchen.workspaceId, token })).status).toBe(404);
+    const target = kitchen.groceries.start;
+    await dialog.getByLabel('Apply to starting date').fill(target);
+    await copiedMenu.click();
+    await dialog.getByRole('button', { name: 'Apply menu', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    const planned: WorkspaceView = JSON.parse((await requestOn(recipient, '/api/workspace')).text);
+    const entries = planned.plan.filter((entry) => entry.title === title);
+    expect(entries).toMatchObject([target, addDays(target, 1)].map((day) => ({
+      day, slot, servings, recipeId: copies[0].id, revisionId: copies[0].revisionId
+    })));
+  } finally { await recipient.close(); }
+});
+
 test('household invitation and explicit recipe sharing respect revocation and privacy', async ({ page, browser }, testInfo) => {
   await signIn(page);
   const owner = JSON.parse((await requestOn(page, '/api/workspace')).text);

@@ -39,6 +39,8 @@ The first release supports a personal workspace and access from multiple devices
 | R10 | Household invitations with individual accounts, recipe visibility controls, grocery sharing and printing, and a revocable iCalendar feed. |
 | R11 | Image and social recipe capture, a desktop clipper, nutrition totals and food logging, friend recipe and menu sharing, and grocery delivery handoff. Sequence these by demand and integration feasibility. |
 
+A signed-in recipient can save a shared menu and its pinned recipe versions as independent copies in their kitchen. Repeating the save from the same link retains a single copy of the menu in that kitchen. Revoking the link blocks new imports and leaves previously saved copies available.
+
 ## Release checks and open decisions
 
 Measure whether a new user can save a recipe, schedule it, and reach a usable grocery list. The launch gate includes an installed-iPhone airplane-mode shopping run and a conflicting desktop edit during that run. [Roadmap](ROADMAP.md) · [Testing](TESTING.md)
