@@ -1,13 +1,18 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { ChefHat, ChevronLeft, ChevronRight, Clock3, X } from '@lucide/svelte';
+  import MetricToggle from '$lib/components/MetricToggle.svelte';
+  import { displayRecipeAmount } from '$lib/domain/groceries';
   import type { RecipeContent } from '$lib/domain/model';
-  import { divide, formatQuantity, multiply, type Quantity } from '$lib/domain/quantities';
+  import { divide, multiply, type Quantity } from '$lib/domain/quantities';
 
   type CookRecipe = { key: string; recipe: RecipeContent; servings: Quantity | null };
   type Progress = { step: number; ingredients: string[]; steps: number[] };
   type Timer = { id: string; name: string; deadline: number };
-  let { recipes, activeKey, storageKey, close }: { recipes: CookRecipe[]; activeKey: string; storageKey: string; close: () => void } = $props();
+  let { recipes, activeKey, storageKey, metric, setMetric, unitControlDisabled, close }: {
+    recipes: CookRecipe[]; activeKey: string; storageKey: string; metric: boolean;
+    setMetric: (metric: boolean) => Promise<boolean>; unitControlDisabled: boolean; close: () => void;
+  } = $props();
   let selected = $state('');
   let progress: Record<string, Progress> = $state({});
   let timers: Timer[] = $state([]);
@@ -20,6 +25,7 @@
   let mounted = false;
   let wakePending = false;
   const opened = $derived(recipes.find((entry) => entry.key === (selected || activeKey)) ?? recipes[0]);
+  const scale = $derived(opened?.recipe.servings && opened.servings ? divide(opened.servings, opened.recipe.servings) : null);
   const progressState = $derived((opened && progress[opened.key]) ?? { step: 0, ingredients: [], steps: [] });
 
   function update(change: Partial<Progress>) { if (opened) progress[opened.key] = { ...progressState, ...change }; }
@@ -82,7 +88,9 @@
   {:else if opened.recipe.steps.length}
     <div class="cook-step"><small>Step {progressState.step + 1} of {opened.recipe.steps.length}</small><p>{opened.recipe.steps[progressState.step]}</p><label class="check-label"><input type="checkbox" checked={progressState.steps.includes(progressState.step)} onchange={() => update({ steps: progressState.steps.includes(progressState.step) ? progressState.steps.filter((item) => item !== progressState.step) : [...progressState.steps, progressState.step] })} /> Step complete</label><div class="controls"><button class="secondary" disabled={progressState.step === 0} onclick={() => update({ step: progressState.step - 1 })}><ChevronLeft size={18} /> Previous</button><button class="secondary" disabled={progressState.step === opened.recipe.steps.length - 1} onclick={() => update({ step: progressState.step + 1 })}>Next <ChevronRight size={18} /></button></div></div>
   {/if}
-  <h3>Ingredients</h3><ul class="cook-ingredients">{#each opened.recipe.ingredients as ingredient (ingredient.id)}<li><label class="check-label"><input type="checkbox" checked={progressState.ingredients.includes(ingredient.id)} onchange={() => update({ ingredients: progressState.ingredients.includes(ingredient.id) ? progressState.ingredients.filter((item) => item !== ingredient.id) : [...progressState.ingredients, ingredient.id] })} /> {ingredient.amount && opened.recipe.servings && opened.servings ? `${formatQuantity(multiply(ingredient.amount, divide(opened.servings, opened.recipe.servings)))} ${ingredient.unit} ${ingredient.name}` : ingredient.original}</label></li>{/each}</ul>
+  <h3>Ingredients</h3>
+  <MetricToggle {metric} disabled={unitControlDisabled} change={setMetric} />
+  <ul class="cook-ingredients">{#each opened.recipe.ingredients as ingredient (ingredient.id)}<li><label class="check-label"><input type="checkbox" checked={progressState.ingredients.includes(ingredient.id)} onchange={() => update({ ingredients: progressState.ingredients.includes(ingredient.id) ? progressState.ingredients.filter((item) => item !== ingredient.id) : [...progressState.ingredients, ingredient.id] })} /> {ingredient.amount && (metric || scale) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metric)} ${ingredient.name}` : ingredient.original}</label></li>{/each}</ul>
   <h3>Timers</h3>
   {#each timers as timer (timer.id)}<div class="controls timer"><Clock3 size={19} /><strong>{timer.name}</strong><span role={timer.deadline <= now ? 'status' : 'timer'}>{timeLeft(timer.deadline)}</span><button class="quiet" onclick={() => timers = timers.filter((item) => item.id !== timer.id)}>Remove</button></div>{/each}
   {#if timers.length < 5}<form class="form-grid" onsubmit={addTimer}><label>Timer name<input bind:value={timerName} placeholder="Roast vegetables" maxlength="80" /></label><label>Minutes<input type="number" min="1" max="720" bind:value={minutes} required /></label><button class="secondary">Start timer</button></form>{/if}

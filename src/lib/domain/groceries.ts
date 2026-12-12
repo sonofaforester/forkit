@@ -116,7 +116,22 @@ export function groceryStatus(row: GroceryRow, state: GroceryState = unchecked) 
   return { status: 'needed' as const, remaining: row.amount };
 }
 
-export function groceryMeasurement(amount: Quantity, unit: string) {
+function metricMeasurement(amount: Quantity, rawUnit: string) {
+  const definition = units[normalizeUnit(rawUnit)];
+  if (!definition) return { amount, unit: rawUnit };
+  const canonical = multiply(amount, definition.factor);
+  if (definition.family === 'us-volume') return { amount: multiply(canonical, quantity(157_725_491, 32_000_000)), unit: 'ml' };
+  return { amount: canonical, unit: definition.canonical };
+}
+
+export function groceryMeasurement(amount: Quantity, unit: string, metric = false) {
+  if (metric) {
+    const measurement = metricMeasurement(amount, unit);
+    if ((measurement.unit === 'ml' || measurement.unit === 'g') && compare(measurement.amount, quantity(1000)) >= 0) {
+      return { amount: multiply(measurement.amount, quantity(1, 1000)), unit: measurement.unit === 'ml' ? 'l' : 'kg' };
+    }
+    return measurement;
+  }
   if (unit === 'tsp') {
     if (compare(amount, quantity(24)) >= 0) return { amount: multiply(amount, quantity(1, 48)), unit: 'cup' };
     if (compare(amount, quantity(3)) >= 0) return { amount: multiply(amount, quantity(1, 3)), unit: 'tbsp' };
@@ -124,18 +139,13 @@ export function groceryMeasurement(amount: Quantity, unit: string) {
   return { amount, unit };
 }
 
-export function displayGroceryAmount(amount: Quantity | null, unit: string): string {
+export function displayGroceryAmount(amount: Quantity | null, unit: string, metric = false): string {
   if (!amount) return '';
-  const measurement = groceryMeasurement(amount, unit);
+  const measurement = groceryMeasurement(amount, unit, metric);
   return [formatQuantity(measurement.amount), measurement.unit].filter(Boolean).join(' ');
 }
 
 export function displayRecipeAmount(amount: Quantity, rawUnit: string, metric: boolean): string {
-  const unit = normalizeUnit(rawUnit);
-  if (!metric) return `${formatQuantity(amount)}${rawUnit ? ` ${rawUnit}` : ''}`;
-  const definition = units[unit];
-  if (!definition) return `${formatQuantity(amount)}${rawUnit ? ` ${rawUnit}` : ''}`;
-  const canonical = multiply(amount, definition.factor);
-  if (definition.family === 'us-volume') return `${formatQuantity(multiply(canonical, quantity(157_725_491, 32_000_000)))} ml`;
-  return `${formatQuantity(canonical)} ${definition.canonical}`;
+  const measurement = metric ? metricMeasurement(amount, rawUnit) : { amount, unit: rawUnit };
+  return [formatQuantity(measurement.amount), measurement.unit].filter(Boolean).join(' ');
 }

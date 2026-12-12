@@ -11,7 +11,7 @@
 <svelte:head><title>Shared groceries · Fork It</title></svelte:head>
 
 <main class="shared-groceries workspace stack">
-  <GroceryOutput groups={data.groups} start={data.start} end={data.end} bind:element={list} />
+  <GroceryOutput groups={data.groups} start={data.start} end={data.end} metric={data.metric} bind:element={list} />
   <div class="controls shared-actions">
     <PrintButton label="Print" getSource={() => list} filename="fork-it-groceries.pdf" disabled={!list} />
   </div>

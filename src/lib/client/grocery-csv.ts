@@ -3,10 +3,10 @@ import type { GroceryGroup } from '../domain/grocery-output.ts';
 import { formatExactQuantity } from '../domain/quantities.ts';
 import { csvLine } from './csv.ts';
 
-export function exportGroceries(groups: GroceryGroup[], start: string, end: string): string {
+export function exportGroceries(groups: GroceryGroup[], start: string, end: string, metric = false): string {
   const header = csvLine(['Item', 'Quantity', 'Unit', 'Store', 'Aisle', 'From', 'Through']);
   const rows = groups.flatMap((store) => store.aisles.flatMap((aisle) => aisle.items.map((item) => {
-    const measurement = item.amount && groceryMeasurement(item.amount, item.unit);
+    const measurement = item.amount && groceryMeasurement(item.amount, item.unit, metric);
     const exact = measurement ? formatExactQuantity(measurement.amount) : '';
     // Mark fractions as text so spreadsheet date inference does not change them.
     const quantity = exact.includes('/') ? `'${exact}` : exact;

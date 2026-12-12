@@ -11,6 +11,7 @@
   import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
   import AppUpdate from '$lib/components/AppUpdate.svelte';
+  import MetricToggle from '$lib/components/MetricToggle.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CopyWeek from '$lib/components/CopyWeek.svelte';
   import CookMode from '$lib/components/CookMode.svelte';
@@ -76,7 +77,6 @@
   let chooseRecipe = $state('');
   let servings = $state('');
   let scaleText = $state('');
-  let metricPreview = $state(false);
   let allowDuplicate = $state(false);
   let useLatest = $state(false);
   let pasteUrl = $state('');
@@ -109,6 +109,7 @@
 
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
+  const metricUnits = $derived(view?.metricUnits ?? false);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
@@ -454,11 +455,14 @@
     } catch { /* A photo can still be shown when offline storage is unavailable. */ }
   }
 
+  function setMetricUnits(metric: boolean) {
+    return dispatch({ type: 'unit-display', metric });
+  }
+
   function openRecipe(recipe: Recipe) {
     selectedRecipeId = recipe.id;
     recipeMealId = '';
     scaleText = recipe.servings ? formatQuantity(recipe.servings) : '';
-    metricPreview = false;
     dialog = 'recipe-detail';
   }
 
@@ -467,7 +471,6 @@
     recipeMealId = entry.id;
     const amount = entry.servings ?? entry.recipe.servings;
     scaleText = amount ? formatQuantity(amount) : '';
-    metricPreview = false;
     dialog = 'recipe-detail';
     void focusDialogHeading();
   }
@@ -712,7 +715,7 @@
   <ul>
     {#each recipe.ingredients as ingredient, index (ingredient.id)}
       {#if ingredient.section && ingredient.section !== recipe.ingredients[index - 1]?.section}<li class="ingredient-section">{ingredient.section}</li>{/if}
-      <li>{ingredient.amount && (metricPreview || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metricPreview)} ${ingredient.name}` : ingredient.original}</li>
+      <li>{ingredient.amount && (metricUnits || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metricUnits)} ${ingredient.name}` : ingredient.original}</li>
     {/each}
   </ul>
   <h3>Directions</h3>
@@ -739,7 +742,7 @@
     {#if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}
-      <CookMode recipes={cooking} activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} {close} />
+      <CookMode recipes={cooking} activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} {close} />
     {:else if dialog === 'food-log'}
       <FoodLog {view} startDay={focus} {dispatch} {close} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
@@ -793,7 +796,7 @@
       }} /> Only me</label>{#if libraryRecipe.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
       {/if}
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
-      <label class="check-label"><input type="checkbox" bind:checked={metricPreview} /> Show metric amounts</label>
+      <MetricToggle metric={metricUnits} disabled={!canShop || busy || syncing} change={setMetricUnits} />
       <PrintButton label="Print recipe" getSource={() => recipePrintDocument} filename="fork-it-recipe.pdf" />
       {@render recipeSections(selected, recipeMeal ? undefined : libraryRecipe?.personalNotes)}
       {#if recipeMeal}
@@ -886,6 +889,7 @@
         </form>
         {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary">Save placement</button></form>{/if}
       {:else if dialog === 'settings'}
+        <MetricToggle metric={metricUnits} disabled={!canShop || busy || syncing} change={setMetricUnits} />
         <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><AppUpdate disabled={busy || syncing} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}

@@ -29,6 +29,6 @@ export function groupGroceryItems(items: PlacedItem[], stores: Store[]): Grocery
   }).filter(({ aisles }) => aisles.length);
 }
 
-export function groceryItemLabel(item: GroceryItem) {
-  return [displayGroceryAmount(item.amount, item.unit), item.name].filter(Boolean).join(' ');
+export function groceryItemLabel(item: GroceryItem, metric = false) {
+  return [displayGroceryAmount(item.amount, item.unit, metric), item.name].filter(Boolean).join(' ');
 }

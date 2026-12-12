@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applyGroceryIntent, groceryStatus, projectGroceries, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
+import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
 import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
 import { parseIngredient } from '../src/lib/domain/ingredients.ts';
 import { add, formatExactQuantity, formatQuantity, parseQuantity, quantity } from '../src/lib/domain/quantities.ts';
@@ -52,6 +52,14 @@ test('an offline check covers the observed amount when the same demand grew', ()
   assert.ok(state);
   assert.deepEqual(groceryStatus(after, state), { status: 'partial', remaining: quantity(48) });
   assert.equal(groceryStatus(before, state).status, 'checked');
+});
+
+test('metric shopping displays rounded amounts and exports the exact conversions', () => {
+  assert.deepEqual(groceryMeasurement(quantity(48), 'tsp', true), { amount: quantity(473_176_473, 2_000_000), unit: 'ml' });
+  assert.equal(displayGroceryAmount(quantity(48), 'tsp', true), '236.59 ml');
+  assert.equal(displayGroceryAmount(quantity(48), 'tsp'), '1 cup');
+  assert.deepEqual(groceryMeasurement(quantity(1500), 'g', true), { amount: quantity(3, 2), unit: 'kg' });
+  assert.deepEqual(groceryMeasurement(quantity(2), 'pinches', true), { amount: quantity(2), unit: 'pinches' });
 });
 
 test('stale operations cannot revive rows or overwrite newer shopping decisions', () => {

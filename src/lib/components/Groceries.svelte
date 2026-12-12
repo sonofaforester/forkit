@@ -7,6 +7,7 @@
   import PrintButton from '$lib/components/PrintButton.svelte';
   import GroceryOutput from '$lib/components/GroceryOutput.svelte';
   import GrocerySharing from '$lib/components/GrocerySharing.svelte';
+  import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
@@ -29,6 +30,7 @@
   let editStore = $state('');
   let editAisle = $state('');
   const list = $derived(view.groceries);
+  const metric = $derived(view.metricUnits ?? false);
   const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
   const syncLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const generated = $derived(groceryRows(view));
@@ -95,7 +97,7 @@
       lines.push('', store.name);
       for (const aisle of store.aisles) {
         if (aisle.label) lines.push(aisle.label);
-        lines.push(...aisle.items.map((item) => `- ${groceryItemLabel(item)}`));
+        lines.push(...aisle.items.map((item) => `- ${groceryItemLabel(item, metric)}`));
       }
     }
     if (!shareGroups.length) lines.push('', 'Nothing left to pick up.');
@@ -109,7 +111,7 @@
   }
 
   function downloadList() {
-    downloadCsv(`fork-it-groceries-${list.start}-to-${list.end}.csv`, exportGroceries(shareGroups, list.start, list.end));
+    downloadCsv(`fork-it-groceries-${list.start}-to-${list.end}.csv`, exportGroceries(shareGroups, list.start, list.end, metric));
   }
 
   function groceryPdfSource() {
@@ -138,6 +140,7 @@
   </div>
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
+<MetricToggle {metric} disabled={!canShop || busy} change={(value) => dispatch({ type: 'unit-display', metric: value })} />
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
@@ -180,20 +183,20 @@
               <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
                 {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}
                   {@const meal = meals.get(source.id.split('/', 1)[0])}
-                  <li>{#if meal}<button class="quiet source-meal" aria-label={`Open meal ${source.source}, ${meal.slot}`} onclick={() => openMeal(meal)}>{displayGroceryAmount(source.amount, source.unit)} {source.source}</button>
-                  {:else}{displayGroceryAmount(source.amount, source.unit)} {source.source}{/if}</li>
+                  <li>{#if meal}<button class="quiet source-meal" aria-label={`Open meal ${source.source}, ${meal.slot}`} onclick={() => openMeal(meal)}>{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}</button>
+                  {:else}{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}{/if}</li>
                 {/each}</ul>{/if}
                 {#if expanded.includes(row.key)}<button class="quiet" disabled={!online || busy} onclick={() => move(row)}>Change placement</button>{/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>
-              <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit)}</span>
+              <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit, metric)}</span>
               <button class="quiet" disabled={!canShop || busy} onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>
             </div>
           {/each}
           {#each manualHere as row (row.id)}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
               <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'checked' ? 'needed' : 'checked')}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
-              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online || !canShop || busy} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
+              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online || !canShop || busy} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
             </div>
           {/each}
         {/each}
@@ -204,5 +207,5 @@
 </div>
 
 {#if printing}
-  <GroceryOutput groups={shareGroups} start={list.start} end={list.end} printOnly bind:element={printDocument} />
+  <GroceryOutput groups={shareGroups} start={list.start} end={list.end} {metric} printOnly bind:element={printDocument} />
 {/if}

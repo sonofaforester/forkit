@@ -972,6 +972,70 @@ test('workspace content is private to the signed-in account', async ({ page, bro
   } finally { await other.close(); }
 });
 
+test('metric units follow the account across cooking and offline shopping', async ({ page, context, browser }) => {
+  await signIn(page, 'nutrition-viewer@example.test');
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const recipeId = crypto.randomUUID();
+  const ingredient = `Sesame oil ${recipeId.slice(0, 8)}`;
+  const title = `Sesame vegetables ${recipeId.slice(0, 8)}`;
+  const setup = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await setup({ type: 'unit-display', metric: false });
+  await setup({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '', prepMinutes: null,
+    cookMinutes: null, prepNotes: '', steps: ['Toss the vegetables.'],
+    ingredients: [{ id: crypto.randomUUID(), section: '', original: `1 cup ${ingredient}`, name: ingredient, amount: { numerator: 1, denominator: 1 }, unit: 'cup' }]
+  } });
+  await setup({ type: 'plan-add', id: crypto.randomUUID(), day: initial.groceries.start, slot: 'Dinner', kind: 'recipe', recipeId });
+  const before = await load();
+  const row = groceryRows(before).find((entry) => entry.name === ingredient)!;
+  const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const checkbox = page.getByRole('checkbox', { name: 'Show metric amounts', exact: true });
+  const groceryRow = page.locator('.grocery-row').filter({ hasText: ingredient });
+  await page.reload();
+  await openGroceries();
+  await expect(groceryRow).toContainText('1 cup');
+  await checkbox.check();
+  await expect(groceryRow).toContainText('236.59 ml');
+  await expect.poll(async () => (await load()).metricUnits).toBe(true);
+  expect((await load()).groceries.revision).toBe(before.groceries.revision);
+  await groceryRow.getByRole('button', { name: `Sources for ${ingredient}`, exact: true }).click();
+  await expect(groceryRow.locator('.sources')).toContainText('236.59 ml');
+
+  const mirror = await browser.newPage();
+  try {
+    await signIn(mirror, 'nutrition-viewer@example.test');
+    expect((await load(mirror)).metricUnits).toBe(true);
+    await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+    await page.getByRole('button', { name: title, exact: true }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(`236.59 ml ${ingredient}`, { exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Start cooking', exact: true }).click();
+    await expect(dialog.getByText(`236.59 ml ${ingredient}`, { exact: true })).toBeVisible();
+
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await context.setOffline(true);
+    await dialog.getByRole('checkbox', { name: 'Show metric amounts', exact: true }).uncheck();
+    await expect(dialog.getByText(`1 cup ${ingredient}`, { exact: true })).toBeVisible();
+    await page.reload();
+    await openGroceries();
+    await expect(checkbox).not.toBeChecked();
+    await expect(groceryRow).toContainText('1 cup');
+    await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+    await groceryRow.getByRole('button', { name: `Check off ${ingredient}`, exact: true }).click();
+    await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    const synced = await load(mirror);
+    expect(synced.metricUnits).toBe(false);
+    expect(synced.groceries.generatedState[row.key].covered).toEqual({ numerator: 48, denominator: 1 });
+  } finally { await mirror.close(); }
+});
+
 test('editing a library recipe keeps planned ingredients pinned until explicitly updated', async ({ page }, testInfo) => {
   await signIn(page);
   const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
@@ -1135,6 +1199,8 @@ test('recipe and planner printouts preserve the active servings, recipe version 
   await expect(page.locator('body')).not.toHaveAttribute('data-shared-pdf');
   await dialog.getByRole('button', { name: 'Share PDF', exact: true }).click();
   await expect(page.locator('body')).toHaveAttribute('data-shared-pdf', 'fork-it-recipe.pdf application/pdf %PDF-');
+  await dialog.getByLabel('Show metric amounts').uncheck();
+  await expect.poll(async () => JSON.parse((await requestOn(page, '/api/workspace')).text).metricUnits).toBe(false);
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {

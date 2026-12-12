@@ -96,6 +96,11 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         on conflict (workspace_id, recipe_id, user_id) do update set notes = excluded.notes`, [ws, change.id, actor, change.personalNotes, existing ? null : change.initialRating ?? null]);
       return applied;
     }
+    case 'unit-display': {
+      await db.query(`insert into fork_it.account_preferences(user_id,metric_units) values($1,$2)
+        on conflict (user_id) do update set metric_units=excluded.metric_units`, [actor, change.metric]);
+      return applied;
+    }
     case 'recipe-archive': {
       const result = await db.query('update fork_it.recipes set archived_at = now() where workspace_id = $1 and id = $2 and current_revision_id = $3 and archived_at is null and (private_to is null or private_to=$4)', [ws, change.id, change.expectedRevision, actor]);
       if (result.rowCount) await db.query(`delete from fork_it.content_shares where workspace_id=$1 and item_id=$2 and kind='recipe'`, [ws, change.id]);
@@ -323,6 +328,8 @@ export async function applyCommand(db: Connection, ws: string, actor: string, co
   if (previous) return previous.fingerprint === fingerprint && previous.actor_id === actor ? previous.result : review('That edit identifier has already been used.');
   const result = await applyChange(db, ws, actor, list, command.change);
   await db.query('insert into fork_it.processed_operations(workspace_id, operation_id, actor_id, fingerprint, result) values($1,$2,$3,$4,$5)', [ws, command.operationId, actor, fingerprint, result]);
-  if (result.status === 'applied') await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [ws]);
+  if (result.status === 'applied' && command.change.type !== 'unit-display') {
+    await db.query('update fork_it.grocery_lists set revision=revision+1 where workspace_id=$1', [ws]);
+  }
   return result;
 }

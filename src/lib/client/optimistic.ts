@@ -3,10 +3,11 @@ import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { groceryRows, manualItem, type WorkspaceView } from '$lib/domain/model';
 
 export function isOfflineChange(change: Change): boolean {
-  return change.type === 'manual-add' || change.type === 'manual-state' || change.type === 'grocery-intent';
+  return change.type === 'unit-display' || change.type === 'manual-add' || change.type === 'manual-state' || change.type === 'grocery-intent';
 }
 
 export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView {
+  if (change.type === 'unit-display') return { ...view, metricUnits: change.metric };
   const groceries = view.groceries;
   if (change.type === 'manual-add' && change.listId === groceries.id && !groceries.manual.some((item) => item.id === change.id)) {
     return { ...view, groceries: { ...groceries, manual: [...groceries.manual, manualItem(change.id, change.input, change.storeId, change.aisle)] } };

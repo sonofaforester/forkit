@@ -1,8 +1,8 @@
 <script lang="ts">
   import { groceryItemLabel, type GroceryGroup } from '$lib/domain/grocery-output';
 
-  let { groups, start, end, printOnly = false, element = $bindable() }: {
-    groups: GroceryGroup[]; start: string; end: string; printOnly?: boolean; element?: HTMLElement;
+  let { groups, start, end, metric = false, printOnly = false, element = $bindable() }: {
+    groups: GroceryGroup[]; start: string; end: string; metric?: boolean; printOnly?: boolean; element?: HTMLElement;
   } = $props();
 </script>
 
@@ -15,7 +15,7 @@
       {#each store.aisles as aisle}
         {#if aisle.label}<h3>{aisle.label}</h3>{/if}
         <ul>
-          {#each aisle.items as item}<li>{groceryItemLabel(item)}</li>{/each}
+          {#each aisle.items as item}<li>{groceryItemLabel(item, metric)}</li>{/each}
         </ul>
       {/each}
     </section>
