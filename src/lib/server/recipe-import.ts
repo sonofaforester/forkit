@@ -154,20 +154,29 @@ export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {
   const sourceUrl = raw.trim();
   const signal = AbortSignal.timeout(7_000);
   for (let redirects = 0; redirects < 4; redirects += 1) {
-    const response = await fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html' } });
+    const response = await fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html, application/xhtml+xml;q=0.9' } }).catch((cause) => {
+      if (signal.aborted) throw signal.reason;
+      throw new Error('Fork It could not connect to the publisher.', { cause });
+    });
     const location = response.headers.get('location');
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel();
       url = urlForImport(location, url.href);
       continue;
     }
-    if (response.status === 403 || response.status === 429) {
+    if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('The publisher refused this request. Try pasting the recipe text or adding it by hand.');
+      const status = response.status;
+      if (status === 401 || status === 403) throw new Error(`The publisher refused this request (HTTP ${status}). Try pasting the recipe text or adding it by hand.`);
+      if (status === 429) throw new Error('The publisher is limiting requests (HTTP 429). Try again later or paste the recipe text.');
+      if (status === 404 || status === 410) throw new Error(`The publisher could not find this recipe page (HTTP ${status}). Check the link and try again.`);
+      throw new Error(`The publisher could not open this recipe page (HTTP ${status}).`);
     }
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) {
+    if (!response.body) throw new Error('The publisher returned an empty recipe page.');
+    const mediaType = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase();
+    if (mediaType !== 'text/html' && mediaType !== 'application/xhtml+xml') {
       await response.body?.cancel();
-      throw new Error('The recipe page could not be opened.');
+      throw new Error('The publisher returned an unsupported page format.');
     }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();

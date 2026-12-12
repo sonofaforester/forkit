@@ -40,8 +40,24 @@ test('the importer recognizes structured data when HTML omits quotes around the 
 test('a refused publisher request preserves the fallback and unsafe redirects stop before fetching', async (context) => {
   const publisher = 'https://www.delish.com/recipe';
   const stub = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
-  await assert.rejects(() => fetchRecipes(publisher), /publisher refused this request/);
+  await assert.rejects(() => fetchRecipes(publisher), /publisher refused this request \(HTTP 403\)/);
   stub.mock.mockImplementation(async () => new Response(null, { status: 302, headers: { location: 'https://example.test/recipe' } }));
   await assert.rejects(() => fetchRecipes(publisher), /site is not supported/);
   assert.equal(stub.mock.callCount(), 2);
+});
+
+test('the importer reads XHTML recipe pages and describes unavailable publisher responses', async (context) => {
+  const publisher = 'https://www.delish.com/recipe';
+  const html = '<script type="application/ld+json">{"@type":"Recipe","name":"Lemon couscous"}</script>';
+  const stub = context.mock.method(globalThis, 'fetch', async () => new Response(html, { headers: { 'content-type': 'application/xhtml+xml; charset=UTF-8' } }));
+  assert.equal((await fetchRecipes(publisher))[0]?.title, 'Lemon couscous');
+
+  stub.mock.mockImplementation(async () => new Response(null, { status: 404 }));
+  await assert.rejects(() => fetchRecipes(publisher), /could not find this recipe page \(HTTP 404\)/);
+  stub.mock.mockImplementation(async () => new Response(null, { status: 429 }));
+  await assert.rejects(() => fetchRecipes(publisher), /limiting requests \(HTTP 429\)/);
+  stub.mock.mockImplementation(async () => new Response(html, { headers: { 'content-type': 'text/plain' } }));
+  await assert.rejects(() => fetchRecipes(publisher), /returned an unsupported page format/);
+  stub.mock.mockImplementation(async () => { throw new TypeError('Upstream connection failed'); });
+  await assert.rejects(() => fetchRecipes(publisher), { message: 'Fork It could not connect to the publisher.' });
 });
