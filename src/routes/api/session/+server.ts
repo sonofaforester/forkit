@@ -1,12 +1,13 @@
+import { env } from 'cloudflare:workers';
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
 
 const credentials = z.object({ email: z.email(), password: z.string().min(8).max(128), action: z.enum(['signin', 'signup']) });
 
-export const GET: RequestHandler = async ({ locals, platform }) => {
+export const GET: RequestHandler = async ({ locals }) => {
   const user = await locals.getVerifiedUser();
-  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null, deliveryAvailable: !!(platform?.env.INSTACART_API_KEY ?? process.env.INSTACART_API_KEY) });
+  return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null, deliveryAvailable: !!env.INSTACART_API_KEY });
 };
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {

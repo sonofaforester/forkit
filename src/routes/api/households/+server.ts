@@ -12,14 +12,14 @@ const actionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('rename'), workspace: z.uuid(), name: z.string().trim().min(1).max(100) })
 ]);
 
-export const POST: RequestHandler = async ({ locals, platform, request, url }) => {
+export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (request.headers.get('origin') !== url.origin) error(403, 'This request must come from Fork It.');
   const user = await locals.getVerifiedUser();
   if (!user) error(401, 'Sign in to manage a kitchen.');
   const parsed = actionSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) error(400, 'The household request is invalid.');
   const input = parsed.data;
-  return json(await transaction(platform, async (db) => {
+  return json(await transaction(async (db) => {
     if (input.action === 'accept') {
       const hash = await tokenHash(input.token);
       const { rows: [invite] } = await db.query<{ workspace_id: string }>(`update fork_it.workspace_invites set used_at=now()

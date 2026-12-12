@@ -24,21 +24,21 @@ async function lookup(db: Connection, token: string): Promise<SharedContent> {
   return shared;
 }
 
-export const GET: RequestHandler = async ({ locals, platform, url }) => {
+export const GET: RequestHandler = async ({ locals, url }) => {
   if (!await locals.getVerifiedUser()) error(401, 'Sign in to review a shared recipe or menu.');
   const token = tokenSchema.safeParse(url.searchParams.get('token'));
   if (!token.success) error(404, 'This share link is not valid.');
-  return json(await transaction(platform, (db) => lookup(db, token.data)));
+  return json(await transaction((db) => lookup(db, token.data)));
 };
 
-export const POST: RequestHandler = async ({ locals, platform, request, url }) => {
+export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (request.headers.get('origin') !== url.origin) error(403, 'This request must come from Fork It.');
   const user = await locals.getVerifiedUser();
   if (!user) error(401, 'Sign in to share a recipe or menu.');
   const parsed = inputSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) error(400, 'The share request is invalid.');
   const input = parsed.data;
-  return json(await transaction(platform, async (db) => {
+  return json(await transaction(async (db) => {
     const workspace = await findWorkspace(db, user.id, undefined, input.workspace);
     if (input.action === 'save-menu') {
       const shared = await lookup(db, input.token);

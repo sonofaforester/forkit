@@ -5,11 +5,11 @@ import { tokenHash } from '$lib/server/sharing';
 import { error } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 
-export const GET: RequestHandler = async ({ platform, params }) => {
+export const GET: RequestHandler = async ({ params }) => {
   if (!/^[0-9a-f]{64}$/.test(params.token)) error(404, 'Feed unavailable.');
   const hash = await tokenHash(params.token);
   const now = new Date();
-  const entries = await transaction(platform, async (db) => {
+  const entries = await transaction(async (db) => {
     const { rows: [feed] } = await db.query<{ workspace_id: string; time_zone: string }>(`select f.workspace_id,w.time_zone from fork_it.calendar_feeds f
       join fork_it.workspaces w on w.id=f.workspace_id where f.token_hash=$1`, [hash]);
     if (!feed) error(404, 'Feed unavailable.');

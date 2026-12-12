@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:workers';
 import { groceryStatus } from '$lib/domain/groceries';
 import { groceryRows } from '$lib/domain/model';
 import { transaction } from '$lib/server/database';
@@ -6,15 +7,15 @@ import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
 
-export const POST: RequestHandler = async ({ locals, platform, request, url }) => {
+export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (request.headers.get('origin') !== url.origin) error(403, 'This request must come from Fork It.');
   const user = await locals.getVerifiedUser();
   if (!user) error(401, 'Sign in to create a grocery delivery link.');
-  const key = platform?.env.INSTACART_API_KEY ?? process.env.INSTACART_API_KEY;
+  const key = env.INSTACART_API_KEY;
   if (!key) error(503, 'Grocery delivery is not configured. You can still share or print the list.');
   const input = z.object({ workspace: z.uuid(), revision: z.number().int().nonnegative() }).safeParse(await request.json().catch(() => null));
   if (!input.success) error(400, 'Reload the grocery list and try again.');
-  const view = await transaction(platform, async (db) => loadWorkspace(db, await findWorkspace(db, user.id, undefined, input.data.workspace), user.id));
+  const view = await transaction(async (db) => loadWorkspace(db, await findWorkspace(db, user.id, undefined, input.data.workspace), user.id));
   if (view.groceries.revision !== input.data.revision) error(409, 'Your grocery list changed. Reload it before creating a delivery link.');
   const items = groceryRows(view).flatMap((row) => {
     const state = groceryStatus(row, view.groceries.generatedState[row.key]);
