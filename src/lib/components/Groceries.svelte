@@ -6,7 +6,7 @@
   import { groceryRows, type ManualItem, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
-  let { view, dispatch, editRange, manage, online, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
+  let { view, dispatch, editRange, manage, online, canShop, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; canShop: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
@@ -99,7 +99,7 @@
 </section>
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" onclick={() => window.print()}><Printer size={16} /> Print</button>{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
-<form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required /><button class="primary" type="submit"><Plus size={18} /> Add item</button></form>
+<form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop}><Plus size={18} /> Add item</button></form>
 {#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
 {#if editItem}<form class="recipe-filters stack" onsubmit={async (event) => { event.preventDefault(); if (editItem && await dispatch({ type: 'manual-edit', listId: list.id, id: editItem.id, expectedVersion: editItem.version, input: editText, storeId: editStore, aisle: editAisle })) editItem = undefined; }}>
   <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!online}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
@@ -134,20 +134,20 @@
           {#each generatedHere as row (row.key)}
             {@const state = groceryStatus(row, list.generatedState[row.key])}
             <div class="grocery-row" class:done={state.status === 'checked' || state.status === 'skipped'}>
-              <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} onclick={() => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check')}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
+              <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop} onclick={() => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check')}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
               <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
                 {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}<li>{displayGroceryAmount(source.amount, source.unit)} {source.source}</li>{/each}</ul>{/if}
                 {#if expanded.includes(row.key)}<button class="quiet" disabled={!online} onclick={() => move(row)}>Change placement</button>{/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>
               <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit)}</span>
-              <button class="quiet" onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>
+              <button class="quiet" disabled={!canShop} onclick={() => generatedAction(row, state.status === 'skipped' ? 'uncheck' : 'skip')}>{state.status === 'skipped' ? 'Restore' : 'Skip'}</button>
             </div>
           {/each}
           {#each manualHere as row (row.id)}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
-              <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} onclick={() => manualAction(row, row.status === 'checked' ? 'needed' : 'checked')}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
-              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online} onclick={() => edit(row)}>Edit</button><button class="quiet" onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
+              <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop} onclick={() => manualAction(row, row.status === 'checked' ? 'needed' : 'checked')}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
+              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online || !canShop} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
             </div>
           {/each}
         {/each}

@@ -294,6 +294,42 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
   } finally { await other.close(); }
 });
 
+test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {
+  await page.addInitScript(() => {
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (name: string, version?: number) {
+      if (name === 'fork-it-private') throw new DOMException('Private storage was denied.', 'SecurityError');
+      return open.call(this, name, version);
+    };
+  });
+  await signIn(page);
+  const marker = `Blueberries ${testInfo.project.name}-${Date.now()}`;
+  const groceries = page.getByRole('button', { name: 'Groceries', exact: true });
+  const add = page.getByRole('button', { name: 'Add item', exact: true });
+  await expect(page.getByText(/Offline storage is unavailable on this device/)).toBeVisible();
+  await groceries.click();
+  await page.getByLabel('Add grocery item').fill(marker);
+  await add.click();
+  await expect(page.getByText(marker, { exact: true })).toBeVisible();
+  const serverKitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(serverKitchen.groceries.manual.filter((item) => item.name === marker)).toHaveLength(1);
+
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await context.setOffline(true);
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Offline storage is unavailable on this device/)).toBeVisible();
+  await expect(add).toBeDisabled();
+  await expect(page.getByRole('button', { name: `Check off ${marker}` })).toBeDisabled();
+  await page.reload();
+  await expect(page.getByText('Connect to the internet to open your kitchen.')).toBeVisible();
+  await expect(groceries).toHaveCount(0);
+
+  await context.setOffline(false);
+  await groceries.click();
+  await expect(page.getByText(marker, { exact: true })).toBeVisible();
+  await expect(add).toBeEnabled();
+});
+
 test('an expired shopping session keeps the queue locked until the original account returns', async ({ page, context }, testInfo) => {
   await page.addInitScript(() => {
     const request = window.fetch.bind(window);
@@ -342,6 +378,13 @@ test('an expired shopping session keeps the queue locked until the original acco
   await expect(page.getByText(marker, { exact: true })).toHaveCount(1);
   const originalKitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
   expect(originalKitchen.groceries.manual.filter((item) => item.name === marker)).toHaveLength(1);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign out', exact: true }).click();
+  await expect(signInButton).toBeEnabled();
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText('Connect to the internet to open your kitchen.')).toBeVisible();
+  await expect(groceries).toHaveCount(0);
 });
 
 test('workspace content is private to the signed-in account', async ({ page, browser }, testInfo) => {

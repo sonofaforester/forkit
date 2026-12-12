@@ -39,6 +39,7 @@
   let ready = $state(false);
   let isOnline = $state(false);
   let browserConnected = $state(true);
+  let canStoreOffline = $state(true);
   let googleAvailable = $state(false);
   let authReturning = false;
   let deliveryAvailable = $state(false);
@@ -124,7 +125,8 @@
     if (syncing) return;
     syncing = true;
     try {
-      record = await loadOffline();
+      try { record = await loadOffline(); canStoreOffline = true; }
+      catch { canStoreOffline = false; }
       const session = await api<Session>('/api/session');
       configured = session.configured ?? true;
       deliveryAvailable = session.deliveryAvailable ?? false;
@@ -144,7 +146,7 @@
         await persist(null);
       }
       account = session.accountId;
-      for (const command of record?.pending.slice() ?? []) {
+      for (const command of canStoreOffline ? record?.pending.slice() ?? [] : []) {
         try {
           const result = await sendCommand(command, session.accountId);
           if (result.status === 'review') message = result.message ?? 'A pending edit needs review.';
@@ -152,8 +154,10 @@
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
           message = describe(cause);
         }
-        record = await updateOffline((draft) => draft?.view.accountId === session.accountId && draft
-          ? { ...draft, pending: draft.pending.filter((item) => item.operationId !== command.operationId) } : draft);
+        try {
+          record = await updateOffline((draft) => draft?.view.accountId === session.accountId && draft
+            ? { ...draft, pending: draft.pending.filter((item) => item.operationId !== command.operationId) } : draft);
+        } catch { canStoreOffline = false; break; }
       }
       const preferred = requestedWorkspace ?? record?.view.workspaceId;
       const loaded = await loadView(focus, preferred).catch(async (cause) => {
@@ -164,17 +168,22 @@
         return loadView(focus);
       });
       if (loaded.accountId !== session.accountId) throw new RequestFailure(401, 'The signed-in account changed during sync.');
-      record = await updateOffline((draft) => {
+      const nextSnapshot = (draft: OfflineRecord | null) => {
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
-        return { view: loaded, pending: draft?.view.workspaceId === loaded.workspaceId ? draft.pending : [], syncedAt: Date.now() };
-      });
+        const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
+        return { view: loaded, pending: sameKitchen ? draft.pending : [], syncedAt: Date.now() };
+      };
+      if (canStoreOffline) {
+        try { record = await updateOffline(nextSnapshot); }
+        catch { canStoreOffline = false; record = nextSnapshot(record); }
+      } else record = nextSnapshot(record);
       isOnline = true;
     } catch (cause) {
       isOnline = false;
       if (cause instanceof RequestFailure && cause.status === 401) {
         await lockOfflineAccess('Sign back into the same account to sync this device.');
-      } else if (cause instanceof RequestFailure || !record) message = describe(cause);
-      else if (!account && !record.needsSignIn && !authReturning) account = record.view.accountId;
+      } else if (cause instanceof RequestFailure || (!record && browserConnected)) message = describe(cause);
+      else if (!account && record && !record.needsSignIn && !authReturning) account = record.view.accountId;
     } finally { syncing = false; ready = true; }
   }
 
@@ -230,13 +239,23 @@
   }
 
   async function signOut() {
+    if (!isOnline) { message = 'Reconnect to sign out.'; return; }
+    if (busy || syncing) return;
     if (record?.pending.length && !window.confirm('This device has unsynced shopping changes. Clear them and sign out?')) return;
+    syncing = true;
+    const active = record;
     try {
+      try { await persist(null); }
+      catch { message = 'Browser storage must be available to clear private data before signing out.'; return; }
       await api('/api/session', 'DELETE');
-      if (record) localStorage.removeItem(`fork-it-cooking:${record.view.accountId}:${record.view.workspaceId}`);
-      await persist(null); account = null; requestedWorkspace = undefined; isOnline = false; close();
+      account = null; requestedWorkspace = undefined; isOnline = false; close();
+      if (active) {
+        try { localStorage.removeItem(`fork-it-cooking:${active.view.accountId}:${active.view.workspaceId}`); } catch { /* Cooking progress is unavailable if browser storage is blocked. */ }
+      }
     }
     catch (cause) { message = describe(cause); }
+    finally { syncing = false; }
+    if (account && !record) await refresh();
   }
 
   async function switchSignedInAccount() {
@@ -261,17 +280,29 @@
     message = '';
     busy = true;
     try {
-      if (isOfflineChange(change)) {
+      if (canStoreOffline && isOfflineChange(change)) {
         const owner = record.view.accountId;
         const workspace = record.view.workspaceId;
-        record = await updateOffline((stored) => {
-          if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace) throw new Error('This device changed accounts. Reload before editing.');
-          return { ...stored, pending: [...stored.pending, command] };
-        });
+        try {
+          const queued = await updateOffline((stored) => {
+            if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace) return stored;
+            return { ...stored, pending: [...stored.pending, command] };
+          });
+          if (!queued?.pending.some((item) => item.operationId === command.operationId)) {
+            message = 'This device changed accounts or kitchens. Reload before editing.';
+            return false;
+          }
+          record = queued;
+        } catch {
+          canStoreOffline = false;
+          message = isOnline ? 'Offline storage is unavailable. Try the edit again while online.' : 'Reconnect to make this change.';
+          return false;
+        }
         if (isOnline) await refresh();
         return true;
       }
       if (!isOnline) { message = 'Reconnect to make this change.'; return false; }
+      if (isOfflineChange(change) && !canStoreOffline && record.pending.length) { message = 'Sync pending grocery edits before changing the list.'; return false; }
       const result = await sendCommand(command, record.view.accountId);
       if (result.status === 'review') { message = result.message ?? 'This edit needs review.'; return false; }
       await refresh();
@@ -450,7 +481,7 @@
       {:else}
         <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || syncing || !configured || !browserConnected}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
         {#if googleAvailable}<button class="secondary google-sign-in" disabled={busy || syncing || !browserConnected} onclick={signInWithGoogle}>Continue with Google</button>{/if}
-        {#if !browserConnected}<p class="notice" role="status">Connect to the internet to sign in.</p>{/if}
+        {#if !browserConnected && !message}<p class="notice" role="status">{record ? 'Connect to the internet to sign in.' : 'Connect to the internet to open your kitchen.'}</p>{/if}
         <button class="quiet auth-toggle" onclick={() => authMode = authMode === 'signin' ? 'signup' : 'signin'}>{authMode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}</button>
         {#if !configured}<p class="notice" role="status">This installation is waiting for its Supabase sign-in settings.</p>{/if}
       {/if}
@@ -462,13 +493,14 @@
     <aside class="navigation"><div class="brand"><ForkKnife size={29} /> <strong>Fork It</strong></div><nav aria-label="Main navigation">{#each tabItems as item (item.id)}<button class:active={panel === item.id} aria-current={panel === item.id ? 'page' : undefined} onclick={() => panel = item.id}><item.Icon size={21} /><span>{item.label}</span></button>{/each}</nav><button class="settings-link" onclick={() => dialog = 'settings'}><PanelTop size={20} /><span>Settings</span></button></aside>
     <main class="workspace" id="main-content">
       <div class="app-bar"><span class="mobile-brand"><ForkKnife size={18} /> Fork It</span><span class="connection">{#if view && (!isOnline || record?.pending.length)}<CloudOff size={16} /> {record?.pending.length ? `${record.pending.length} pending` : 'Offline'}{:else}<Wifi size={16} /> Synced{/if}</span></div>
+      {#if !canStoreOffline}<div class="notice app-message" role="status">Offline storage is unavailable on this device. {#if record?.pending.length}Pending edits will sync when storage is available again.{:else}Stay online to edit the grocery list.{/if}</div>{/if}
       {#if joinToken}<div class="notice app-message"><span>You have a kitchen invitation.</span><button class="primary" disabled={!isOnline} onclick={acceptHousehold}>Accept invitation</button><button class="icon-button" aria-label="Dismiss invitation" onclick={() => joinToken = ''}><X size={17} /></button></div>{/if}
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { startPaste(clippedUrl); clippedUrl = ''; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} canShop={canStoreOffline || (isOnline && !record?.pending.length)} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
     </main>
   </div>
 {/if}
