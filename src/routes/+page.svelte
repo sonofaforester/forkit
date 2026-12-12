@@ -314,9 +314,9 @@
     dialog = 'edit-plan';
   }
 
-  function openCooking(recipe: RecipeContent, key: string, planned?: PlanEntry) {
-    cookingKey = planned && 'recipe' in planned ? `${planned.id}/${planned.revisionId}` : key;
-    cooking = planned ? (view?.plan ?? []).flatMap((entry) => entry.day === planned.day && entry.slot === planned.slot && 'recipe' in entry
+  function openCooking(recipe: RecipeContent, key: string, planned?: Extract<PlanEntry, { recipe: RecipeContent }>) {
+    cookingKey = planned ? `${planned.id}/${planned.revisionId}` : key;
+    cooking = planned ? (view?.plan ?? []).flatMap((entry) => entry.day === planned.day && entry.slot === planned.slot && 'recipe' in entry && entry.recipe
       ? [{ key: `${entry.id}/${entry.revisionId}`, recipe: entry.recipe, servings: entry.servings }] : [])
       : [{ key, recipe, servings: parseQuantity(scaleText) ?? recipe.servings }];
     dialog = 'cook';
@@ -499,7 +499,7 @@
       <div class="dialog-heading"><h2>{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
-          {#if 'recipe' in editEntry}<button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>{/if}
+          {#if 'recipe' in editEntry && editEntry.recipe}<button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>{/if}
           <button class="secondary" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
         </div>{/if}
         <form class="stack" onsubmit={savePlan}>

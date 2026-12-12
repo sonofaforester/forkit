@@ -418,10 +418,12 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   const day = localDay(new Date(clock), zone);
   const first = `Cook bean soup ${marker}`;
   const second = `Cook lemon toast ${marker}`;
+  const reminder = `Set the table ${marker}`;
   const command = async (change: Change) => {
     const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
     expect(JSON.parse(response.text).status).toBe('applied');
   };
+  await command({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'note', title: reminder });
   for (const title of [first, second]) {
     const id = crypto.randomUUID();
     await command({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: '', content: {
@@ -434,6 +436,12 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await page.clock.setFixedTime(clock);
   await page.reload();
   const dialog = page.getByRole('dialog');
+  await page.getByRole('button', { name: 'Food log', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: 'Food log', exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(reminder) }).click();
+  await expect(dialog.getByRole('button', { name: 'Start cooking', exact: true })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   const startCooking = async () => {
     await page.getByRole('button', { name: new RegExp(first) }).click();
     await dialog.getByRole('button', { name: 'Start cooking', exact: true }).click();

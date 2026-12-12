@@ -16,7 +16,7 @@ export function nutritionTotal(items: Nutrients[]): Nutrients {
 export function plannedNutrition(entries: PlanEntry[], day: string) {
   let missing = 0;
   const available = entries.flatMap((entry) => {
-    if (entry.day !== day || !('recipe' in entry)) return [];
+    if (entry.day !== day || !('recipe' in entry) || !entry.recipe) return [];
     if (!entry.recipe.nutrition || !entry.servings) { missing += 1; return []; }
     return [scaleNutrition(entry.recipe.nutrition, entry.servings.numerator / entry.servings.denominator)];
   });
