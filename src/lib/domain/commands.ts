@@ -62,7 +62,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('grocery-place'), listId: id, rangeRevision: version, rowKey: z.string().min(1).max(1_000), sourceSignature: z.string().max(32_000), destination: z.object({ storeId: store, aisle: z.string().max(100) }).nullable() }),
     z.object({ type: z.literal('manual-add'), listId: id, id, input: name, storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-state'), listId: id, id, expectedVersion: version, status: z.enum(['needed', 'checked', 'skipped', 'removed']) }),
-    z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name, storeId: store, aisle: z.string().max(100) }),
+    z.object({ type: z.literal('manual-edit'), listId: id, id, expectedVersion: version, input: name.optional(), storeId: store, aisle: z.string().max(100) }),
     z.object({ type: z.literal('manual-restore'), listId: id, id, expectedVersion: version }),
     z.object({ type: z.literal('staple-add'), id, ...stapleFields }),
     z.object({ type: z.literal('staple-edit'), id, ...stapleFields, previous: z.object(stapleFields) }),

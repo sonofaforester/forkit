@@ -476,6 +476,68 @@ test('staple edits change future copies and preserve items already on the list',
   expect(kitchen.groceries.manual.find((item) => item.name === updated)).toMatchObject({ storeId, aisle: 'Bakery', status: 'needed', amount: { numerator: 3, denominator: 1 } });
 });
 
+test('moving a manual grocery item preserves its exact quantity and check state', async ({ page }, testInfo) => {
+  await signIn(page);
+  const name = `ground fennel ${testInfo.project.name}-${Date.now()}`;
+  const storeId = crypto.randomUUID();
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const store = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(),
+    change: { type: 'store-save', id: storeId, name: `Market ${name}`, aisles: ['Spices'] } });
+  expect(JSON.parse(store.text)).toEqual({ status: 'applied' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByLabel('Add grocery item').fill(`0.000001 kg ${name}`);
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  await page.evaluate(() => {
+    const fetchNormally = window.fetch.bind(window);
+    let holdRefresh = false;
+    window.fetch = async (input, options) => {
+      const response = await fetchNormally(input, options);
+      if (input === '/api/workspace' && options?.method === 'POST' && typeof options.body === 'string'
+        && JSON.parse(options.body).change.type === 'manual-state') holdRefresh = true;
+      if (holdRefresh && typeof input === 'string' && input.startsWith('/api/workspace?')) {
+        holdRefresh = false;
+        await new Promise<void>((resolve) => {
+          window.addEventListener('test-resume-grocery-refresh', () => resolve(), { once: true });
+          document.documentElement.dataset.groceryRefreshPaused = 'true';
+        });
+      }
+      return response;
+    };
+  });
+  await page.getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-grocery-refresh-paused', 'true');
+  const row = page.locator('.grocery-row').filter({ hasText: name });
+  await expect(row.getByRole('button', { name: `Uncheck ${name}`, exact: true })).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('test-resume-grocery-refresh')));
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  const field = page.getByLabel('Edit grocery item', { exact: true });
+  await expect(field).toHaveValue(`1/1000000 kg ${name}`);
+  const form = page.locator('form').filter({ has: field });
+  await form.getByRole('combobox', { name: 'Store', exact: true }).selectOption(storeId);
+  await form.getByRole('combobox', { name: 'Aisle', exact: true }).selectOption('Spices');
+  await form.getByRole('button', { name: 'Save item' }).click();
+  await expect(field).toBeHidden();
+  expect((await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
+    amount: { numerator: 1, denominator: 1_000_000 }, unit: 'kg', status: 'checked', storeId, aisle: 'Spices'
+  });
+
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await field.fill(`0.000001 kg ${name}`);
+  await form.getByRole('button', { name: 'Save item' }).click();
+  await expect(field).toBeHidden();
+  await expect(row.getByRole('button', { name: `Uncheck ${name}`, exact: true })).toBeVisible();
+
+  await row.getByRole('button', { name: 'Edit', exact: true }).click();
+  await field.fill(`1/32 kg ${name}`);
+  await form.getByRole('button', { name: 'Save item' }).click();
+  await expect(row.getByRole('button', { name: `Check off ${name}`, exact: true })).toBeVisible();
+  expect((await load()).groceries.manual.find((item) => item.name === name)).toMatchObject({
+    amount: { numerator: 1, denominator: 32 }, unit: 'kg', status: 'needed', storeId, aisle: 'Spices'
+  });
+});
+
 test('grocery sharing and print keep aisles and remaining quantities', async ({ page }, testInfo) => {
   await page.addInitScript((shareSheet) => {
     const capture = (text: string) => { document.documentElement.dataset.sharedGroceries = text; };

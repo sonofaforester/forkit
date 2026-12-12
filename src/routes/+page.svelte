@@ -163,6 +163,7 @@
         await persist(null);
       }
       account = session.accountId;
+      const settled = new Set<string>();
       for (const command of canStoreOffline ? record?.pending.slice() ?? [] : []) {
         try {
           const result = await sendCommand(command, session.accountId);
@@ -171,10 +172,7 @@
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
           message = describe(cause);
         }
-        try {
-          record = await updateOffline((draft) => draft?.view.accountId === session.accountId && draft
-            ? { ...draft, pending: draft.pending.filter((item) => item.operationId !== command.operationId) } : draft);
-        } catch { canStoreOffline = false; break; }
+        settled.add(command.operationId);
       }
       const preferred = requestedWorkspace ?? record?.view.workspaceId;
       const loaded = await loadView(focus, preferred).catch(async (cause) => {
@@ -188,7 +186,9 @@
       const nextSnapshot = (draft: OfflineRecord | null) => {
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
         const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
-        return { view: loaded, pending: sameKitchen ? draft.pending : [], syncedAt: Date.now() };
+        // Publish the server view and settle its queued edits together so the old
+        // snapshot cannot briefly replace the optimistic shopping state.
+        return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [], syncedAt: Date.now() };
       };
       if (canStoreOffline) {
         try { record = await updateOffline(nextSnapshot); }
@@ -619,7 +619,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}

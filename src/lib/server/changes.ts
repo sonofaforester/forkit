@@ -261,7 +261,12 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
       const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is null', [ws, change.id]);
       if (!found || found.item.version !== change.expectedVersion) return changed;
-      const item = { ...manualItem(change.id, change.input, change.storeId, change.aisle), version: found.item.version + 1 };
+      const previous = found.item;
+      const moved = { ...previous, storeId: change.storeId, aisle: change.aisle };
+      const edited = change.input === undefined ? moved : manualItem(change.id, change.input, change.storeId, change.aisle);
+      const sameItem = previous.name === edited.name && previous.unit === edited.unit
+        && previous.amount?.numerator === edited.amount?.numerator && previous.amount?.denominator === edited.amount?.denominator;
+      const item = { ...edited, status: sameItem ? previous.status : edited.status, version: previous.version + 1 };
       await db.query('update fork_it.grocery_manual_items set item=$3 where workspace_id=$1 and id=$2', [ws, change.id, item]);
       return applied;
     }
