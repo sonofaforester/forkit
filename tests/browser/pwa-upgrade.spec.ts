@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, request as proxyRequest } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 async function observeUpdate(page: Page) {
   return page.evaluate(async () => {
@@ -24,7 +24,7 @@ async function observeUpdate(page: Page) {
   });
 }
 
-test('a mixed deployment cannot replace the offline shell and an upgrade preserves pending groceries', async ({ page, context, baseURL }) => {
+const verifyUpgrade = (mode: 'automatic' | 'manual') => async ({ page, context, baseURL }: { page: Page; context: BrowserContext; baseURL?: string }) => {
   const origin = new URL(baseURL!);
   const shellPaths = ['/', '/install', '/service-worker.js'];
   const originals = await Promise.all(shellPaths.map(async (path) => {
@@ -36,6 +36,7 @@ test('a mixed deployment cannot replace the offline shell and an upgrade preserv
   expect(version).toBeTruthy();
   const oldCache = `fork-it-${version}`;
   const nextVersion = `${version}-upgrade`;
+  const oldAsset = '/_app/immutable/chunks/original-release-test.js';
   expect(originals[1]).toContain(version);
   expect(originals[2]).toContain(version);
   let release: 'original' | 'mixed' | 'next' | 'stale-worker' | 'unavailable' = 'original';
@@ -101,20 +102,35 @@ test('a mixed deployment cannot replace the offline shell and an upgrade preserv
     await expect(page.getByText('Reconnect and reopen Fork It to download the offline app.', { exact: true })).toBeVisible();
     expect(await page.evaluate((cacheName) => caches.match('/install', { cacheName }).then(Boolean), oldCache)).toBe(false);
     await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+    await page.evaluate(async ({ cacheName, path }) => {
+      await (await caches.open(cacheName)).put(path, new Response('original release asset'));
+    }, { cacheName: oldCache, path: oldAsset });
     await context.setOffline(true);
     await page.getByRole('button', { name: 'Groceries', exact: true }).click();
     const item = `Offline after deployment ${randomUUID().slice(0, 8)}`;
     await page.getByLabel('Add grocery item').fill(item);
     await page.getByRole('button', { name: 'Add item', exact: true }).click();
     await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
-    await page.close();
     expect(await companion.evaluate((name) => caches.has(name), oldCache)).toBe(true);
-    await companion.close();
+    let reopened = page;
+    if (mode === 'manual') {
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      const apply = page.getByRole('button', { name: 'Apply app update', exact: true });
+      await apply.click();
+      await expect(page.getByText('Close the other Fork It tabs, then try again.', { exact: true })).toBeVisible();
+      await expect(page.locator('meta[name="fork-it-build"]')).toHaveAttribute('content', version!);
+      await companion.close();
+      await apply.click();
+    } else {
+      await page.close();
+      await companion.close();
+      reopened = await context.newPage();
+      await reopened.goto(home);
+    }
 
-    const reopened = await context.newPage();
-    await reopened.goto(home);
     await expect(reopened.locator('meta[name="fork-it-build"]')).toHaveAttribute('content', nextVersion);
-    await expect.poll(() => reopened.evaluate((name) => caches.has(name), oldCache)).toBe(false);
+    await expect.poll(() => reopened.evaluate(() => caches.keys().then((keys) => keys.filter((key) => key.startsWith('fork-it-')).sort()))).toEqual([oldCache, `fork-it-${nextVersion}`].sort());
+    expect(await reopened.evaluate(async (path) => (await fetch(path)).text(), oldAsset)).toBe('original release asset');
     await reopened.getByRole('button', { name: 'Groceries', exact: true }).click();
     await expect(reopened.getByText(item, { exact: true })).toHaveCount(1);
     await expect(reopened.getByText('1 pending', { exact: true })).toBeVisible();
@@ -132,4 +148,7 @@ test('a mixed deployment cannot replace the offline shell and an upgrade preserv
   } finally {
     await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections(); });
   }
-});
+};
+
+test('an automatic upgrade preserves pending groceries through a mixed deployment', verifyUpgrade('automatic'));
+test('a manual upgrade waits for the other tabs and preserves pending groceries offline', verifyUpgrade('manual'));

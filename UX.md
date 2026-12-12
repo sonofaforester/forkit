@@ -33,6 +33,10 @@ Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Deskto
 - Preserve focus when lists update. Keep item names readable at larger iPhone text sizes and avoid horizontal scrolling in the agenda and grocery list. Support VoiceOver for recipe scaling, meal placement, and grocery check-off. Verify physical-device layouts in both Safari and standalone mode.
 - Keep labels close to the affected content. For date-range changes, make the new range obvious and preserve manual items. For stale checks, show **Still needed** or **Review change** where the issue occurs.
 
+## App updates
+
+- When a downloaded update is ready, show **Apply app update** on sign-in and in Settings. If another Fork It tab is open, tell the user to close it before trying again. Reload the app after activation and keep queued shopping edits on the device.
+
 ## Follow-on screens
 
 - **Menus and history.** Preview a menu against destination dates before applying it. Add month browsing and history search without changing the existing week and agenda flows.

@@ -32,6 +32,13 @@ function prepareOfflineApp(checkBuild = false) {
   return preparing;
 }
 
+async function previousCacheName(keys?: string[]) {
+  const previous = (keys ?? await caches.keys()).filter((key) => key.startsWith(prefix) && key !== cacheName).sort().reverse();
+  for (const key of previous) {
+    if (await caches.match('/', { cacheName: key, ignoreVary: true })) return key;
+  }
+}
+
 self.addEventListener('install', (event) => {
   // A stale script can be installed again while a newer worker is waiting.
   event.waitUntil(prepareOfflineApp(true));
@@ -40,15 +47,31 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((key) => key.startsWith(prefix) && key !== cacheName).map((key) => caches.delete(key)));
+    const previous = await previousCacheName(keys);
+    await Promise.all(keys.filter((key) => key.startsWith(prefix) && key !== cacheName && key !== previous).map((key) => caches.delete(key)));
     await self.clients.claim();
   })());
 });
 
 self.addEventListener('message', (event) => {
   const reply = event.ports[0];
-  if (event.data?.type !== 'fork-it-offline-shell' || !reply) return;
-  event.waitUntil(prepareOfflineApp().then(() => reply.postMessage(true), () => reply.postMessage(false)));
+  if (!reply) return;
+  if (event.data?.type === 'fork-it-offline-shell') {
+    event.waitUntil(prepareOfflineApp().then(() => reply.postMessage(true), () => reply.postMessage(false)));
+  } else if (event.data?.type === 'fork-it-apply-update') {
+    const source = event.source;
+    event.waitUntil((async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      if (!source || !('id' in source) || !windows.some((client) => client.id === source.id)) {
+        reply.postMessage('unavailable');
+      } else if (windows.some((client) => client.id !== source.id)) {
+        reply.postMessage('other-tabs');
+      } else {
+        await self.skipWaiting();
+        reply.postMessage('applying');
+      }
+    })().catch(() => reply.postMessage('unavailable')));
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -63,5 +86,11 @@ self.addEventListener('fetch', (event) => {
     })());
   } else if (publicAssets.has(url.pathname)) {
     event.respondWith(caches.match(url.pathname, { cacheName, ignoreVary: true }).then((cached) => cached ?? fetch(event.request)));
+  } else if (url.pathname.startsWith('/_app/immutable/')) {
+    event.respondWith((async () => {
+      const previous = await previousCacheName();
+      const cached = previous && await caches.match(url.pathname, { cacheName: previous, ignoreVary: true });
+      return cached || fetch(event.request);
+    })());
   }
 });

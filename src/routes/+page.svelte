@@ -10,6 +10,7 @@
   import { watchSessionTabs } from '$lib/client/session-tabs';
   import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
+  import AppUpdate from '$lib/components/AppUpdate.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CopyWeek from '$lib/components/CopyWeek.svelte';
   import CookMode from '$lib/components/CookMode.svelte';
@@ -685,6 +686,7 @@
       {/if}
       {#if message}<p class="notice" role="status">{message}</p>{/if}
       <a class="quiet" href="/install">Install on iPhone</a>
+      <AppUpdate disabled={busy || syncing} />
     </div></section>
   </main>
 {:else}
@@ -884,7 +886,7 @@
         </form>
         {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary">Save placement</button></form>{/if}
       {:else if dialog === 'settings'}
-        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
+        <div class="stack"><button class="secondary" disabled={!isOnline} onclick={download}><Download size={17} /> Export recipes</button>{#if isOnline}{#key view.workspaceId}<Household {view} switchTo={switchWorkspace} reload={refresh} /><CalendarSharing workspace={view.workspaceId} />{/key}{/if}<div><h3>Desktop recipe clipper</h3><p>Create a bookmark using this address. Select it on an open recipe page to review the recipe or its link in Fork It.</p><label>Bookmark address<input value={clipper} readonly /></label></div><OfflineReadiness kitchenSaved={!!record?.syncedAt} storageAvailable={canStoreOffline} /><AppUpdate disabled={busy || syncing} /><a href="/install">Install on iPhone</a><button class="secondary" onclick={signOut}><LogOut size={17} /> Sign out</button></div>
       {/if}
     {/if}
     {#if message}<p class="notice" role="status">{message}</p>{/if}

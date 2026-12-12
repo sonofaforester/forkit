@@ -29,6 +29,8 @@ Use original recipes and a disposable database. Stub external recipe pages and p
 
 - Serve a newer worker while the previous app pages are still being served and verify that installation fails without replacing the working offline shell. Then serve the matching pages and verify that the new worker waits. Serve the old script again while the new pages remain available and verify that the old script cannot replace the waiting update. Queue a shopping edit and close all earlier tabs. Relaunch offline, verify that the new shell opens with the pending edit, and check that reconnecting saves it once. Exercise both Chromium and WebKit and repeat the relaunch on a physical iPhone when testing releases.
 
+- Apply a downloaded update from Settings while offline. Verify that the button asks the user to close other Fork It tabs first. With one tab open, verify that the app reloads on the new version and preserves and syncs the pending edit once.
+
 ## Follow-on regression scenarios
 
 - Menus create independent entries and honor local dates across time-zone and daylight-saving boundaries. Bulk operations either complete as a whole or leave the source plan intact on failure.
