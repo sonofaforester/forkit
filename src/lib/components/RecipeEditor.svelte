@@ -6,7 +6,7 @@
   import type { Recipe, RecipeContent } from '$lib/domain/model';
   import { parseQuantity } from '$lib/domain/quantities';
 
-  let { recipe, initial, workspace, save, close }: { recipe?: Recipe; initial?: RecipeContent; workspace: string; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void } = $props();
+  let { recipe, initial, importNotes = [], workspace, save, close }: { recipe?: Recipe; initial?: RecipeContent; importNotes?: string[]; workspace: string; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void } = $props();
   const start = () => recipe ?? initial;
   const originalNotes = () => recipe?.personalNotes ?? '';
   const originalLabels = () => recipe?.labels.join(', ') ?? '';
@@ -58,6 +58,9 @@
 
 <form class="stack" onsubmit={submit}>
   <div class="dialog-heading"><h2>{recipe ? 'Edit recipe' : initial ? 'Review recipe' : 'New recipe'}</h2><button type="button" class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+  {#if importNotes.length}
+    <ul class="notice" aria-label="Fields to review">{#each importNotes as note}<li>{note}</li>{/each}</ul>
+  {/if}
   <label>Recipe name<input bind:value={title} required maxlength="250" placeholder="Lemon and white bean salad" /></label>
   <label>Description<textarea bind:value={description} rows="2" maxlength="8000"></textarea></label>
   <div class="form-grid">

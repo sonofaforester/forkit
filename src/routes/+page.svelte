@@ -62,6 +62,10 @@
   let useLatest = $state(false);
   let pasteUrl = $state('');
   let pastedRecipeText = $state('');
+  let pasteCandidates: RecipeContent[] = $state([]);
+  let pendingDraft: RecipeContent | undefined = $state(undefined);
+  let importNotes: string[] = $state([]);
+  let pasteEpoch = 0;
   let scanStatus = $state('');
   let clipper = $state('');
   let clippedUrl = $state('');
@@ -86,6 +90,7 @@
 
   function describe(cause: unknown) { return cause instanceof Error ? cause.message : 'Something went wrong. Try again.'; }
   function close() {
+    pasteEpoch++;
     dialogElement?.close();
     dialog = null;
   }
@@ -231,7 +236,37 @@
     finally { busy = false; }
   }
 
-  function showEditor(recipe?: Recipe, draft?: RecipeContent) { editingRecipe = recipe; initialRecipe = draft; allowDuplicate = false; dialog = 'recipe-editor'; }
+  function showEditor(recipe?: Recipe, draft?: RecipeContent) {
+    editingRecipe = recipe; initialRecipe = draft; allowDuplicate = false; importNotes = []; dialog = 'recipe-editor';
+  }
+
+  function startPaste(url = '') {
+    pasteEpoch++;
+    pasteUrl = url; pastedRecipeText = ''; pasteCandidates = []; pendingDraft = undefined; scanStatus = ''; message = '';
+    dialog = 'paste';
+  }
+
+  function reviewImported(recipe: RecipeContent, keepBoth = false) {
+    pasteCandidates = [];
+    if (!keepBoth && recipe.sourceUrl && view?.recipes.some((item) => item.sourceUrl === recipe.sourceUrl)) {
+      pendingDraft = recipe;
+      return;
+    }
+    pendingDraft = undefined;
+    showEditor(undefined, recipe);
+    allowDuplicate = keepBoth;
+    importNotes = [
+      !recipe.ingredients.length ? 'Ingredients could not be read.' : recipe.ingredients.some((ingredient) => !ingredient.amount) ? 'Review ingredient lines with no parsed quantity.' : '',
+      !recipe.steps.length ? 'Directions could not be read.' : '',
+      !recipe.servings ? 'Servings were not available.' : '',
+      recipe.prepMinutes === null || recipe.cookMinutes === null ? 'Some cooking times were not available.' : ''
+    ].filter(Boolean);
+  }
+
+  function showCandidates(recipes: RecipeContent[]) {
+    if (recipes.length === 1) reviewImported(recipes[0]);
+    else pasteCandidates = recipes;
+  }
   function openRecipe(recipe: Recipe) { selected = recipe; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; metricPreview = false; dialog = 'recipe-detail'; }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
@@ -268,9 +303,13 @@
   }
 
   async function paste(event: SubmitEvent) {
-    event.preventDefault(); busy = true; message = '';
-    try { showEditor(undefined, await api<RecipeContent>('/api/recipe-import', 'POST', { url: pasteUrl })); }
-    catch (cause) { message = describe(cause); }
+    event.preventDefault(); busy = true; message = ''; pendingDraft = undefined; pasteCandidates = [];
+    const epoch = pasteEpoch;
+    try {
+      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { url: pasteUrl, candidates: true });
+      if (epoch === pasteEpoch) showCandidates(recipes);
+    }
+    catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
     finally { busy = false; }
   }
 
@@ -298,13 +337,16 @@
     const file = (event.currentTarget as HTMLInputElement).files?.[0];
     if (!file) return;
     busy = true; message = '';
+    const epoch = pasteEpoch;
     try {
       if (file.size > 1_750_000) throw new Error('Choose a recipe file smaller than 1.75 MB.');
       const text = await file.text();
       const format = file.name.split('.').pop()?.toLowerCase();
+      if (epoch !== pasteEpoch) return;
       if (format === 'txt') { pastedRecipeText = text; return; }
-      showEditor(undefined, await api<RecipeContent>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html' }));
-    } catch (cause) { message = describe(cause); }
+      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { file: text, format: format === 'json' ? 'json' : 'html', candidates: true });
+      if (epoch === pasteEpoch) showCandidates(recipes);
+    } catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
     finally { busy = false; }
   }
 
@@ -365,10 +407,10 @@
       <div class="app-bar"><span class="mobile-brand"><ForkKnife size={18} /> Fork It</span><span class="connection">{#if view && (!isOnline || record?.pending.length)}<CloudOff size={16} /> {record?.pending.length ? `${record.pending.length} pending` : 'Offline'}{:else}<Wifi size={16} /> Synced{/if}</span></div>
       {#if joinToken}<div class="notice app-message"><span>You have a kitchen invitation.</span><button class="primary" disabled={!isOnline} onclick={acceptHousehold}>Accept invitation</button><button class="icon-button" aria-label="Dismiss invitation" onclick={() => joinToken = ''}><X size={17} /></button></div>{/if}
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
-      {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { pasteUrl = clippedUrl; clippedUrl = ''; pastedRecipeText = ''; dialog = 'paste'; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
+      {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { startPaste(clippedUrl); clippedUrl = ''; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => { targetStart = addDays(weekStart(focus), 7); dialog = 'copy'; }} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={() => { pasteUrl = ''; pastedRecipeText = ''; scanStatus = ''; message = ''; dialog = 'paste'; }} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
+      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
     </main>
   </div>
@@ -388,7 +430,7 @@
         catch (cause) { message = describe(cause); }
       }}>Save menu and recipes</button>
     {:else if dialog === 'recipe-editor'}
-      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} workspace={view.workspaceId} save={async (content, labels, personalNotes) => {
+      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} {importNotes} workspace={view.workspaceId} save={async (content, labels, personalNotes) => {
         if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
           message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
         }
@@ -433,8 +475,29 @@
           <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-remove', id: editEntry.id, expectedVersion: editEntry.version })) close(); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || !isOnline}>Save</button></div>
         </form>
       {:else if dialog === 'paste'}
-        <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><p>Review the title, ingredients, and directions before saving.</p><div class="dialog-actions"><button type="button" class="secondary" onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>Import link</button></div></form>
+        {#if pendingDraft}
+          {@const existing = view.recipes.find((recipe) => recipe.sourceUrl === pendingDraft?.sourceUrl)}
+          <section class="stack" aria-label="Duplicate recipe">
+            <h3>A recipe already uses this source link</h3>
+            {#if existing}<p>{existing.title}</p>{/if}
+            <div class="controls">
+              {#if existing}<button class="secondary" onclick={() => openRecipe(existing)}>Open existing</button>{/if}
+              <button class="primary" onclick={() => { if (pendingDraft) reviewImported(pendingDraft, true); }}>Keep both</button>
+              <button class="quiet" onclick={close}>Cancel</button>
+            </div>
+          </section>
+        {:else if pasteCandidates.length}
+          <section class="stack" aria-label="Recipes found on this page">
+            <h3>Choose a recipe to review</h3>
+            {#each pasteCandidates as recipe}
+              <button class="secondary" onclick={() => reviewImported(recipe)}>{recipe.title}</button>
+            {/each}
+            <button class="quiet" onclick={() => pasteCandidates = []}>Back to import</button>
+          </section>
+        {:else}
+        <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><div class="dialog-actions"><button type="button" class="secondary" disabled={busy} onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>{busy ? 'Importing…' : 'Import link'}</button></div></form>
         <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label><label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => showEditor(undefined, recipeFromText(pastedRecipeText, pasteUrl))}>Review recipe draft</button></div>
+        {/if}
       {:else if dialog === 'csv'}
         <label>Recipe CSV<input type="file" accept=".csv,text/csv" onchange={selectCsv} /></label>
         {#if csvRows.length}<ul class="import-rows">{#each csvRows as item (item.index)}<li><label class="check-label"><input type="checkbox" bind:checked={item.selected} disabled={!!item.error && !item.error.startsWith('Source URL')} /> {item.recipe.title || `Row ${item.index}`}</label>{#if item.error}<small>{item.error}</small>{/if}</li>{/each}</ul><button class="primary" disabled={busy || !csvRows.some((item) => item.selected)} onclick={async () => {

@@ -41,6 +41,50 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
   await check('Grocery list');
 });
 
+test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
+  await signIn(page);
+  const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
+  const first = `${marker} fennel soup`;
+  const second = `${marker} lemon toast`;
+  const source = `https://example.test/meal-${Date.now()}`;
+  const draft = (title: string): RecipeContent => ({ title, description: '', imageUrl: '', sourceUrl: source,
+    servings: null, yieldText: '', prepMinutes: null, cookMinutes: 8, ingredients: [], steps: ['Toast bread.'], prepNotes: '' });
+  let blocked = false;
+  await page.route('**/api/recipe-import', async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ url: source, candidates: true });
+    if (blocked) await route.fulfill({ status: 422, json: { message: 'The recipe page could not be opened.' } });
+    else await route.fulfill({ json: { recipes: [draft(first), draft(second)] } });
+  });
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  const startImport = async () => {
+    await page.getByRole('button', { name: 'Paste link' }).click();
+    await page.getByLabel('Recipe link').fill(source);
+    await page.getByRole('button', { name: 'Import link' }).click();
+  };
+  await startImport();
+  await expect(page.getByRole('heading', { name: 'Choose a recipe to review' })).toBeVisible();
+  await page.getByRole('button', { name: second, exact: true }).click();
+  await expect(page.getByLabel('Recipe name')).toHaveValue(second);
+  await expect(page.getByLabel('Source link')).toHaveValue(source);
+  await expect(page.getByRole('list', { name: 'Fields to review' })).toContainText('Ingredients could not be read.');
+  await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect(page.getByRole('heading', { name: second, exact: true })).toBeVisible();
+  await startImport();
+  await page.getByRole('button', { name: first, exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Keep both', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Open existing', exact: true }).click();
+  await expect(page.getByRole('dialog').getByRole('heading', { name: second, exact: true })).toBeVisible();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close', exact: true }).click();
+  blocked = true;
+  await startImport();
+  await expect(page.getByText('The recipe page could not be opened.')).toBeVisible();
+  await expect(page.getByLabel('Recipe link')).toHaveValue(source);
+  await page.getByRole('button', { name: 'Add by hand' }).click();
+  await expect(page.getByLabel('Source link')).toHaveValue(source);
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(page.getByRole('heading', { name: first, exact: true })).toHaveCount(0);
+});
+
 test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;

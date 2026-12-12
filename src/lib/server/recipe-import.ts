@@ -33,28 +33,28 @@ function clean(value: unknown): string {
 }
 
 type RecordValue = Record<string, unknown>;
+const candidateLimit = 20;
 
-function findRecipe(value: unknown): RecordValue | undefined {
+function* recipeNodes(value: unknown, depth = 0): Generator<RecordValue> {
+  if (depth > 24) return;
   if (Array.isArray(value)) {
-    for (const entry of value) {
-      const found = findRecipe(entry);
-      if (found) return found;
-    }
-    return undefined;
+    for (const entry of value) yield* recipeNodes(entry, depth + 1);
+    return;
   }
-  if (!value || typeof value !== 'object') return undefined;
+  if (!value || typeof value !== 'object') return;
   const object = value as RecordValue;
   const kinds = Array.isArray(object['@type']) ? object['@type'] : [object['@type']];
-  if (kinds.some((kind) => typeof kind === 'string' && /(?:^|\/)Recipe$/.test(kind))) return object;
-  return findRecipe(object['@graph']) ?? findRecipe(object.mainEntity);
+  if (kinds.some((kind) => typeof kind === 'string' && /(?:^|\/)Recipe$/.test(kind))) yield object;
+  for (const child of [object['@graph'], object.mainEntity, object.itemListElement, object.item]) yield* recipeNodes(child, depth + 1);
 }
 
-function instructions(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(instructions);
+function instructions(value: unknown, depth = 0): string[] {
+  if (depth > 24) return [];
+  if (Array.isArray(value)) return value.flatMap((entry) => instructions(entry, depth + 1));
   if (typeof value === 'string') return value.split(/(?:\r?\n|<br\s*\/?\s*>)/i).map(clean).filter(Boolean);
   if (!value || typeof value !== 'object') return [];
   const object = value as RecordValue;
-  return instructions(object.itemListElement ?? object.text);
+  return instructions(object.itemListElement ?? object.text, depth + 1);
 }
 
 function duration(value: unknown): number | null {
@@ -63,9 +63,10 @@ function duration(value: unknown): number | null {
   return match ? 60 * Number(match[1] ?? 0) + Number(match[2] ?? 0) + (Number(match[3] ?? 0) >= 30 ? 1 : 0) : null;
 }
 
-function image(value: unknown, base: string): string {
-  if (Array.isArray(value)) return image(value[0], base);
-  if (value && typeof value === 'object') return image((value as RecordValue).url, base);
+function image(value: unknown, base: string, depth = 0): string {
+  if (depth > 24) return '';
+  if (Array.isArray(value)) return image(value[0], base, depth + 1);
+  if (value && typeof value === 'object') return image((value as RecordValue).url, base, depth + 1);
   if (typeof value !== 'string') return '';
   try { const url = new URL(value, base || undefined); return url.protocol === 'https:' ? url.href : ''; } catch { return ''; }
 }
@@ -85,12 +86,16 @@ function nutrition(value: unknown, url: string): RecipeNutrition | null {
   return calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: url ? new URL(url).hostname : 'Imported recipe' };
 }
 
-export function parseRecipePage(html: string, url: string): RecipeContent | null {
+export function parseRecipePage(html: string, url: string, sourceUrl = url): RecipeContent[] {
+  const byContent = new Map<string, RecipeContent>();
   const scripts = html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi);
   for (const [, data] of scripts) {
-    const recipe = parseRecipeJson(data, url);
-    if (recipe) return recipe;
+    for (const recipe of parseRecipeJson(data, url, sourceUrl)) {
+      byContent.set(candidateKey(recipe), recipe);
+      if (byContent.size === candidateLimit) return [...byContent.values()];
+    }
   }
+  if (byContent.size) return [...byContent.values()];
   if (url && matchesHost(new URL(url).hostname, social)) {
     const metadata = new Map<string, string>();
     for (const [tag] of html.matchAll(/<meta\s+[^>]*>/gi)) {
@@ -101,28 +106,44 @@ export function parseRecipePage(html: string, url: string): RecipeContent | null
     const caption = metadata.get('og:description') || metadata.get('description');
     if (caption) {
       const title = metadata.get('og:title');
-      const result = recipeFromText(title ? `${title}\n${caption}` : caption, url);
-      if (result.title && result.ingredients.length && result.steps.length) return result;
+      const result = recipeFromText(title ? `${title}\n${caption}` : caption, sourceUrl);
+      if (result.title && result.ingredients.length && result.steps.length) return [result];
     }
   }
-  return null;
+  return [];
 }
 
-export function parseRecipeJson(data: string, url = ''): RecipeContent | null {
-  let recipe: RecordValue | undefined;
-  try { recipe = findRecipe(JSON.parse(data)); } catch { return null; }
-  if (!recipe || !clean(recipe.name)) return null;
+function candidateKey({ title, ingredients, steps }: RecipeContent) {
+  return JSON.stringify([title, ingredients.map(({ original, section }) => [section, original]), steps]);
+}
+
+export function parseRecipeJson(data: string, url = '', sourceUrl = url): RecipeContent[] {
+  let document: unknown;
+  try { document = JSON.parse(data); } catch { return []; }
+  const byContent = new Map<string, RecipeContent>();
+  for (const node of recipeNodes(document)) {
+    const title = clean(node.name);
+    if (!title) continue;
+    const recipe = recipeContent(node, title, url, sourceUrl);
+    byContent.set(candidateKey(recipe), recipe);
+    if (byContent.size === candidateLimit) break;
+  }
+  return [...byContent.values()];
+}
+
+function recipeContent(recipe: RecordValue, title: string, url: string, sourceUrl: string): RecipeContent {
   const value = Array.isArray(recipe.recipeYield) ? recipe.recipeYield[0] : recipe.recipeYield;
   const yieldText = typeof value === 'number' ? String(value) : clean(value);
   const serves = /^(?:serves?\s+)?(\d+(?:\.\d+)?)(?:\s+servings?)?$/i.exec(yieldText);
-  return { title: clean(recipe.name), description: clean(recipe.description), sourceUrl: url, imageUrl: image(recipe.image, url),
+  return { title, description: clean(recipe.description), sourceUrl, imageUrl: image(recipe.image, url),
     servings: serves ? parseQuantity(serves[1]) : null, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
     ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
-    steps: instructions(recipe.recipeInstructions), prepNotes: '', nutrition: nutrition(recipe.nutrition, url) };
+    steps: instructions(recipe.recipeInstructions), prepNotes: instructions(recipe.recipeNotes).join('\n'), nutrition: nutrition(recipe.nutrition, url) };
 }
 
-export async function fetchRecipe(raw: string): Promise<RecipeContent> {
+export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {
   let url = urlForImport(raw);
+  const sourceUrl = raw.trim();
   const signal = AbortSignal.timeout(7_000);
   for (let redirects = 0; redirects < 4; redirects += 1) {
     const response = await fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html' } });
@@ -144,9 +165,9 @@ export async function fetchRecipe(raw: string): Promise<RecipeContent> {
       if (size > 1_750_000) { await reader.cancel(); throw new Error('The recipe page is too large to import.'); }
       html += decoder.decode(value, { stream: true });
     }
-    const recipe = parseRecipePage(html + decoder.decode(), url.href);
-    if (recipe) return recipe;
-    throw new Error('No structured recipe was found. You can still add it by hand.');
+    const recipes = parseRecipePage(html + decoder.decode(), url.href, sourceUrl);
+    if (recipes.length) return recipes;
+    throw new Error('No structured recipe was found on this page.');
   }
   throw new Error('The recipe page redirected too many times.');
 }

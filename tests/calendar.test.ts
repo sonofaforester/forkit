@@ -32,9 +32,9 @@ test('pasted or scanned text becomes an editable recipe draft', () => {
 test('public video captions are imported only when they have recipe sections', () => {
   const url = 'https://www.youtube.com/watch?v=example';
   const html = '<meta property="og:title" content="Lemon rice"><meta property="og:description" content="Ingredients&#10;1 cup rice&#10;Directions&#10;Cook the rice.">';
-  const recipe = parseRecipePage(html, url);
+  const [recipe] = parseRecipePage(html, url);
   assert.equal(recipe?.sourceUrl, url);
   assert.equal(recipe?.ingredients[0].name, 'rice');
   assert.deepEqual(recipe?.steps, ['Cook the rice.']);
-  assert.equal(parseRecipePage('<meta name="description" content="A kitchen video">', url), null);
+  assert.deepEqual(parseRecipePage('<meta name="description" content="A kitchen video">', url), []);
 });
