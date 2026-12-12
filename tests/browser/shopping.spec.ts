@@ -3592,6 +3592,68 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
+test('planned grocery edits merge matching names offline and preserve the original recipe', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const day = localDay(new Date(), initial.timeZone);
+  const id = crypto.randomUUID();
+  const marker = id.slice(0, 8);
+  const name = `squash ${marker}`;
+  const originalName = `chopped ${name}`;
+  const command = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change
+  })).text);
+  const apply = async (change: Change) => expect(await command(change)).toEqual({ status: 'applied' });
+  await apply({ type: 'unit-display', metric: false });
+  await apply({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title: `Vegetable bake ${marker}`, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '',
+    prepMinutes: null, cookMinutes: null, steps: ['Bake until tender.'], prepNotes: '', ingredients: [{ id: crypto.randomUUID(),
+      original: `1 cup ${originalName}`, name: originalName, amount: { numerator: 1, denominator: 1 }, unit: 'cup', section: '' }]
+  } });
+  await apply({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'recipe', recipeId: id });
+  await apply({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `2 tbsp ${name}` });
+  await apply({ type: 'list-range', start: day, end: day });
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+  await expect(page.getByRole('button', { name: `Uncheck ${name}`, exact: true })).toBeVisible();
+  const previous = await load();
+  const previousRow = groceryRows(previous).find((row) => row.name === originalName)!;
+  await page.getByRole('button', { name: `Sources for ${originalName}`, exact: true }).click();
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Edit list item', exact: true }).click();
+  const editor = page.getByRole('form', { name: 'Edit planned grocery item' });
+  await expect(editor.getByLabel('Item name')).toBeFocused();
+  await editor.getByLabel('Item name').fill(name);
+  await editor.getByLabel('Shopping quantity').fill('1/2');
+  await editor.getByRole('button', { name: 'Save list item' }).click();
+  await expect(page.getByRole('button', { name: `Sources for ${originalName}`, exact: true })).toHaveCount(0);
+  const row = page.locator('.grocery-row').filter({ has: page.getByRole('button', { name: `Sources for ${name}`, exact: true }) });
+  await expect(row.getByText('Still needed', { exact: true })).toBeVisible();
+  await expect(row.locator('.grocery-amount')).toHaveText('1/2 cup');
+  await row.getByRole('button', { name: `Check off ${name}`, exact: true }).click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const persisted = await load();
+  const saved = groceryRows(persisted).find((item) => item.name === name)!;
+  expect(saved).toMatchObject({ amount: { numerator: 30, denominator: 1 }, unit: 'tsp' });
+  expect(saved.sources).toHaveLength(2);
+  expect(persisted.groceries.generatedState[saved.key].covered).toEqual({ numerator: 30, denominator: 1 });
+  expect(persisted.recipes.find((item) => item.id === id)?.ingredients[0]).toMatchObject({ name: originalName, amount: { numerator: 1, denominator: 1 }, unit: 'cup' });
+  expect(await command({ type: 'grocery-item-edit', listId: previous.groceries.id, rangeRevision: previous.groceries.rangeRevision,
+    rowKey: previousRow.key, sourceSignature: previousRow.sourceSignature, demandSignature: previousRow.demandSignature, edit: null })).toMatchObject({ status: 'review' });
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await row.getByRole('button', { name: `Sources for ${name}`, exact: true }).click();
+  await row.getByRole('button', { name: 'Edit list item', exact: true }).click();
+  await editor.getByRole('button', { name: 'Use plan details' }).click();
+  await expect(page.getByRole('button', { name: `Sources for ${originalName}`, exact: true })).toBeVisible();
+  await expect.poll(async () => (await load()).groceries.itemOverrides?.[previousRow.sources[0].id]).toBeUndefined();
+});
+
 test('offline manual grocery merges preserve amounts, shopping status, and removal undo', async ({ page, context }) => {
   await signIn(page, 'offline-planner@example.test');
   const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);

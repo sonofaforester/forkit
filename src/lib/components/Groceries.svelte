@@ -11,7 +11,8 @@
   import GrocerySharing from '$lib/components/GrocerySharing.svelte';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { type Change } from '$lib/domain/commands';
-  import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { displayGroceryAmount, groceryMeasurement, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { formatExactQuantity, parseQuantity } from '$lib/domain/quantities';
   import { mergeManualItems } from '$lib/domain/manual-grocery-merge';
   import { parseIngredient } from '$lib/domain/ingredients';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
@@ -47,6 +48,10 @@
   let undoRemovalButton: HTMLButtonElement | undefined = $state();
   let editItem: ManualItem | undefined = $state(undefined);
   let moveRow: GroceryRow | undefined = $state(undefined);
+  let generatedEdit = $state<{ row: GroceryRow; listId: string; rangeRevision: number; name: string; amount: string; unit: string }>();
+  let generatedEditName = $state<HTMLInputElement>();
+  let grocerySearch = $state<HTMLInputElement>();
+  let generatedEditError = $state('');
   let editText = $state('');
   let editStore = $state('');
   let editAisle = $state('');
@@ -160,6 +165,7 @@
     bulkStatus = '';
     editItem = undefined;
     moveRow = undefined;
+    generatedEdit = undefined;
   }
 
   async function applySelection(event: SubmitEvent) {
@@ -250,6 +256,7 @@
   }
 
   function edit(row: ManualItem) {
+    generatedEdit = undefined;
     moveRow = undefined;
     editItem = row;
     editText = groceryItemInput(row);
@@ -266,7 +273,37 @@
       input: input === groceryItemInput(editItem) ? undefined : input, storeId: editStore, aisle: editAisle })) editItem = undefined;
   }
 
+  async function editGenerated(row: GroceryRow) {
+    const measurement = row.amount ? groceryMeasurement(row.amount, row.unit) : null;
+    editItem = undefined;
+    moveRow = undefined;
+    generatedEditError = '';
+    generatedEdit = { row, listId: list.id, rangeRevision: list.rangeRevision, name: row.name,
+      amount: measurement ? formatExactQuantity(measurement.amount) : '', unit: measurement?.unit ?? '' };
+    await tick();
+    generatedEditName?.focus();
+  }
+
+  async function saveGeneratedEdit(reset = false) {
+    if (!generatedEdit || !canShop || busy) return;
+    const { row, listId, rangeRevision, name, amount: amountInput, unit } = generatedEdit;
+    const originalAmount = row.amount ? groceryMeasurement(row.amount, row.unit).amount : null;
+    const amount = originalAmount && amountInput === formatExactQuantity(originalAmount) ? originalAmount : parseQuantity(amountInput);
+    generatedEditError = '';
+    if (!reset && (!name.trim() || (amountInput.trim() && (!amount || amount.numerator <= 0)))) {
+      generatedEditError = 'Enter an item name and a positive quantity, or leave the quantity blank.';
+      return;
+    }
+    if (await dispatch({ type: 'grocery-item-edit', listId, rangeRevision, rowKey: row.key,
+      sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, edit: reset ? null : { name: name.trim(), amount, unit } })) {
+      generatedEdit = undefined;
+      await tick();
+      grocerySearch?.focus();
+    }
+  }
+
   function move(row: GroceryRow) {
+    generatedEdit = undefined;
     editItem = undefined;
     moveRow = row;
     editStore = row.storeId;
@@ -407,7 +444,7 @@
   </div>
 </section>
 <div class="form-grid">
-  <label>Find grocery items<input type="search" bind:value={search} oninput={() => selection = []} /></label>
+  <label>Find grocery items<input type="search" bind:this={grocerySearch} bind:value={search} oninput={() => selection = []} /></label>
   <label>Shop by store<select value={storeFilter ?? 'all'} onchange={(event) => { selectedStore = event.currentTarget.value; deliveryUrl = ''; selection = []; }}>
     <option value="all">All stores ({needed.length} left)</option>
     {#each stores as store (store.id)}<option value={store.id}>{store.name} ({storeCounts.get(store.id) ?? 0} left)</option>{/each}
@@ -515,6 +552,25 @@
 {#if editItem}<form class="recipe-filters stack" onsubmit={saveManual}>
   <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!canShop || busy || !editText.trim()}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
 </form>{/if}
+{#if generatedEdit}
+  <form class="recipe-filters stack" aria-label="Edit planned grocery item" onsubmit={(event) => { event.preventDefault(); void saveGeneratedEdit(); }}>
+    <h3>Edit planned grocery item</h3>
+    <p>Changes apply to this shopping list. The recipe keeps its ingredients and quantities.</p>
+    <label>Item name<input bind:this={generatedEditName} bind:value={generatedEdit.name} maxlength="250" required /></label>
+    <div class="form-grid">
+      <label>Shopping quantity<input bind:value={generatedEdit.amount} maxlength="40" /></label>
+      <label>Shopping unit<input bind:value={generatedEdit.unit} maxlength="60" /></label>
+    </div>
+    {#if generatedEditError}<p role="alert">{generatedEditError}</p>{/if}
+    <div class="controls">
+      <button class="primary" disabled={!canShop || busy}>Save list item</button>
+      {#if generatedEdit.row.sources.some(({ id }) => list.itemOverrides?.[id])}
+        <button type="button" class="secondary" disabled={!canShop || busy} onclick={() => saveGeneratedEdit(true)}>Use plan details</button>
+      {/if}
+      <button type="button" class="quiet" onclick={() => generatedEdit = undefined}>Cancel</button>
+    </div>
+  </form>
+{/if}
 {#if moveRow}
   <form class="recipe-filters stack" onsubmit={(event) => { event.preventDefault(); void savePlacement({ storeId: editStore, aisle: editAisle }); }}>
     <h3>Move {moveRow.name}</h3>
@@ -559,7 +615,12 @@
                   <li>{#if meal}<button class="quiet source-meal" aria-label={`Open meal ${source.source}, ${meal.slot}`} onclick={() => openMeal(meal)}>{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}</button>
                   {:else}{displayGroceryAmount(source.amount, source.unit, metric)} {source.source}{/if}</li>
                 {/each}</ul>{/if}
-                {#if expanded.includes(row.key) && !bulkOpen}<button class="quiet" disabled={!online || busy} onclick={() => move(row)}>Change placement</button>{/if}
+                {#if expanded.includes(row.key) && !bulkOpen}
+                  <div class="controls">
+                    <button class="quiet" disabled={!canShop || busy} onclick={() => editGenerated(row)}>Edit list item</button>
+                    <button class="quiet" disabled={!online || busy} onclick={() => move(row)}>Change placement</button>
+                  </div>
+                {/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>
               <span class="grocery-amount">{displayGroceryAmount(state.status === 'partial' ? state.remaining : row.amount, row.unit, metric)}</span>

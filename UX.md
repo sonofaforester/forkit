@@ -70,6 +70,10 @@ Use the bookmark in the upper-right corner of a recipe card or the Queue action 
 
 In the planner’s **Add to plan** form, use **Recipe collection** to choose from the Queue. In the library’s Queue view, **Manage Queue** clears bookmarks by scheduled date range or clears the entire Queue after confirmation.
 
+## Editing planned grocery items
+
+Open the sources for a planned item and choose **Edit list item**. Enter a shopping name, quantity, or unit. Compatible items in the same aisle combine. Select **Use plan details** to restore the planned values. Quantity or unit changes clear purchase coverage for the edited item so it can be checked again.
+
 ## Combining manual grocery items
 
 In Groceries, choose **Select items**, select duplicate manual rows, and choose **Combine manual items**. Review the combined amount before applying it. The action is available offline for manual rows.

@@ -1,7 +1,8 @@
 import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
-import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, reassignGroceryStates, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
+import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, reassignGroceryStates, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
 import { mergeManualItems, selectedManualItems } from '$lib/domain/manual-grocery-merge';
+import { projectGroceryItems, reviseGroceryItem } from '$lib/domain/grocery-item-overrides';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
@@ -29,18 +30,21 @@ async function loadGroceryProjection(db: Connection, ws: string, list: ListRecor
   const entries = await loadPlan(db, ws, list.start, list.end);
   const preferences = await loadPreferences(db, ws);
   const placements = await loadPlacements(db, ws, list.start, list.end);
-  return (defaultStoreId = list.defaultStoreId) => projectGroceries(listContributions(entries, list.start, list.end, preferences, placements, defaultStoreId));
+  return (defaultStoreId = list.defaultStoreId) => listContributions(entries, list.start, list.end, preferences, placements, defaultStoreId);
 }
 
 async function generatedRows(db: Connection, ws: string, list: ListRecord) {
   const project = await loadGroceryProjection(db, ws, list);
-  return project();
+  return projectGroceryItems(project(), list.itemOverrides);
 }
 
-async function preserveGroceryStates(db: Connection, ws: string, list: ListRecord, previous: GroceryRow[], next: GroceryRow[]) {
+async function readGroceryStates(db: Connection, ws: string, list: ListRecord) {
   const { rows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
     where workspace_id=$1 and range_revision=$2`, [ws, list.rangeRevision]);
-  const reassigned = reassignGroceryStates(previous, next, Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state])));
+  return Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state]));
+}
+
+async function storeGroceryStates(db: Connection, ws: string, list: ListRecord, reassigned: Map<string, GroceryState>) {
   if (reassigned.size) {
     const updates = [...reassigned].map(([row_key, state]) => ({ row_key, state }));
     await db.query(`insert into fork_it.grocery_generated_state(workspace_id,range_revision,row_key,state)
@@ -49,12 +53,17 @@ async function preserveGroceryStates(db: Connection, ws: string, list: ListRecor
   }
 }
 
+async function preserveGroceryStates(db: Connection, ws: string, list: ListRecord, previous: GroceryRow[], next: GroceryRow[]) {
+  const saved = await readGroceryStates(db, ws, list);
+  await storeGroceryStates(db, ws, list, reassignGroceryStates(previous, next, saved));
+}
+
 async function changeDefaultStore(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'store-default' }>): Promise<CommandResult> {
   if (list.defaultStoreId !== change.previousStoreId) return review('The default store changed. Review the current setting and try again.');
   if (list.defaultStoreId === change.storeId) return applied;
   if (!await validDestination(db, ws, change.storeId, '')) return review('That store is unavailable.');
   const project = await loadGroceryProjection(db, ws, list);
-  await preserveGroceryStates(db, ws, list, project(), project(change.storeId));
+  await preserveGroceryStates(db, ws, list, projectGroceryItems(project(), list.itemOverrides), projectGroceryItems(project(change.storeId), list.itemOverrides));
   await db.query('update fork_it.grocery_lists set default_store_id=$2 where workspace_id=$1', [ws, change.storeId || null]);
   return applied;
 }
@@ -79,7 +88,7 @@ async function removeStore(db: Connection, ws: string, list: ListRecord, change:
   await db.query('delete from fork_it.stores where workspace_id=$1 and id=$2', [ws, store.id]);
 
   const project = await loadGroceryProjection(db, ws, list);
-  await preserveGroceryStates(db, ws, list, previous, project(destination));
+  await preserveGroceryStates(db, ws, list, previous, projectGroceryItems(project(destination), list.itemOverrides));
   return applied;
 }
 
@@ -421,14 +430,14 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
     case 'list-range': {
       if (change.end < change.start || change.end > addDays(change.start, 90)) return review('Choose a grocery range of 91 days or fewer.');
       if (change.start !== list.start || change.end !== list.end) {
-        await db.query('update fork_it.grocery_lists set start_day=$2,end_day=$3,range_revision=range_revision+1 where workspace_id=$1', [ws, change.start, change.end]);
+        await db.query('update fork_it.grocery_lists set start_day=$2,end_day=$3,range_revision=range_revision+1,item_overrides=\'{}\'::jsonb where workspace_id=$1', [ws, change.start, change.end]);
         await db.query('delete from fork_it.grocery_generated_state where workspace_id=$1 and range_revision < $2', [ws, list.rangeRevision]);
       }
       return applied;
     }
     case 'list-reset': {
       if (change.listId !== list.id || change.revision !== list.revision) return review('The grocery list changed. Review it and confirm the reset again.');
-      await db.query('update fork_it.grocery_lists set range_revision=range_revision+1 where workspace_id=$1', [ws]);
+      await db.query('update fork_it.grocery_lists set range_revision=range_revision+1,item_overrides=\'{}\'::jsonb where workspace_id=$1', [ws]);
       await db.query('delete from fork_it.grocery_generated_state where workspace_id=$1 and range_revision <= $2', [ws, list.rangeRevision]);
       await db.query(`delete from fork_it.grocery_placements p using fork_it.plan_entries e
         where p.workspace_id=$1 and (e.workspace_id,e.id)=(p.workspace_id,p.plan_entry_id) and e.local_day between $2 and $3`, [ws, list.start, list.end]);
@@ -445,6 +454,16 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       const state = applyGroceryIntent(row, saved ?? unchecked, change.intent);
       if (!state) return review('The grocery demand or check-off changed. Review the current list.');
       await writeGeneratedState(db, ws, list, change.rowKey, state);
+      return applied;
+    }
+    case 'grocery-item-edit': {
+      if (change.listId !== list.id || change.rangeRevision !== list.rangeRevision) return review('The shopping dates changed or the list was reset before this edit could sync.');
+      const project = await loadGroceryProjection(db, ws, list);
+      const states = await readGroceryStates(db, ws, list);
+      const revised = reviseGroceryItem(project(), list.itemOverrides, states, change, change.edit);
+      if (!revised) return review('Review the item’s current name and quantity and try the edit again.');
+      await db.query('update fork_it.grocery_lists set item_overrides=$2 where workspace_id=$1', [ws, revised.overrides]);
+      await storeGroceryStates(db, ws, list, revised.states);
       return applied;
     }
     case 'grocery-place': {

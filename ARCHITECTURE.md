@@ -27,6 +27,8 @@ Use server-rendered entry points for online navigation and a static offline shel
 
 ## iPhone installation and offline behavior
 
+List item edits are stored by grocery contribution and shopping range. An override applies only while its original contribution matches, so changing a meal’s ingredients or servings restores the newly calculated values. The client and server share the projection and state reassignment logic when replaying edits.
+
 A manual grocery merge verifies every selected row version and records dependencies on pending edits to those rows. The surviving row keeps the exact combined quantity and status. The merged rows stay recorded separately from ordinary removals so the single-item undo cannot recreate their quantity.
 
 Recipe planning history combines the active snapshot’s plan entries with per-recipe totals and latest dates for entries outside that snapshot. Recompute the visible history after optimistic plan edits. The aggregate carries no out-of-window meal details.

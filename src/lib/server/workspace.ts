@@ -3,13 +3,14 @@ import { addDays, defaultWeekStartsOn, localDay } from '$lib/domain/dates';
 import { maxPrepDays, prepReminderKey } from '$lib/domain/prep-reminders';
 import type { PlannerDisplay } from '$lib/domain/planner-display';
 import { error } from '@sveltejs/kit';
+import type { GroceryItemOverrides } from '$lib/domain/grocery-item-overrides';
 import type { GroceryState } from '$lib/domain/groceries';
 import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type RecipePlanningHistory, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
 import type { FoodLogEntry, Nutrients } from '$lib/domain/nutrition';
 import type { Connection } from './database';
 
 export type Workspace = { id: string; timeZone: string };
-export type ListRecord = { id: string; start: string; end: string; revision: number; rangeRevision: number; defaultStoreId: string };
+export type ListRecord = { id: string; start: string; end: string; revision: number; rangeRevision: number; defaultStoreId: string; itemOverrides: GroceryItemOverrides };
 
 export async function findWorkspace(db: Connection, user: string, zone?: string, wanted?: string): Promise<Workspace> {
   let { rows: [workspace] } = await db.query<Workspace>(`select w.id, w.time_zone as "timeZone"
@@ -34,7 +35,7 @@ export async function findWorkspace(db: Connection, user: string, zone?: string,
 
 export async function groceryList(db: Connection, workspaceId: string, lock = false): Promise<ListRecord> {
   const { rows: [list] } = await db.query<ListRecord>(`select id, start_day::text as "start", end_day::text as "end", revision, range_revision as "rangeRevision",
-    coalesce(default_store_id::text,'') as "defaultStoreId"
+    coalesce(default_store_id::text,'') as "defaultStoreId",item_overrides as "itemOverrides"
     from fork_it.grocery_lists where workspace_id = $1 ${lock ? 'for update' : 'for share'}`, [workspaceId]);
   return list;
 }

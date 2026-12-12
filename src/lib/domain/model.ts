@@ -1,5 +1,6 @@
+import { projectGroceryItems, type GroceryItemOverrides } from './grocery-item-overrides.ts';
 import { parseIngredient, type Ingredient } from './ingredients.ts';
-import { normalizeIngredient, projectGroceries, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
+import { normalizeIngredient, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, formatExactQuantity, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
 import type { PlannerDisplay } from './planner-display.ts';
@@ -95,6 +96,7 @@ export type GroceryList = {
   revision: number;
   rangeRevision: number;
   defaultStoreId?: string;
+  itemOverrides?: GroceryItemOverrides;
   generatedState: Record<string, GroceryState>;
   manual: ManualItem[];
   lastRemovedManual?: ManualItem;
@@ -155,7 +157,7 @@ export function listContributions(entries: PlanEntry[], start: string, end: stri
 export type GroceryView = Pick<WorkspaceView, 'plan' | 'groceries' | 'stores' | 'preferences' | 'placements'>;
 
 export function groceryRows(view: Omit<GroceryView, 'stores'>): GroceryRow[] {
-  return projectGroceries(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements, view.groceries.defaultStoreId));
+  return projectGroceryItems(listContributions(view.plan, view.groceries.start, view.groceries.end, view.preferences, view.placements, view.groceries.defaultStoreId), view.groceries.itemOverrides);
 }
 
 export function shoppingStores(stores: Store[], defaultStoreId = ''): Store[] {

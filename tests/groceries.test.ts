@@ -2,12 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { applyGroceryIntent, displayGroceryAmount, groceryMeasurement, groceryStatus, projectGroceries, reassignGroceryStates, unchecked, type Contribution } from '../src/lib/domain/groceries.ts';
 import { addDays, localDay, weekStart } from '../src/lib/domain/dates.ts';
+import { projectGroceryItems, reviseGroceryItem } from '../src/lib/domain/grocery-item-overrides.ts';
 import { mergeManualItems, selectedManualItems } from '../src/lib/domain/manual-grocery-merge.ts';
 import { manualItem } from '../src/lib/domain/model.ts';
 import { parseIngredient } from '../src/lib/domain/ingredients.ts';
 import { add, formatExactQuantity, formatQuantity, parseQuantity, quantity } from '../src/lib/domain/quantities.ts';
 
 const rice: Contribution = { id: 'meal-a/rice', name: 'Rice', amount: quantity(2), unit: 'cup', storeId: '', source: 'Rice bowl' };
+
+test('shopping-only edits preserve destination purchases and ignore overrides when the recipe amount changes', () => {
+  const planned = { ...rice, amount: quantity(1), unit: 'cup' };
+  const measured = { ...rice, id: 'meal-b/rice', amount: quantity(80), unit: 'g' };
+  const original = projectGroceryItems([planned, measured]);
+  const source = original.find(({ unit }) => unit === 'tsp')!;
+  const target = original.find(({ unit }) => unit === 'g')!;
+  const saved = { [source.key]: { ...unchecked, version: 4, covered: quantity(48) }, [target.key]: { ...unchecked, version: 2, covered: quantity(40) } };
+  const revised = reviseGroceryItem([planned, measured], {}, saved, { rowKey: source.key, sourceSignature: source.sourceSignature,
+    demandSignature: source.demandSignature }, { name: 'Rice', amount: quantity(80), unit: 'g' })!;
+  const [combined] = projectGroceryItems([planned, measured], revised.overrides);
+  assert.deepEqual(combined.amount, quantity(160));
+  assert.deepEqual(groceryStatus(combined, revised.states.get(combined.key)), { status: 'partial', remaining: quantity(120) });
+  assert.deepEqual(projectGroceryItems([{ ...planned, amount: quantity(2) }, measured], revised.overrides),
+    projectGroceryItems([{ ...planned, amount: quantity(2) }, measured]));
+});
 
 test('manual grocery merging combines exact compatible amounts and preserves shopping status and placement', () => {
   const first = { ...manualItem('first', '1/3 cup chopped carrots', 'store', 'Produce'), status: 'checked' as const, version: 2 };
