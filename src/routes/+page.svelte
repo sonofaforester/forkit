@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
+  import { ArrowDown, ArrowUp, BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
   import { applyOffline, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
@@ -97,7 +97,7 @@
   let storeName = $state('');
   let aisles = $state('');
   let editedStore: Store | undefined = $state();
-  let editedAisles: string[] = $state([]);
+  let editedAisles: { original: string; name: string }[] = $state([]);
   let defaultStoreChoice = $state('');
   let originalDefaultStore = $state('');
   let placementIngredient = $state('');
@@ -582,7 +582,7 @@
   function editStore(store?: Store) {
     editedStore = store;
     storeName = store?.name ?? '';
-    editedAisles = [...(store?.aisles ?? [])];
+    editedAisles = (store?.aisles ?? []).map((name) => ({ original: name, name }));
     aisles = '';
   }
 
@@ -608,13 +608,31 @@
   async function saveStore(event: SubmitEvent) {
     event.preventDefault();
     const previous = editedStore;
-    const names = [...editedAisles, ...aisles.split(',').filter((name) => name.trim())].map((name) => name.trim());
+    const names = [...editedAisles.map(({ name }) => name), ...aisles.split(',').filter((name) => name.trim())].map((name) => name.trim());
     if (names.some((name) => !name) || new Set(names).size !== names.length) { message = 'Give each aisle a distinct name.'; return; }
+    if (previous && editedAisles.length < previous.aisles.length && !confirm('Remove the selected aisles? Their groceries and staples will stay in this store without an assigned aisle.')) return;
     if (await dispatch({ type: 'store-save', id: previous?.id ?? crypto.randomUUID(), name: storeName, aisles: names,
+      retainedAisles: previous && editedAisles.map(({ original }) => original),
       previous: previous && { name: previous.name, aisles: [...previous.aisles] } })) {
       if (previous?.id === placementStore) placementAisle = '';
       editStore();
     }
+  }
+
+  function moveAisle(index: number, offset: number) {
+    const next = [...editedAisles];
+    const [aisle] = next.splice(index, 1);
+    next.splice(index + offset, 0, aisle);
+    editedAisles = next;
+  }
+
+  async function removeAisle(index: number, button: HTMLButtonElement) {
+    const form = button.form;
+    editedAisles.splice(index, 1);
+    await tick();
+    const remaining = form?.querySelectorAll<HTMLInputElement>('.aisle-editor input');
+    const next = remaining?.[index] ?? remaining?.[index - 1] ?? form?.querySelector<HTMLInputElement>('#store-add-aisles');
+    next?.focus();
   }
 
   async function removeStore() {
@@ -1013,10 +1031,15 @@
             {#if view.stores.length}<label>Store to edit<select value={editedStore?.id ?? ''} onchange={(event) => editStore(view.stores.find((store) => store.id === event.currentTarget.value))}>
               <option value="">Add a new store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}
             </select></label>{/if}
-            <div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>{editedStore ? 'Additional aisles' : 'Aisles'}<input bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div>
-            {#if editedAisles.length}<div class="form-grid">{#each editedAisles as _, index}
-              <label>Aisle {index + 1}<input bind:value={editedAisles[index]} required maxlength="100" /></label>
-            {/each}</div>{/if}
+            <div class="form-grid"><label>Store name<input bind:value={storeName} required maxlength="250" /></label><label>{editedStore ? 'Additional aisles' : 'Aisles'}<input id="store-add-aisles" bind:value={aisles} placeholder="Produce, Pantry, Dairy" /></label></div>
+            {#each editedAisles as aisle, index (aisle.original)}
+              <div class="aisle-editor">
+                <label>Aisle {index + 1}<input bind:value={aisle.name} required maxlength="100" /></label>
+                <button class="secondary" type="button" aria-label={`Move ${aisle.original} up`} disabled={index === 0} onclick={() => moveAisle(index, -1)}><ArrowUp size={17} /></button>
+                <button class="secondary" type="button" aria-label={`Move ${aisle.original} down`} disabled={index === editedAisles.length - 1} onclick={() => moveAisle(index, 1)}><ArrowDown size={17} /></button>
+                <button class="quiet" type="button" aria-label={`Remove aisle ${aisle.original}`} onclick={(event) => removeAisle(index, event.currentTarget)}><X size={17} /></button>
+              </div>
+            {/each}
             <div class="controls">
               <button class="secondary" disabled={busy || !isOnline}>{editedStore ? 'Save store' : 'Add store'}</button>
               {#if editedStore}<button class="quiet" type="button" disabled={busy || syncing} onclick={removeStore}>Remove store</button>{/if}

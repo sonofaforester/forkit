@@ -150,6 +150,8 @@ input:not([type='checkbox']), select, textarea { width: 100%; min-height: 44px; 
 textarea { resize: vertical; }
 .stack { display: grid; gap: .9rem; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.aisle-editor { display: grid; grid-template-columns: minmax(0, 1fr) repeat(3, auto); align-items: end; gap: .35rem; }
+.aisle-editor button { width: 44px; height: 44px; padding: 0; justify-content: center; }
 .check-label { display: flex; align-items: center; gap: .5rem; }
 .touch-check { min-height: 44px; }
 .touch-check input { inline-size: 26px; block-size: 26px; flex: none; margin: 0; }

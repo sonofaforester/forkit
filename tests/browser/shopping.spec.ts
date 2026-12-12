@@ -535,6 +535,41 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
     expect(renamed.groceries.manual.find((item) => item.id === pantryItem.id)?.aisle).toBe('Dry goods');
     expect(renamed.preferences.find((item) => item.ingredientId === ingredient)?.aisle).toBe('Dry goods');
     expect(renamed.staples.find((item) => item.id === stapleId)?.aisle).toBe('Dry goods');
+
+    const bakeryItem = crypto.randomUUID();
+    const added = await requestOn(other, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId,
+      change: { type: 'manual-add', listId: renamed.groceries.id, id: bakeryItem, input: `bread ${marker}`, storeId, aisle: 'Bakery' } });
+    expect(JSON.parse(added.text)).toEqual({ status: 'applied' });
+    await other.reload();
+    await other.getByRole('button', { name: 'Groceries', exact: true }).click();
+    await other.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+    await organizer.getByLabel('Store to edit').selectOption(storeId);
+    await organizer.getByRole('button', { name: 'Move Bakery up', exact: true }).click();
+    await expect(organizer.getByLabel('Aisle 1', { exact: true })).toHaveValue('Bakery');
+    await organizer.getByRole('button', { name: 'Save store', exact: true }).click();
+    await expect(organizer.getByLabel('Store to edit')).toHaveValue('');
+    await organizer.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(shop.getByRole('heading', { level: 3, name: /^(Bakery|Dry goods)$/ })).toHaveText(['Bakery', 'Dry goods']);
+    const reordered: WorkspaceView = JSON.parse((await requestOn(other, '/api/workspace')).text);
+    expect(reordered.groceries.manual.find(({ id }) => id === pantryItem.id)?.version)
+      .toBe(renamed.groceries.manual.find(({ id }) => id === pantryItem.id)?.version);
+
+    await other.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+    await organizer.getByLabel('Store to edit').selectOption(storeId);
+    await organizer.getByRole('button', { name: 'Remove aisle Dry goods', exact: true }).click();
+    await expect(organizer.getByLabel('Aisle 1', { exact: true })).toBeFocused();
+    other.once('dialog', (prompt) => prompt.accept());
+    await organizer.getByRole('button', { name: 'Save store', exact: true }).click();
+    await expect(organizer.getByLabel('Store to edit')).toHaveValue('');
+    await organizer.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(shop.getByRole('heading', { name: 'Dry goods', exact: true })).toHaveCount(0);
+    await expect(shop.getByRole('button', { name: `Uncheck ${ingredient}`, exact: true })).toBeVisible();
+    const remaining: WorkspaceView = JSON.parse((await requestOn(other, '/api/workspace')).text);
+    expect(remaining.stores.find(({ id }) => id === storeId)?.aisles).toEqual(['Bakery']);
+    expect(remaining.groceries.manual.find(({ id }) => id === pantryItem.id)).toMatchObject({ storeId, aisle: '' });
+    expect(remaining.groceries.manual.find(({ id }) => id === bakeryItem)).toMatchObject({ storeId, aisle: 'Bakery' });
+    expect(remaining.preferences.find(({ ingredientId }) => ingredientId === ingredient)).toMatchObject({ storeId, aisle: '' });
+    expect(remaining.staples.find(({ id }) => id === stapleId)).toMatchObject({ storeId, aisle: '' });
   } finally { await other.close(); }
 });
 

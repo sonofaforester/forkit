@@ -82,7 +82,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('staple-bulk'), items: z.array(stapleSelection).min(1), action: z.discriminatedUnion('type', [
       z.object({ type: z.literal('move'), destination: groceryDestination }), z.object({ type: z.literal('remove') })
     ]) }),
-    z.object({ type: z.literal('store-save'), id, name, aisles: aisleNames, previous: z.object({ name, aisles: aisleNames }).optional() }),
+    z.object({ type: z.literal('store-save'), id, name, aisles: aisleNames, retainedAisles: aisleNames.optional(),
+      previous: z.object({ name, aisles: aisleNames }).optional() }),
     z.object({ type: z.literal('store-default'), storeId: store, previousStoreId: store }),
     z.object({ type: z.literal('store-remove'), id, expectedName: name, expectedDestination: store }),
     z.object({ type: z.literal('preference-save'), ingredient: name, storeId: id, aisle: z.string().max(100) })
