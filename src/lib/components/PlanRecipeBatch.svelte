@@ -9,8 +9,8 @@
   type Batch = Extract<Change, { type: 'plan-add-recipes' }>;
   type Selection = { id: string; recipe: Recipe; slot: MealSlot; servings: string };
 
-  let { recipes, searches, initialDay, initialSlot, slots, disabled, save, back }: {
-    recipes: Recipe[]; searches: SavedSearch[]; initialDay: string; initialSlot: MealSlot; slots: readonly MealSlot[]; disabled: boolean;
+  let { recipes, searches, today, initialDay, initialSlot, slots, disabled, save, back }: {
+    recipes: Recipe[]; searches: SavedSearch[]; today: string; initialDay: string; initialSlot: MealSlot; slots: readonly MealSlot[]; disabled: boolean;
     save: (command: Batch) => Promise<boolean>; back: () => void;
   } = $props();
   let day = $state(untrack(() => initialDay));
@@ -22,7 +22,7 @@
   let recipePicker: HTMLFieldSetElement;
   let selected = $state<Selection[]>([]);
   let error = $state('');
-  const visible = $derived(recipesForPlanning(recipes, query, collection, searches));
+  const visible = $derived(recipesForPlanning(recipes, query, collection, searches, today));
   const selectedIds = $derived(new Set(selected.map(({ recipe }) => recipe.id)));
 
   function changeFilters(search: string, selectedCollection: string) {

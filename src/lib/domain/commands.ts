@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ingredientCountLimits, manualBatchLimit, recipeSorts } from './model.ts';
+import { ingredientCountLimits, lastPlannedMonthMinimums, manualBatchLimit, planningCountMinimums, recipeSorts } from './model.ts';
 import { mealColors } from './meal-colors.ts';
 import { maxPrepDays } from './prep-reminders.ts';
 import { nutrientKeys } from './nutrition.ts';
@@ -31,6 +31,8 @@ const nutritionRange = z.object({ min: nutritionBound, max: nutritionBound })
 const recipeFilters = z.object({
   query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250),
   minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), sort: z.enum(recipeSorts).optional(),
+  minimumTimesPlanned: z.literal(planningCountMinimums).optional(), lastPlannedMonthsAgo: z.literal(lastPlannedMonthMinimums).optional(),
+  hideRecentlyPlanned: z.boolean().optional(),
   minimumMinutes: durationFilter, maximumMinutes: durationFilter, maximumPrepMinutes: durationFilter,
   maximumIngredients: z.literal(ingredientCountLimits).optional(), nutrition: z.partialRecord(z.enum(nutrientKeys), nutritionRange).optional()
 }).refine(({ minimumMinutes, maximumMinutes }) => minimumMinutes === undefined || maximumMinutes === undefined || minimumMinutes <= maximumMinutes,

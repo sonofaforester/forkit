@@ -29,7 +29,7 @@
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
   import PlannerRecipeFilters from '$lib/components/PlannerRecipeFilters.svelte';
-  import { recipesForPlanning } from '$lib/domain/recipe-discovery';
+  import { withRecipePlanningHistory } from '$lib/domain/recipe-planning-history';
   import RecipeHistory from '$lib/components/RecipeHistory.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
@@ -39,7 +39,7 @@
   import { plannerNutrientLabels, plannerNutrients, type PlannerDisplaySetting } from '$lib/domain/planner-display';
   import type { ScheduledPrepReminder } from '$lib/domain/prep-reminders';
   import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
-  import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
+  import { recipesForPlanning, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
@@ -125,13 +125,18 @@
   let savingSharedMenu = $state(false);
   let sharedMenuIssue = $state('');
 
-  const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
+  function optimisticView(value: OfflineRecord | null) {
+    const optimistic = value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
+    if (!optimistic?.planningHistoryOutsideSnapshot || optimistic.plan === value?.view.plan) return optimistic;
+    return { ...optimistic, recipes: withRecipePlanningHistory(optimistic.recipes, optimistic.plan, optimistic.planningHistoryOutsideSnapshot) };
+  }
   const view = $derived(optimisticView(record));
+  const currentDate = $derived(localDay(new Date(), view?.timeZone));
   const metricUnits = $derived(view?.metricUnits ?? false);
   const weekStartsOn = $derived(view?.weekStartsOn ?? defaultWeekStartsOn);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
-  const planRecipes = $derived(recipesForPlanning(view?.recipes ?? [], plannerRecipeQuery, plannerRecipeCollection, view?.savedSearches ?? []));
+  const planRecipes = $derived(recipesForPlanning(view?.recipes ?? [], plannerRecipeQuery, plannerRecipeCollection, view?.savedSearches ?? [], currentDate));
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
   const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
@@ -152,7 +157,6 @@
   })[dialog ?? 'settings']);
   const requestedServings = $derived(parseQuantity(scaleText));
   const previewServings = $derived(selected?.servings && requestedServings && requestedServings.numerator > 0 ? requestedServings : selected?.servings);
-  const currentDate = $derived(localDay(new Date(), view?.timeZone));
   const tabItems = [{ id: 'recipes', label: 'Recipes', Icon: BookOpen }, { id: 'plan', label: 'Plan', Icon: CalendarDays }, { id: 'groceries', label: 'Groceries', Icon: ShoppingBasket }] as const;
 
   function describe(cause: unknown) { return cause instanceof Error ? cause.message : 'Something went wrong. Try again.'; }
@@ -988,7 +992,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} photos={record?.photos} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} editPrep={openPrepReminder}
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
-      {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
+      {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} today={currentDate} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
         {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
@@ -1070,7 +1074,7 @@
       <div class="form-grid"><label>My rating<select value={libraryRecipe.rating ?? 0} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
         if (libraryRecipe && !await dispatch({ type: 'recipe-rate', id: libraryRecipe.id, rating: Number(input.value) || null })) input.value = String(libraryRecipe?.rating ?? 0);
-      }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if libraryRecipe.lastPlanned}<p>Last planned {libraryRecipe.lastPlanned}</p>{/if}</div>
+      }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if libraryRecipe.lastPlanned}<p>Last planned {libraryRecipe.lastPlanned}{#if libraryRecipe.timesPlanned}{' · '}{libraryRecipe.timesPlanned} {libraryRecipe.timesPlanned === 1 ? 'time' : 'times'} planned{/if}</p>{/if}</div>
       <div class="controls"><button class="primary" disabled={!canShop || busy || syncing || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!canShop || busy || syncing} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!canShop || busy || syncing} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!canShop || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
       <label class="check-label"><input type="checkbox" checked={!!libraryRecipe.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
@@ -1106,7 +1110,7 @@
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
           <p>This reminder moves with the scheduled freezer meal.</p>
         {:else if dialog === 'add-plan' && batchPlanning}
-          <PlanRecipeBatch recipes={view.recipes} searches={view.savedSearches ?? []} initialDay={editDay} initialSlot={editSlot} slots={view.mealSlots ?? slots}
+          <PlanRecipeBatch recipes={view.recipes} today={currentDate} searches={view.savedSearches ?? []} initialDay={editDay} initialSlot={editSlot} slots={view.mealSlots ?? slots}
             disabled={busy || syncing || !canSavePlan} back={() => { batchPlanning = false; void focusDialogHeading(); }}
             save={async (command) => { const saved = await dispatch(command); if (saved) close(); return saved; }} />
         {:else}

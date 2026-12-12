@@ -60,6 +60,8 @@ Open **Version history** from recipe detail while online. Select a saved version
 
 ## Recipe filter limits
 
+Expand **Planning history** to choose a minimum planning count, a last-planned cutoff, or **Never planned**. You can also hide recipes from the past two weeks and upcoming meals. Sort by **Most planned** to put frequently scheduled recipes first.
+
 Open **Filters** to set a total time range, maximum prep time, or ingredient limit. Expand **Nutrition per serving** for optional minimum and maximum values. Active limits appear above the results. **Clear filters** removes the limits, and saved searches restore them.
 
 ## Recipe Queue

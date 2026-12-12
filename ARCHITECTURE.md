@@ -27,6 +27,8 @@ Use server-rendered entry points for online navigation and a static offline shel
 
 ## iPhone installation and offline behavior
 
+Recipe planning history combines the active snapshot’s plan entries with per-recipe totals and latest dates for entries outside that snapshot. Recompute the visible history after optimistic plan edits. The aggregate carries no out-of-window meal details.
+
 - Provide a manifest with a stable ID, standalone display, icons, and route scope. The service worker caches versioned application assets. Store private snapshots in IndexedDB under account and workspace keys. Cache the current list, current plan, and recipes the signed-in user has opened. Private responses stay out of shared HTTP and service-worker caches.
 - Write the intended change and pending operation in the same IndexedDB transaction before showing a successful local edit. Retry when the app opens, becomes visible, or reconnects while open. Keep a visible last-sync status and handle empty or evicted storage with an online reload path. [WebKit storage policy](https://webkit.org/blog/14403/updates-to-storage-policy/) · [Background Sync compatibility](https://caniuse.com/background-sync)
 - Authorize a view-only grocery link by its hash and the creator’s continuing kitchen membership. Project the synced list on request and return only current dates, remaining quantities, item labels, and store and aisle groups. Keep the response out of caches and search indexes.

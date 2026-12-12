@@ -108,6 +108,7 @@ a svg { vertical-align: -.1em; }
 .planner-meal-nutrition, .planner-daily-nutrition small { overflow-wrap: anywhere; }
 
 .library-controls { display: flex; flex-wrap: wrap; gap: .6rem; margin-bottom: 1.25rem; }
+.planning-filters > .form-grid { margin-top: .6rem; }
 .nutrition-filters > .form-grid { margin-top: .6rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); }
 .nutrition-filters fieldset { min-width: 0; margin: 0; padding: .45rem .6rem .6rem; border: 1px solid var(--line); border-radius: 8px; }
 .recipe-filters { padding: 1rem; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: 9px; background: var(--paper); }

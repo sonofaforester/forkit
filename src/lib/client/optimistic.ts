@@ -54,7 +54,7 @@ function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceV
 function chosenRecipe(view: WorkspaceView, id: string | undefined, revisionId: string | undefined) {
   const recipe = view.recipes.find((item) => item.id === id && !item.onlyMe && (!revisionId || item.revisionId === revisionId));
   if (!recipe) return;
-  const { id: recipeId, revisionId: selectedRevision, labels, queued, personalNotes, rating, lastPlanned, onlyMe, ...content } = recipe;
+  const { id: recipeId, revisionId: selectedRevision, labels, queued, personalNotes, rating, lastPlanned, timesPlanned, onlyMe, ...content } = recipe;
   return { recipeId, revisionId: selectedRevision, recipe: content };
 }
 

@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Use planning history to sort recipes by planning frequency, filter by a minimum count or last planned date, or hide recipes scheduled in the past two weeks or any upcoming date. Count scheduled recipe and freezer meals by recipe across all revisions. Include those limits in saved searches, and update the results as pending planner edits change the offline snapshot.
 - In the planner, search recipes by title within the library, Queue, or a saved search. Apply saved criteria and sorting to cached recipes offline. Keep recipes marked Only me out of the shared planner. Preserve the selected meals in a batch when the search changes.
 - Archive a recipe from the library and restore it while online. Archiving hides it from new plans and revokes existing recipe share links. Restoring returns the same recipe, with its versions and personal details. Existing meals keep their pinned versions, and revoked recipe links stay revoked.
 - Open a recipe’s version history while online to see saved versions and preview their original contents. Restore an earlier version as a new current version. Keep labels, personal notes, bookmarks, ratings, and existing meal pins intact. Ask the user to reload if a newer revision was saved after their preview.

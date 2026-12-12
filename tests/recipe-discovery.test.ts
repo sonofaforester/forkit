@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { Recipe } from '../src/lib/domain/model.ts';
+import { withRecipePlanningHistory } from '../src/lib/domain/recipe-planning-history.ts';
+import type { PlanEntry, Recipe } from '../src/lib/domain/model.ts';
 import { defaultRecipeFilters, discoverRecipes, recipesForPlanning } from '../src/lib/domain/recipe-discovery.ts';
 
 function recipe(title: string, overrides: Partial<Recipe> = {}): Recipe {
@@ -49,6 +50,25 @@ test('planner searches combine saved criteria and title terms and always exclude
   assert.equal(recipesForPlanning(entries, 'bread', 'favorites', searches).length, 0);
   assert.deepEqual(recipesForPlanning(entries, 'brown', 'all', searches).map(({ title }) => title), ['Brown bread']);
   assert.equal(recipesForPlanning(entries, 'brown', 'queue', searches).length, 0);
+});
+
+test('planning history combines outside dates, fresh entries, and inclusive calendar cutoffs', () => {
+  const stew = recipe('Stew');
+  const pie = recipe('Pie');
+  const toast = recipe('Toast');
+  const item = { id: 'first', title: stew.title, slot: 'Dinner' as const, version: 0, servings: null, recipeId: stew.id, revisionId: stew.revisionId, recipe: stew };
+  const plan: PlanEntry[] = [{ ...item, kind: 'frozen', day: '2026-03-17' },
+    { ...item, kind: 'leftover', id: 'leftover', day: '2026-04-01' },
+    { ...item, id: 'future', kind: 'recipe', day: '2026-05-01', recipeId: pie.id, recipe: pie }];
+  const outside = { [stew.id]: { timesPlanned: 2, lastPlanned: '2026-02-28' } };
+  const entries = withRecipePlanningHistory([pie, toast, stew], plan, outside);
+  const names = (found: Recipe[]) => found.map(({ title }) => title);
+  assert.deepEqual(names(discoverRecipes(entries, { ...defaultRecipeFilters, sort: 'most-planned' })), ['Stew', 'Pie', 'Toast']);
+  assert.deepEqual(names(discoverRecipes(entries, { ...defaultRecipeFilters, hideRecentlyPlanned: true }, '2026-03-31')), ['Toast']);
+  const afterRemoval = withRecipePlanningHistory(entries, plan.filter(({ id }) => id !== 'first'), outside);
+  assert.deepEqual(names(discoverRecipes(afterRemoval, { ...defaultRecipeFilters, lastPlannedMonthsAgo: 1, minimumTimesPlanned: 1 }, '2026-03-31')), ['Stew']);
+  assert.deepEqual(names(discoverRecipes(afterRemoval, { ...defaultRecipeFilters, lastPlannedMonthsAgo: 1 }, '2026-03-27')), []);
+  assert.deepEqual(names(discoverRecipes(afterRemoval, { ...defaultRecipeFilters, neverPlanned: true })), ['Toast']);
 });
 
 test('recipe discovery sorts missing values last and breaks ties by title', () => {

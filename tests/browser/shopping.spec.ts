@@ -1181,6 +1181,92 @@ test('recipe version history previews the oldest version and restores it without
   }
 });
 
+test('planning history filters account for older meals and pending changes while offline', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { workspaceId, timeZone } = await load();
+  const today = localDay(new Date(), timeZone);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const titles = [`Yam patties ${marker}`, `Lentil cakes ${marker}`, `Chard toast ${marker}`];
+  const ids = titles.map(() => crypto.randomUUID());
+  const command = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  for (const [index, title] of titles.entries()) {
+    await command({ type: 'recipe-save', id: ids[index], expectedRevision: null, labels: [], personalNotes: '', content: {
+      title, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null,
+      ingredients: [], steps: ['Toast until warm.'], prepNotes: ''
+    } });
+  }
+  const recentMeal = crypto.randomUUID();
+  const older = addDays(today, -65);
+  for (const date of [addDays(today, -80), older, today]) {
+    await command({ type: 'plan-add', id: date === today ? recentMeal : crypto.randomUUID(), day: date, slot: 'Dinner', kind: 'recipe', recipeId: ids[0] });
+  }
+  await command({ type: 'plan-add', id: crypto.randomUUID(), day: addDays(today, 60), slot: 'Dinner', kind: 'recipe', recipeId: ids[1] });
+  await command({ type: 'plan-add', id: crypto.randomUUID(), day: today, slot: 'Dinner', kind: 'leftover', recipeId: ids[2] });
+  const seeded = await load();
+  expect(seeded.planningHistoryOutsideSnapshot?.[ids[0]]).toEqual({ timesPlanned: 2, lastPlanned: older });
+  expect(seeded.recipes.find(({ id }) => id === ids[0])).toMatchObject({ timesPlanned: 3, lastPlanned: today });
+  expect(seeded.recipes.find(({ id }) => id === ids[2])).toMatchObject({ timesPlanned: 0, lastPlanned: null });
+
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const library = page.getByRole('button', { name: 'Recipes', exact: true });
+  const cards = page.locator('.recipe-card').filter({ hasText: marker });
+  await library.click();
+  await page.getByPlaceholder('Search your recipes').fill(marker);
+  await expect(cards).toHaveCount(3);
+  await page.getByLabel('Sort recipes').selectOption('most-planned');
+  await expect(cards.first()).toContainText(titles[0]);
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByText('Planning history', { exact: true }).click();
+  await page.getByLabel('Times planned').selectOption({ label: '3 or more' });
+  await expect(cards).toHaveCount(1);
+  await page.getByLabel('Times planned').selectOption({ label: '1 or more' });
+  await page.getByLabel('Last planned').selectOption({ label: '1 month ago or earlier' });
+  await page.getByLabel('Hide recipes planned in the last two weeks or coming up').check();
+  await expect(cards).toHaveCount(0);
+  const name = `Older meals ${marker}`;
+  await page.getByLabel('New search name').fill(name);
+  await page.getByRole('button', { name: 'Save current search' }).click();
+  await expect(page.getByRole('option', { name, exact: true })).toBeAttached();
+
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  const meal = page.getByRole('button', { name: new RegExp(titles[0]) });
+  await expect(meal).toBeVisible();
+  await context.setOffline(true);
+  await meal.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Remove meal', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await library.click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Saved search').selectOption({ label: name });
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText(titles[0]);
+  await cards.first().click();
+  await expect(dialog.getByText(new RegExp(`Last planned ${older}\\s*· 2 times planned`))).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  await dialog.getByLabel('Recipe collection').selectOption({ label: name });
+  const picker = dialog.getByRole('combobox', { name: 'Recipe', exact: true });
+  await expect(picker.locator('option').filter({ hasText: titles[0] })).toHaveCount(1);
+  await picker.selectOption(ids[0]);
+  await dialog.getByLabel('Date', { exact: true }).fill(today);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced = await load();
+  expect(synced.recipes.find(({ id }) => id === ids[0])).toMatchObject({ timesPlanned: 3, lastPlanned: today });
+  expect(synced.plan.some(({ id }) => id === recentMeal)).toBe(false);
+});
+
 test('a saved recipe search restores ingredient, time, and nutrition filters and sorting', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;

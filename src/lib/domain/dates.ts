@@ -10,6 +10,15 @@ export function addDays(day: string, offset: number): string {
   return value.toISOString().slice(0, 10);
 }
 
+export function addMonths(day: string, offset: number): string {
+  const value = new Date(`${day}T00:00:00.000Z`);
+  const originalDay = value.getUTCDate();
+  value.setUTCDate(1);
+  value.setUTCMonth(value.getUTCMonth() + offset + 1, 0);
+  value.setUTCDate(Math.min(originalDay, value.getUTCDate()));
+  return value.toISOString().slice(0, 10);
+}
+
 export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 export const defaultWeekStartsOn = 1;
 

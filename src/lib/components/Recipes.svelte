@@ -4,7 +4,7 @@
   import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
-  import { ingredientCountLimits } from '$lib/domain/model';
+  import { ingredientCountLimits, lastPlannedMonthMinimums, planningCountMinimums } from '$lib/domain/model';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
@@ -13,8 +13,8 @@
   const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
   type Nutrient = typeof nutrientKeys[number];
 
-  let { recipes, workspace, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
-    recipes: Recipe[]; workspace: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
+  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
     weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
@@ -38,7 +38,7 @@
   let queueEnd = $state('');
   const queuedIds = $derived(recipes.filter(({ queued }) => queued).map(({ id }) => id));
   const labels = $derived([...new Set(recipes.flatMap((recipe) => recipe.labels))].sort());
-  const visible = $derived(discoverRecipes(recipes, filters));
+  const visible = $derived(discoverRecipes(recipes, filters, today));
   const active = $derived([
     filters.query.trim() && `Title matches “${filters.query.trim()}”`,
     filters.label && `Label ${filters.label}`,
@@ -56,6 +56,9 @@
       const bounds = [range.min !== undefined && `≥ ${range.min}`, range.max !== undefined && `≤ ${range.max}`].filter(Boolean);
       return `${nutrientLabels[key]} ${bounds.join(' and ')} ${key === 'calories' ? 'kcal' : 'g'}`;
     }),
+    filters.minimumTimesPlanned !== undefined && `Planned ${filters.minimumTimesPlanned}+ times`,
+    filters.lastPlannedMonthsAgo !== undefined && `Last planned ${filters.lastPlannedMonthsAgo}+ mo ago`,
+    filters.hideRecentlyPlanned && 'Hide recent and upcoming meals',
     filters.neverPlanned && 'Never planned'
   ].filter((value): value is string => typeof value === 'string' && !!value));
 
@@ -71,6 +74,11 @@
 
   function setNutritionBound(key: Nutrient, bound: 'min' | 'max', value: number) {
     filters.nutrition = { ...filters.nutrition, [key]: { ...filters.nutrition?.[key], [bound]: Number.isFinite(value) ? value : undefined } };
+  }
+
+  function setLastPlanned(value: string) {
+    filters.neverPlanned = value === 'never';
+    filters.lastPlannedMonthsAgo = lastPlannedMonthMinimums.find((months) => String(months) === value);
   }
 
   function openSavedSearch(id: string) {
@@ -125,7 +133,7 @@
 <div class="library-controls">
   <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
   <button class="secondary" class:selected={filters.queued} bind:this={queueFilter} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
-  <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option></select></label>
+  <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
   <button class="secondary" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
@@ -147,12 +155,26 @@
   {/if}
 {/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
-  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum ingredients<select bind:value={filters.maximumIngredients}><option value={undefined}>Any number</option>{#each ingredientCountLimits as count (count)}<option value={count}>{count} or fewer</option>{/each}</select></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
+  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum ingredients<select bind:value={filters.maximumIngredients}><option value={undefined}>Any number</option>{#each ingredientCountLimits as count (count)}<option value={count}>{count} or fewer</option>{/each}</select></label></div>
   <div class="form-grid">
     <label>Minimum total minutes<input type="number" min="0" max="20160" bind:value={filters.minimumMinutes} /></label>
     <label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label>
     <label>Maximum prep minutes<input type="number" min="0" max="20160" bind:value={filters.maximumPrepMinutes} /></label>
   </div>
+  <details class="planning-filters">
+    <summary>Planning history</summary>
+    <div class="form-grid">
+      <label>Times planned<select bind:value={filters.minimumTimesPlanned}>
+        <option value={undefined}>Any number</option>{#each planningCountMinimums as count (count)}<option value={count}>{count} or more</option>{/each}
+      </select></label>
+      <label>Last planned<select value={filters.neverPlanned ? 'never' : String(filters.lastPlannedMonthsAgo ?? '')}
+        onchange={(event) => setLastPlanned(event.currentTarget.value)}>
+        <option value="">Any time</option><option value="never">Never planned</option>
+        {#each lastPlannedMonthMinimums as months (months)}<option value={String(months)}>{months} {months === 1 ? 'month' : 'months'} ago or earlier</option>{/each}
+      </select></label>
+    </div>
+    <label class="check-label touch-check"><input type="checkbox" bind:checked={filters.hideRecentlyPlanned} /> Hide recipes planned in the last two weeks or coming up</label>
+  </details>
   <details class="nutrition-filters">
     <summary>Nutrition per serving</summary>
     <div class="form-grid">

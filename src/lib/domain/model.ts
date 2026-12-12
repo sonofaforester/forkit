@@ -33,6 +33,7 @@ export type Recipe = RecipeContent & {
   personalNotes: string;
   rating?: number | null;
   lastPlanned?: string | null;
+  timesPlanned?: number;
   onlyMe?: boolean;
 };
 
@@ -67,14 +68,19 @@ export type CopyWeekPreview = PlanPreview & { sourceStart: string; targetStart: 
 export type FreezerBatch = { id: string; recipeId: string; revisionId: string; name: string; frozenDay: string; total: number; available: number };
 export type Kitchen = { id: string; name: string; role: 'owner' | 'member' };
 export type KitchenMember = { id: string; label: string; role: 'owner' | 'member' };
-export const recipeSorts = ['title', 'rating', 'recently-planned'] as const;
+export const recipeSorts = ['title', 'rating', 'recently-planned', 'most-planned'] as const;
 export type RecipeSort = typeof recipeSorts[number];
+export const planningCountMinimums = [1, 3, 5, 10] as const;
+export const lastPlannedMonthMinimums = [1, 3, 6, 12] as const;
 export const ingredientCountLimits = [5, 10, 15] as const;
 export type NutritionRange = { min?: number; max?: number };
 export type RecipeFilters = {
   query: string; label: string; queued: boolean; includes: string; excludes: string; minimumRating: number; neverPlanned: boolean;
   minimumMinutes?: number; maximumMinutes?: number; maximumPrepMinutes?: number; maximumIngredients?: typeof ingredientCountLimits[number];
   nutrition?: Partial<Record<keyof Nutrients, NutritionRange>>; sort?: RecipeSort;
+  minimumTimesPlanned?: typeof planningCountMinimums[number];
+  lastPlannedMonthsAgo?: typeof lastPlannedMonthMinimums[number];
+  hideRecentlyPlanned?: boolean;
 };
 export type ArchivedRecipeCursor = { id: string; archivedAt: string };
 export type ArchivedRecipe = ArchivedRecipeCursor & { title: string; revisionId: string };
@@ -93,6 +99,8 @@ export type GroceryList = {
   lastRemovedManual?: ManualItem;
 };
 
+export type RecipePlanningHistory = { timesPlanned: number; lastPlanned: string | null };
+
 export type WorkspaceView = {
   accountId: string;
   metricUnits?: boolean;
@@ -101,6 +109,7 @@ export type WorkspaceView = {
   workspaceId: string;
   timeZone: string;
   recipes: Recipe[];
+  planningHistoryOutsideSnapshot?: Record<string, RecipePlanningHistory>;
   plan: PlanEntry[];
   groceries: GroceryList;
   stores: Store[];

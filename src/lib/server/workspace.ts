@@ -1,9 +1,10 @@
+import { withRecipePlanningHistory } from '$lib/domain/recipe-planning-history';
 import { addDays, defaultWeekStartsOn, localDay } from '$lib/domain/dates';
 import { maxPrepDays, prepReminderKey } from '$lib/domain/prep-reminders';
 import type { PlannerDisplay } from '$lib/domain/planner-display';
 import { error } from '@sveltejs/kit';
 import type { GroceryState } from '$lib/domain/groceries';
-import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
+import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type RecipePlanningHistory, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
 import type { FoodLogEntry, Nutrients } from '$lib/domain/nutrition';
 import type { Connection } from './database';
 
@@ -122,12 +123,19 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     plannerOrder);
   const reminderMealIds = plan.filter((entry) => entry.kind === 'recipe' && entry.recipe.prepReminders?.length).map(({ id }) => id);
   const hiddenPrepReminders = await loadHiddenPrepReminders(db, workspace.id, reminderMealIds);
-  const { rows: recipeRows } = await db.query<{ content: Omit<Recipe, 'id' | 'revisionId' | 'queued' | 'personalNotes' | 'labels'>; id: string; revisionId: string; labels: string[]; queued: boolean; personalNotes: string; rating: number | null; lastPlanned: string | null; onlyMe: boolean }>(`select r.id, r.current_revision_id as "revisionId", r.labels, v.content,
-      coalesce(u.queued, false) as queued, coalesce(u.notes, '') as "personalNotes",u.rating,r.private_to is not null as "onlyMe",
-      (select max(p.local_day)::text from fork_it.plan_entries p where p.workspace_id=r.workspace_id and p.recipe_id=r.id) as "lastPlanned"
+  const { rows: recipeRows } = await db.query<{ content: Omit<Recipe, 'id' | 'revisionId' | 'queued' | 'personalNotes' | 'labels'>; id: string; revisionId: string; labels: string[]; queued: boolean; personalNotes: string; rating: number | null; onlyMe: boolean }>(`select r.id, r.current_revision_id as "revisionId", r.labels, v.content,
+      coalesce(u.queued, false) as queued, coalesce(u.notes, '') as "personalNotes",u.rating,r.private_to is not null as "onlyMe"
     from fork_it.recipes r join fork_it.recipe_revisions v on (v.workspace_id, v.recipe_id, v.id) = (r.workspace_id, r.id, r.current_revision_id)
     left join fork_it.recipe_user_details u on (u.workspace_id, u.recipe_id, u.user_id) = (r.workspace_id, r.id, $2::uuid)
     where r.workspace_id = $1 and r.archived_at is null and (r.private_to is null or r.private_to=$2) order by lower(v.content->>'title'), r.id`, [workspace.id, user]);
+  const { rows: outsideHistory } = await db.query<RecipePlanningHistory & { recipeId: string }>(`select p.recipe_id as "recipeId",
+    count(*)::int as "timesPlanned", max(p.local_day)::text as "lastPlanned"
+    from fork_it.plan_entries p join fork_it.recipes r on (r.workspace_id,r.id)=(p.workspace_id,p.recipe_id)
+    where p.workspace_id=$1 and p.kind in ('recipe','frozen') and p.id<>all($3::uuid[])
+      and r.archived_at is null and (r.private_to is null or r.private_to=$2)
+    group by p.recipe_id`, [workspace.id, user, plan.filter((entry) => entry.kind === 'recipe' || entry.kind === 'frozen').map(({ id }) => id)]);
+  const planningHistoryOutsideSnapshot = Object.fromEntries(outsideHistory.map(({ recipeId, ...history }) => [recipeId, history]));
+  const recipes = withRecipePlanningHistory(recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, planningHistoryOutsideSnapshot);
   const groceryDetails = await loadGroceryDetails(db, workspace.id, list);
   const { rows: [lastRemoval] } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
     where workspace_id=$1 and removed_at is not null order by removed_at desc, id desc limit 1`, [workspace.id]);
@@ -151,6 +159,6 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const { rows: slotColors } = await db.query<{ slot: string; color: string }>('select slot,color from fork_it.meal_slot_colors where workspace_id=$1 and user_id=$2', [workspace.id, user]);
   const accountPreferences = await loadAccountPreferences(db, user);
   return { accountId: user, workspaceId: workspace.id, timeZone: workspace.timeZone, ...accountPreferences,
-    recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
+    recipes, planningHistoryOutsideSnapshot, plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
     mealSlotColors: Object.fromEntries(slotColors.map(({ slot, color }) => [slot, color])), hiddenPrepReminders };
 }
