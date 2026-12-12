@@ -9,7 +9,7 @@
   import GrocerySharing from '$lib/components/GrocerySharing.svelte';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import { type Change } from '$lib/domain/commands';
-  import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
+  import { displayGroceryAmount, groceryStatus, normalizeIngredient, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryItemLabel, groupGroceryItems, remainingGroceries } from '$lib/domain/grocery-output';
   import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatExactQuantity } from '$lib/domain/quantities';
@@ -22,6 +22,7 @@
   let printDocument: HTMLElement | undefined = $state();
   let printing = $state(false);
   let deliveryUrl = $state('');
+  let deliveryStore = $state<string | undefined>(undefined);
   let deliveryBusy = $state(false);
   let lastRemoved: ManualItem | undefined = $state(undefined);
   let editItem: ManualItem | undefined = $state(undefined);
@@ -29,6 +30,8 @@
   let editText = $state('');
   let editStore = $state('');
   let editAisle = $state('');
+  let selectedStore = $state('all');
+  let search = $state('');
   const list = $derived(view.groceries);
   const metric = $derived(view.metricUnits ?? false);
   const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
@@ -36,9 +39,24 @@
   const generated = $derived(groceryRows(view));
   const meals = $derived(new Map(view.plan.map((entry) => [entry.id, entry])));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
+  const storeFilter = $derived(stores.find(({ id }) => id === selectedStore)?.id);
+  const visibleStores = $derived(storeFilter === undefined ? stores : stores.filter(({ id }) => id === storeFilter));
+  const query = $derived(normalizeIngredient(search));
+  const visibleGenerated = $derived(generated.filter(visible));
+  const visibleManual = $derived(list.manual.filter(visible));
   const needed = $derived(remainingGroceries(generated, list));
-  const count = $derived(needed.length);
-  const shareGroups = $derived(groupGroceryItems(needed, view.stores));
+  const storeCounts = $derived.by(() => {
+    const counts = new Map<string, number>();
+    for (const item of needed) counts.set(item.storeId, (counts.get(item.storeId) ?? 0) + 1);
+    return counts;
+  });
+  const selectedItems = $derived(storeFilter === undefined ? needed : needed.filter(({ storeId }) => storeId === storeFilter));
+  const count = $derived(selectedItems.length);
+  const shareGroups = $derived(groupGroceryItems(selectedItems, view.stores));
+
+  function visible(row: { storeId: string; name: string }) {
+    return (storeFilter === undefined || row.storeId === storeFilter) && normalizeIngredient(row.name).includes(query);
+  }
 
   function generatedAction(row: GroceryRow, action: 'check' | 'skip' | 'uncheck') {
     const state = list.generatedState[row.key] ?? unchecked;
@@ -87,7 +105,7 @@
     event.preventDefault();
     const submitted = itemText;
     if (!submitted.trim()) return;
-    const added = await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: submitted.trim(), storeId: '', aisle: '' });
+    const added = await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: submitted.trim(), storeId: storeFilter ?? '', aisle: '' });
     if (added && itemText === submitted) itemText = '';
   }
 
@@ -122,9 +140,16 @@
   }
 
   async function delivery() {
+    const storeId = storeFilter;
     deliveryBusy = true;
     deliveryUrl = '';
-    try { deliveryUrl = (await api<{ url: string }>('/api/grocery-delivery', 'POST', { workspace: view.workspaceId, revision: list.revision })).url; }
+    try {
+      const result = await api<{ url: string }>('/api/grocery-delivery', 'POST', { workspace: view.workspaceId, revision: list.revision, storeId });
+      if (storeId === storeFilter) {
+        deliveryStore = storeId;
+        deliveryUrl = result.url;
+      }
+    }
     catch (cause) { shareStatus = cause instanceof Error ? cause.message : 'The delivery link could not be created.'; }
     finally { deliveryBusy = false; }
   }
@@ -140,10 +165,17 @@
   </div>
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
+<div class="form-grid">
+  <label>Find grocery items<input type="search" bind:value={search} /></label>
+  <label>Shop by store<select value={storeFilter ?? 'all'} onchange={(event) => { selectedStore = event.currentTarget.value; deliveryUrl = ''; }}>
+    <option value="all">All stores ({needed.length} left)</option>
+    {#each stores as store (store.id)}<option value={store.id}>{store.name} ({storeCounts.get(store.id) ?? 0} left)</option>{/each}
+  </select></label>
+</div>
 <MetricToggle {metric} disabled={!canShop || busy} change={(value) => dispatch({ type: 'unit-display', metric: value })} />
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
-{#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
+{#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
 {#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
 {#if editItem}<form class="recipe-filters stack" onsubmit={saveManual}>
@@ -166,10 +198,12 @@
 
 {#if !generated.length && !list.manual.length}
   <div class="empty"><ShoppingBasket size={32} /><h2>Nothing on the list yet</h2><p>Add an item above or plan a meal in this date range.</p></div>
+{:else if !visibleGenerated.length && !visibleManual.length}
+  <div class="empty" role="status"><h2>{query ? 'No matching grocery items' : 'Nothing listed for this store'}</h2></div>
 {:else}
-  {#each stores as store (store.id)}
-    {@const regular = generated.filter((row) => row.storeId === store.id)}
-    {@const manual = list.manual.filter((row) => row.storeId === store.id)}
+  {#each visibleStores as store (store.id)}
+    {@const regular = visibleGenerated.filter((row) => row.storeId === store.id)}
+    {@const manual = visibleManual.filter((row) => row.storeId === store.id)}
     {#if regular.length || manual.length}
       <section class="store-list"><h2>{store.name}</h2>
         {#each [...store.aisles, ''] as aisle (aisle)}

@@ -13,11 +13,12 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (!user) error(401, 'Sign in to create a grocery delivery link.');
   const key = env.INSTACART_API_KEY;
   if (!key) error(503, 'Grocery delivery is not configured. You can still share or print the list.');
-  const input = z.object({ workspace: z.uuid(), revision: z.number().int().nonnegative() }).safeParse(await request.json().catch(() => null));
+  const input = z.object({ workspace: z.uuid(), revision: z.number().int().nonnegative(), storeId: z.union([z.uuid(), z.literal('')]).optional() })
+    .safeParse(await request.json().catch(() => null));
   if (!input.success) error(400, 'Reload the grocery list and try again.');
   const view = await transaction(async (db) => loadWorkspace(db, await findWorkspace(db, user.id, undefined, input.data.workspace), user.id));
   if (view.groceries.revision !== input.data.revision) error(409, 'Your grocery list changed. Reload it before creating a delivery link.');
-  const lineItems = instacartLineItems(groceryRows(view), view.groceries);
+  const lineItems = instacartLineItems(groceryRows(view), view.groceries, input.data.storeId);
   if (!lineItems.length) error(400, 'There are no unchecked items to send.');
   if (lineItems.length > 100) error(400, 'Choose a shorter shopping date range before sending more than 100 items.');
   const response = await fetch('https://connect.instacart.com/idp/v1/products/products_link', {

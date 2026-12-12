@@ -16,7 +16,7 @@ test('sends remaining generated demand and needed manual items with supported In
     { ...tomatoes, id: 'meal/salt', name: 'Salt' }
   ]);
   const [basilRow, saltRow, tomatoRow] = rows;
-  const items = instacartLineItems(rows, {
+  const list = {
     generatedState: {
       [basilRow.key]: { ...unchecked, checkedSignature: basilRow.demandSignature },
       [saltRow.key]: { ...unchecked, skippedSignature: saltRow.demandSignature },
@@ -29,10 +29,11 @@ test('sends remaining generated demand and needed manual items with supported In
       manualItem('flour', '1 kilogram flour'),
       manualItem('garlic', '3 cloves garlic'),
       manualItem('parsley', 'parsley'),
-      { ...manualItem('milk', 'milk'), status: 'checked' },
-      { ...manualItem('tofu', 'tofu'), status: 'skipped' }
+      { ...manualItem('milk', 'milk'), status: 'checked' as const },
+      { ...manualItem('tofu', 'tofu'), status: 'skipped' as const }
     ]
-  });
+  };
+  const items = instacartLineItems(rows, list);
   assert.deepEqual(items, [
     { name: 'Tomatoes', line_item_measurements: [{ quantity: 3, unit: 'each' }] },
     { name: 'oil', line_item_measurements: [{ quantity: 1.5, unit: 'tablespoon' }] },
@@ -42,4 +43,6 @@ test('sends remaining generated demand and needed manual items with supported In
     { name: 'garlic' },
     { name: 'parsley' }
   ]);
+  assert.deepEqual(instacartLineItems(rows, list, 'store'), items.slice(0, 1));
+  assert.deepEqual(instacartLineItems(rows, list, ''), items.slice(1));
 });

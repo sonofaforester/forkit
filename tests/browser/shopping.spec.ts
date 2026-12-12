@@ -741,6 +741,74 @@ test('grocery sharing, print and offline exports keep aisles and remaining quant
   await downloadPdf(page, page.getByRole('main'), 'fork-it-groceries.pdf');
 });
 
+test('store filters and item search work offline with check-off and scoped exports', async ({ page, context }) => {
+  await signIn(page);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { id: listId, start: day } = initial.groceries;
+  const firstStore = crypto.randomUUID();
+  const secondStore = crypto.randomUUID();
+  const marker = firstStore.slice(0, 8);
+  const apples = `apples ${marker}`;
+  const peppers = `peppers ${marker}`;
+  const yogurt = `yogurt ${marker}`;
+  const limes = `limes ${marker}`;
+  const send = async (change: Change) => {
+    const result = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: firstStore, name: `Market ${marker}`, aisles: ['Produce'] });
+  await send({ type: 'store-save', id: secondStore, name: `Corner shop ${marker}`, aisles: [] });
+  await send({ type: 'preference-save', ingredient: apples, storeId: firstStore, aisle: 'Produce' });
+  await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `2 ${apples}` });
+  await send({ type: 'manual-add', listId, id: crypto.randomUUID(), input: peppers, storeId: firstStore, aisle: 'Produce' });
+  await send({ type: 'manual-add', listId, id: crypto.randomUUID(), input: yogurt, storeId: secondStore, aisle: '' });
+
+  const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const store = page.getByLabel('Shop by store');
+  const search = page.getByRole('searchbox', { name: 'Find grocery items' });
+  const row = (name: string) => page.locator('.grocery-row').filter({ hasText: name });
+  await page.reload();
+  await openGroceries();
+  await expect(row(yogurt)).toBeVisible();
+  await store.selectOption(firstStore);
+  await expect(store.locator('option:checked')).toHaveText(`Market ${marker} (2 left)`);
+  await expect(row(yogurt)).toHaveCount(0);
+  await search.fill(`  APPLES   ${marker.toUpperCase()}  `);
+  await expect(row(apples)).toBeVisible();
+  await expect(row(peppers)).toHaveCount(0);
+  await search.fill(yogurt);
+  await expect(page.getByText('No matching grocery items')).toBeVisible();
+  await store.selectOption('all');
+  await expect(row(yogurt)).toBeVisible();
+
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await page.reload();
+  await openGroceries();
+  await store.selectOption(firstStore);
+  await row(apples).getByRole('button', { name: `Check off ${apples}` }).click();
+  await expect(store.locator('option:checked')).toHaveText(`Market ${marker} (1 left)`);
+  await page.getByRole('textbox', { name: 'Add grocery item' }).fill(limes);
+  await page.getByRole('button', { name: 'Add item', exact: true }).click();
+  await expect(row(limes)).toBeVisible();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  await search.fill(limes);
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+  const csv = await readFile((await (await downloadEvent).path())!, 'utf8');
+  expect(csv).toContain(`"${limes}","","","Market ${marker}"`);
+  expect(csv).toContain(`"${peppers}","","","Market ${marker}"`);
+  expect(csv).not.toContain(apples);
+  expect(csv).not.toContain(yogurt);
+
+  await context.setOffline(false);
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(synced.groceries.manual.filter((item) => item.name === limes)).toEqual([expect.objectContaining({ storeId: firstStore })]);
+  const appleRow = groceryRows(synced).find((item) => item.name === apples)!;
+  expect(synced.groceries.generatedState[appleRow.key].covered).toEqual({ numerator: 2, denominator: 1 });
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

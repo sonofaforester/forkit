@@ -6,7 +6,7 @@ type GroceryItem = { name: string; amount: Quantity | null; unit: string };
 type PlacedItem = GroceryItem & { storeId: string; aisle: string };
 export type GroceryGroup = { name: string; aisles: { name: string; label: string; items: GroceryItem[] }[] };
 
-export function remainingGroceries(generated: GroceryRow[], list: GroceryList): PlacedItem[] {
+export function remainingGroceries(generated: GroceryRow[], list: Pick<GroceryList, 'generatedState' | 'manual'>): PlacedItem[] {
   return [
     ...generated.flatMap((row) => {
       const status = groceryStatus(row, list.generatedState[row.key]);

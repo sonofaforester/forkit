@@ -36,7 +36,7 @@
 </script>
 
 <section class="recipe-filters stack" aria-label="View-only grocery link">
-  <p>Anyone with the link can view the remaining items and dates from your kitchen’s synced grocery list. Replacing or revoking the link disables the previous link.</p>
+  <p>Anyone with the link can view the remaining items from all stores and the dates from your kitchen’s synced grocery list. Replacing or revoking the link disables the previous link.</p>
   <div class="controls">
     <button class="secondary small" disabled={!online || busy || enabled === undefined} onclick={() => update('POST')}>{enabled ? 'Replace grocery link' : 'Create grocery link'}</button>
     {#if enabled}<button class="quiet" disabled={!online || busy} onclick={() => update('DELETE')}>Revoke grocery link</button>{/if}

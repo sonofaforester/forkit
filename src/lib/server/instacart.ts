@@ -1,4 +1,5 @@
-import { groceryStatus, normalizeUnit, type GroceryRow } from '../domain/groceries.ts';
+import { normalizeUnit, type GroceryRow } from '../domain/groceries.ts';
+import { remainingGroceries } from '../domain/grocery-output.ts';
 import type { GroceryList } from '../domain/model.ts';
 import type { Quantity } from '../domain/quantities.ts';
 
@@ -21,13 +22,7 @@ function lineItem(name: string, amount: Quantity | null, rawUnit: string) {
   return { name, line_item_measurements: [{ quantity: amount.numerator / amount.denominator, unit }] };
 }
 
-export function instacartLineItems(rows: GroceryRow[], list: Pick<GroceryList, 'generatedState' | 'manual'>) {
-  const items = rows.flatMap((row) => {
-    const state = groceryStatus(row, list.generatedState[row.key]);
-    return state.status === 'checked' || state.status === 'skipped' ? [] : [lineItem(row.name, state.remaining, row.unit)];
-  });
-  for (const row of list.manual) {
-    if (row.status === 'needed') items.push(lineItem(row.name, row.amount, row.unit));
-  }
-  return items;
+export function instacartLineItems(rows: GroceryRow[], list: Pick<GroceryList, 'generatedState' | 'manual'>, storeId?: string) {
+  return remainingGroceries(rows, list).filter((item) => storeId === undefined || item.storeId === storeId)
+    .map((item) => lineItem(item.name, item.amount, item.unit));
 }
