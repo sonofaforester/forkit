@@ -3,10 +3,10 @@
   import { api } from '$lib/client/requests';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
-  import { groceryRows, type ManualItem, type WorkspaceView } from '$lib/domain/model';
+  import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
 
-  let { view, dispatch, editRange, manage, online, canShop, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; online: boolean; canShop: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
+  let { view, dispatch, editRange, manage, openMeal, online, canShop, syncedAt, deliveryAvailable }: { view: WorkspaceView; dispatch: (change: Change) => Promise<boolean>; editRange: () => void; manage: () => void; openMeal: (entry: PlanEntry) => void; online: boolean; canShop: boolean; syncedAt?: number; deliveryAvailable: boolean } = $props();
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
@@ -22,6 +22,7 @@
   const syncDate = $derived(syncedAt ? new Date(syncedAt) : undefined);
   const syncLabel = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const generated = $derived(groceryRows(view));
+  const meals = $derived(new Map(view.plan.map((entry) => [entry.id, entry])));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
   const count = $derived(generated.filter((row) => !['checked', 'skipped'].includes(groceryStatus(row, list.generatedState[row.key]).status)).length + list.manual.filter((row) => row.status === 'needed').length);
 
@@ -136,7 +137,11 @@
             <div class="grocery-row" class:done={state.status === 'checked' || state.status === 'skipped'}>
               <button class="grocery-check" aria-label={`${state.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={state.status === 'checked'} disabled={!canShop} onclick={() => generatedAction(row, state.status === 'checked' || state.status === 'skipped' ? 'uncheck' : 'check')}>{#if state.status === 'checked'}<Check size={17} />{:else if state.status === 'skipped'}<Undo2 size={15} />{/if}</button>
               <div class="grocery-detail"><button class="row-label" aria-label={`Sources for ${row.name}`} aria-expanded={expanded.includes(row.key)} onclick={() => expanded = expanded.includes(row.key) ? expanded.filter((key) => key !== row.key) : [...expanded, row.key]}><strong>{row.name}</strong><ChevronDown size={15} /></button>
-                {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}<li>{displayGroceryAmount(source.amount, source.unit)} {source.source}</li>{/each}</ul>{/if}
+                {#if expanded.includes(row.key)}<ul class="sources">{#each row.sources as source (source.id)}
+                  {@const meal = meals.get(source.id.split('/', 1)[0])}
+                  <li>{#if meal}<button class="quiet source-meal" aria-label={`Open meal ${source.source}, ${meal.slot}`} onclick={() => openMeal(meal)}>{displayGroceryAmount(source.amount, source.unit)} {source.source}</button>
+                  {:else}{displayGroceryAmount(source.amount, source.unit)} {source.source}{/if}</li>
+                {/each}</ul>{/if}
                 {#if expanded.includes(row.key)}<button class="quiet" disabled={!online} onclick={() => move(row)}>Change placement</button>{/if}
                 {#if state.status === 'partial'}<small>Still needed</small>{/if}
               </div>

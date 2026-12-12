@@ -616,10 +616,43 @@ test('editing a library recipe keeps planned ingredients pinned until explicitly
   expect(latest.revisionId).not.toBe(original.revisionId);
   expect(entry).toMatchObject({ revisionId: original.revisionId, servings });
   expect(groceryRows(pinned).find((row) => row.name === ingredientName)?.amount).toEqual({ numerator: 96, denominator: 1 });
-  await apply({ type: 'plan-edit', id: entryId, day, slot: 'Dinner', expectedVersion: entry!.version, useLatestRecipe: true });
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const row = page.locator('.grocery-row').filter({ hasText: ingredientName });
+  await row.getByRole('button', { name: `Sources for ${ingredientName}`, exact: true }).click();
+  await row.getByRole('button', { name: new RegExp(`^Open meal ${content.title}`) }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(day);
+  await expect(dialog.getByRole('combobox', { name: 'Mealtime', exact: true })).toHaveValue('Dinner');
+  await dialog.getByRole('button', { name: 'View recipe', exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: content.title, exact: true })).toBeFocused();
+  await expect(dialog.getByText(`2 cup ${ingredientName}`, { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel('My rating')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Back to meal', exact: true }).click();
+  await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(day);
+  await dialog.getByLabel('Use the latest saved recipe version').check();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
   const updated = await load();
   expect(updated.plan.find((item) => item.id === entryId)).toMatchObject({ revisionId: latest.revisionId, servings });
   expect(groceryRows(updated).find((row) => row.name === ingredientName)?.amount).toEqual({ numerator: 192, denominator: 1 });
+
+  if (testInfo.project.name === 'iphone-webkit') {
+    await page.setViewportSize({ width: 320, height: 650 });
+    await page.addStyleTag({ content: ':root { font-size: 200%; }' });
+    const horizontalOverflow = () => page.evaluate(() => {
+      const width = document.documentElement.clientWidth;
+      if (document.documentElement.scrollWidth <= width) return [];
+      const overflows = [...document.querySelectorAll('main *')].filter((element) => element.getBoundingClientRect().right > width + 1)
+        .map((element) => element.className.toString() || element.tagName).slice(0, 12);
+      return [`${document.documentElement.scrollWidth}px rendered at ${width}px`, ...overflows];
+    });
+    await expect.poll(horizontalOverflow).toEqual([]);
+    await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+    await row.getByRole('button', { name: `Sources for ${ingredientName}`, exact: true }).click();
+    await expect.poll(horizontalOverflow).toEqual([]);
+  }
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {

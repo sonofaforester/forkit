@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
   import { applyOffline, isOfflineChange } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
@@ -19,7 +19,7 @@
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
-  import { addDays, localDay, weekStart } from '$lib/domain/dates';
+  import { addDays, displayDay, localDay, weekStart } from '$lib/domain/dates';
   import { displayRecipeAmount } from '$lib/domain/groceries';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
   import { divide, formatQuantity, multiply, parseQuantity, type Quantity } from '$lib/domain/quantities';
@@ -29,6 +29,7 @@
   import './fork-it.css';
 
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
+  type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
   type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'range' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
@@ -52,6 +53,7 @@
   let authMode: 'signin' | 'signup' = $state('signin');
   let focus = $state(localDay());
   let selectedRecipeId = $state('');
+  let recipeMealId = $state('');
   let editingRecipe: Recipe | undefined = $state(undefined);
   let initialRecipe: RecipeContent | undefined = $state(undefined);
   let originalNew = () => ({ title: '', description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null, ingredients: [], steps: [], prepNotes: '' });
@@ -95,7 +97,9 @@
   const optimisticView = (value: OfflineRecord | null) => value?.pending.reduce((current, command) => applyOffline(current, command.change), value.view);
   const view = $derived(optimisticView(record));
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
-  const selected = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
+  const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
+  const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
+  const selected = $derived(recipeMeal?.recipe ?? libraryRecipe);
   const currentDate = $derived(localDay(new Date(), view?.timeZone));
   const tabItems = [{ id: 'recipes', label: 'Recipes', Icon: BookOpen }, { id: 'plan', label: 'Plan', Icon: CalendarDays }, { id: 'groceries', label: 'Groceries', Icon: ShoppingBasket }] as const;
 
@@ -106,6 +110,11 @@
     dialog = null;
   }
   function showDialog(node: HTMLDialogElement) { node.showModal(); }
+
+  async function focusDialogHeading() {
+    await tick();
+    dialogElement?.querySelector<HTMLElement>('.dialog-heading h2[tabindex="-1"]')?.focus();
+  }
 
   async function persist(next: OfflineRecord | null) {
     await storeOffline(next);
@@ -365,7 +374,23 @@
     if (recipes.length === 1) reviewImported(recipes[0]);
     else pasteCandidates = recipes;
   }
-  function openRecipe(recipe: Recipe) { selectedRecipeId = recipe.id; scaleText = recipe.servings ? formatQuantity(recipe.servings) : ''; metricPreview = false; dialog = 'recipe-detail'; }
+  function openRecipe(recipe: Recipe) {
+    selectedRecipeId = recipe.id;
+    recipeMealId = '';
+    scaleText = recipe.servings ? formatQuantity(recipe.servings) : '';
+    metricPreview = false;
+    dialog = 'recipe-detail';
+  }
+
+  function openPlannedRecipe(entry: PlannedRecipe) {
+    selectedRecipeId = '';
+    recipeMealId = entry.id;
+    const amount = entry.servings ?? entry.recipe.servings;
+    scaleText = amount ? formatQuantity(amount) : '';
+    metricPreview = false;
+    dialog = 'recipe-detail';
+    void focusDialogHeading();
+  }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes[0]?.id ?? '';
@@ -379,7 +404,14 @@
     dialog = 'edit-plan';
   }
 
-  function openCooking(recipe: RecipeContent, key: string, planned?: Extract<PlanEntry, { recipe: RecipeContent }>) {
+  function openMeal(entry: PlanEntry) {
+    panel = 'plan';
+    jump(entry.day);
+    updatePlan(entry);
+    void focusDialogHeading();
+  }
+
+  function openCooking(recipe: RecipeContent, key: string, planned?: PlannedRecipe) {
     cookingKey = planned ? `${planned.id}/${planned.revisionId}` : key;
     cooking = planned ? (view?.plan ?? []).flatMap((entry) => entry.day === planned.day && entry.slot === planned.slot && 'recipe' in entry && entry.recipe
       ? [{ key: `${entry.id}/${entry.revisionId}`, recipe: entry.recipe, servings: entry.servings }] : [])
@@ -550,7 +582,7 @@
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
-      {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} {canShop} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
+      {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}
@@ -577,20 +609,24 @@
       }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
       {@const totalMinutes = totalRecipeMinutes(selected)}
-      <div class="dialog-heading"><h2>{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if selected.imageUrl}<img class="detail-image" src={selected.imageUrl} alt="" referrerpolicy="no-referrer" />{/if}
       {#if selected.description}<p>{selected.description}</p>{/if}
       {#if totalMinutes !== null}<p>Total time {totalMinutes} min</p>{/if}
       {#if selected.sourceUrl}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Original recipe <ExternalLink size={14} /></a>{/if}
-      <div class="form-grid"><label>My rating<select value={selected.rating ?? 0} disabled={!isOnline || busy || syncing} onchange={async (event) => {
+      {#if recipeMeal}
+        <div class="controls"><button class="secondary" onclick={() => { if (recipeMeal) openMeal(recipeMeal); }}>Back to meal</button><small>{displayDay(recipeMeal.day, { weekday: 'long', month: 'short', day: 'numeric' })} · {recipeMeal.slot}</small></div>
+      {:else if libraryRecipe}
+      <div class="form-grid"><label>My rating<select value={libraryRecipe.rating ?? 0} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
-        if (selected && !await dispatch({ type: 'recipe-rate', id: selected.id, rating: Number(input.value) || null })) input.value = String(selected?.rating ?? 0);
-      }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if selected.lastPlanned}<p>Last planned {selected.lastPlanned}</p>{/if}</div>
-      <div class="controls"><button class="primary" disabled={!isOnline || selected.onlyMe} onclick={() => addPlan(focus, 'Dinner', selected)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(selected)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, selected)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (selected) void dispatch({ type: 'recipe-queue', id: selected.id, queued: !selected.queued }); }}>{selected.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
-      <label class="check-label"><input type="checkbox" checked={!!selected.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
+        if (libraryRecipe && !await dispatch({ type: 'recipe-rate', id: libraryRecipe.id, rating: Number(input.value) || null })) input.value = String(libraryRecipe?.rating ?? 0);
+      }}><option value={0}>Unrated</option>{#each [1,2,3,4,5] as stars}<option value={stars}>{stars} {stars === 1 ? 'star' : 'stars'}</option>{/each}</select></label>{#if libraryRecipe.lastPlanned}<p>Last planned {libraryRecipe.lastPlanned}</p>{/if}</div>
+      <div class="controls"><button class="primary" disabled={!isOnline || libraryRecipe.onlyMe} onclick={() => addPlan(focus, 'Dinner', libraryRecipe)}><Plus size={17} /> Add to plan</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(libraryRecipe)}>Edit</button><button class="secondary" disabled={!isOnline} onclick={() => showEditor(undefined, libraryRecipe)}>Duplicate</button><button class="secondary" disabled={!isOnline || busy || syncing} onclick={() => { if (libraryRecipe) void dispatch({ type: 'recipe-queue', id: libraryRecipe.id, queued: !libraryRecipe.queued }); }}>{libraryRecipe.queued ? 'Remove from queue' : 'Add to queue'}</button></div>
+      <label class="check-label"><input type="checkbox" checked={!!libraryRecipe.onlyMe} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;
-        if (selected && !await dispatch({ type: 'recipe-privacy', id: selected.id, onlyMe: input.checked })) input.checked = !!selected?.onlyMe;
-      }} /> Only me</label>{#if selected.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
+        if (libraryRecipe && !await dispatch({ type: 'recipe-privacy', id: libraryRecipe.id, onlyMe: input.checked })) input.checked = !!libraryRecipe?.onlyMe;
+      }} /> Only me</label>{#if libraryRecipe.onlyMe}<small>Make this recipe visible to your kitchen before adding it to a shared plan.</small>{/if}
+      {/if}
       {#if selected.servings}<label>Preview servings<input bind:value={scaleText} /><small>Original: {formatQuantity(selected.servings)}</small></label>{/if}
       <label class="check-label"><input type="checkbox" bind:checked={metricPreview} /> Show metric amounts</label>
       {@const requested = parseQuantity(scaleText)}
@@ -599,18 +635,25 @@
         {@const scale = selected.servings && requested && requested.numerator > 0 ? divide(requested, selected.servings) : null}
         <li>{ingredient.amount && (metricPreview || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metricPreview)} ${ingredient.name}` : ingredient.original}</li>
       {/each}</ul><h3>Directions</h3><ol>{#each selected.steps as step}<li>{step}</li>{/each}</ol>
-      {#if selected.prepNotes}<h3>Prep notes</h3><p>{selected.prepNotes}</p>{/if}{#if selected.personalNotes}<h3>Personal notes</h3><p>{selected.personalNotes}</p>{/if}
+      {#if selected.prepNotes}<h3>Prep notes</h3><p>{selected.prepNotes}</p>{/if}{#if !recipeMeal && libraryRecipe?.personalNotes}<h3>Personal notes</h3><p>{libraryRecipe.personalNotes}</p>{/if}
       {#if selected.nutrition}<h3>Nutrition per serving</h3><p>{selected.nutrition.calories} kcal · {selected.nutrition.protein} g protein · {selected.nutrition.carbs} g carbs · {selected.nutrition.fat} g fat</p><small>Source: {selected.nutrition.source}</small>{/if}
-      <button class="secondary" onclick={() => selected && openCooking(selected, selected.revisionId)}><ChefHat size={17} /> Start cooking</button>
-      {#if isOnline && !selected.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={selected.id} />{/if}
-      <button class="quiet" disabled={!isOnline} onclick={async () => { if (selected && confirm(`Archive ${selected.title}?`) && await dispatch({ type: 'recipe-archive', id: selected.id, expectedRevision: selected.revisionId })) close(); }}>Archive recipe</button>
+      {#if recipeMeal}
+        <button class="secondary" onclick={() => { if (recipeMeal) openCooking(recipeMeal.recipe, recipeMeal.id, recipeMeal); }}><ChefHat size={17} /> Start cooking</button>
+      {:else if libraryRecipe}
+        <button class="secondary" onclick={() => { if (libraryRecipe) openCooking(libraryRecipe, libraryRecipe.revisionId); }}><ChefHat size={17} /> Start cooking</button>
+        {#if isOnline && !libraryRecipe.onlyMe}<ShareContent workspace={view.workspaceId} kind="recipe" id={libraryRecipe.id} />{/if}
+        <button class="quiet" disabled={!isOnline} onclick={async () => { if (libraryRecipe && confirm(`Archive ${libraryRecipe.title}?`) && await dispatch({ type: 'recipe-archive', id: libraryRecipe.id, expectedRevision: libraryRecipe.revisionId })) close(); }}>Archive recipe</button>
+      {/if}
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2>{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
-          {#if 'recipe' in editEntry && editEntry.recipe}<button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>{/if}
+          {#if 'recipe' in editEntry && editEntry.recipe}
+            <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openPlannedRecipe(editEntry); }}>View recipe</button>
+            <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>
+          {/if}
           <button class="secondary" disabled={busy || !isOnline} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
         </div>{/if}
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
@@ -624,7 +667,7 @@
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'note' || editEntry?.kind === 'ingredient')}<label>{editEntry.kind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {#if dialog === 'add-plan' ? editKind === 'recipe' : editEntry?.kind === 'recipe'}<label>Servings<input bind:value={servings} placeholder="Recipe yield" /></label>{/if}
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'recipe' || editEntry?.kind === 'leftover')}<label class="check-label"><input type="checkbox" bind:checked={useLatest} /> Use the latest saved recipe version</label>{/if}
-          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || !isOnline} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || !isOnline}>Save</button></div>
+          <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !isOnline} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !isOnline}>Save</button></div>
         </form>
         {/if}
       {:else if dialog === 'paste'}
