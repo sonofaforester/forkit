@@ -75,6 +75,25 @@ test('a single recipe uses a confirmed visible title when its metadata repeats t
   assert.equal(parseRecipePage(build(header, { ...beans, name: 'Lemon and garlic beans' }), '')[0]?.title, 'Lemon and garlic beans');
 });
 
+test('Taste of Home imports the complete numbered recipe card in place of the article directions', () => {
+  const url = 'https://www.tasteofhome.com/recipes/fennel-toast/';
+  const recipe = { '@type': 'Recipe', name: 'Fennel toast', recipeIngredient: ['2 slices bread'],
+    recipeInstructions: [{ text: 'Article instructions.' }] };
+  const markup = `<script type="application/ld+json">${JSON.stringify(recipe)}</script>
+    <section class="recipe-card-wrap bumblebee-card"><ol class="directions-list">
+      <li class="direction-step"><div><span class="step-number">1</span><div>Toast the <strong>bread</strong>.</div></div></li>
+      <div class="ad-container"><div>Sponsored content</div></div>
+      <li class="direction-step"><div><span class="step-number">2</span><div>Add fennel.<br>Serve warm.</div></div></li>
+    </ol></section>`;
+  const [draft] = parseRecipePage(markup, url);
+  assert.deepEqual(draft.steps, ['Toast the bread.', 'Add fennel. Serve warm.']);
+  assert.equal(draft.ingredients[0].original, '2 slices bread');
+  assert.equal(draft.sourceUrl, url);
+  assert.deepEqual(parseRecipePage(markup.replace('>2</span>', '>3</span>'), url)[0].steps, ['Article instructions.']);
+  assert.deepEqual(parseRecipePage(markup.replace('</li>\n    </ol>', '\n    </ol>'), url)[0].steps, ['Article instructions.']);
+  assert.deepEqual(parseRecipePage(markup, 'https://example.test/dinner')[0].steps, ['Article instructions.']);
+});
+
 test('a refused publisher request preserves the fallback and unsafe redirects stop before fetching', async (context) => {
   const publisher = 'https://www.delish.com/recipe';
   const stub = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));

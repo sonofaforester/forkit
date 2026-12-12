@@ -62,3 +62,16 @@ In build `bcf0959`, the live previews showed 16 portions and a 20-minute cook ti
 In build `743eea5`, live previews retained the published total times for Sally’s Baking Addiction (165 minutes), Bon Appétit (40 minutes), and Sugar Spun Run (58 minutes). The library uses an explicit total when available and falls back to prep plus cook when both values are present. The Fork It CSV carries the total in its `Total Time` column. [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48973799685)
 
 In build `da8cc3a`, Tasting Table’s live preview matched its visible recipe heading and kept the source link, 11 ingredient lines, and four steps. Love and Lemons kept its distinct structured recipe title. [Tasting Table recipe](https://www.tastingtable.com/688676/chocolate-chip-cookies-recipe-from-the-food-network/) · [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48975587162)
+
+### Remaining recipe card comparisons
+
+On December 12, 2026, I ran the local importer against fresh HTML from the four linked pages below. I matched titles against the recipe card and compared each ingredient and direction with the corresponding card line in order after normalizing whitespace, case, and punctuation.
+
+| Publisher | Ingredients matched | Directions matched |
+| --- | ---: | ---: |
+| [Sally’s Baking Addiction](https://sallysbakingaddiction.com/chewy-chocolate-chip-cookies/) | 10 of 10 | 7 of 7 |
+| [Tastes Better From Scratch](https://tastesbetterfromscratch.com/perfect-chocolate-chip-cookies/) | 9 of 9 | 6 of 6 |
+| [Sugar Spun Run](https://sugarspunrun.com/worst-chocolate-chip-cookies/) | 12 of 12 | 12 of 12 |
+| [Taste of Home](https://www.tasteofhome.com/recipes/the-ultimate-chocolate-chip-cookie/) | 10 of 10 | 2 of 2 |
+
+Taste of Home publishes three expanded article directions in its structured markup and two numbered instructions in the recipe card. Fork It uses the card instructions when it finds a single recipe with a complete sequence of numbered steps. This comparison verifies local parsing against the public pages. The release gate still requires live save-and-reopen checks in a dedicated workspace.

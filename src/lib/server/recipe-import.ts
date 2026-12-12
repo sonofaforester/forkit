@@ -132,6 +132,33 @@ function visibleRecipeTitle(html: string, title: string) {
   return headings.length === 1 && headings[0] && headings[0].length <= 250 && plainTitle(headings[0]) === plainTitle(socialTitle) ? headings[0] : title;
 }
 
+function hasClass(attributes: string, name: string) {
+  const match = /\sclass\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attributes);
+  return (match?.[1] ?? match?.[2] ?? '').split(/\s+/).includes(name);
+}
+
+function tasteOfHomeSteps(html: string) {
+  const cards = [...html.matchAll(/<section\b([^>]*)>([\s\S]*?)<\/section\s*>/gi)]
+    .filter(([, attributes]) => hasClass(attributes, 'recipe-card-wrap'));
+  if (cards.length !== 1) return;
+  const directions = [...cards[0][2].matchAll(/<ol\b([^>]*)>([\s\S]*?)<\/ol\s*>/gi)]
+    .filter(([, attributes]) => hasClass(attributes, 'directions-list'));
+  if (directions.length !== 1) return;
+  const list = directions[0][2];
+  const stepPattern = /<li\b([^>]*)>([\s\S]*?)<\/li\s*>/gi;
+  const items = [...list.matchAll(stepPattern)];
+  if (!items.length || /<\/?li\b/i.test(list.replace(stepPattern, ''))) return;
+  const steps: string[] = [];
+  for (const [, attributes, body] of items) {
+    const number = /<span\b([^>]*)>\s*(\d+)\s*<\/span\s*>/i.exec(body);
+    if (!hasClass(attributes, 'direction-step') || !number || !hasClass(number[1], 'step-number') || Number(number[2]) !== steps.length + 1) return;
+    const text = clean(body.replace(number[0], '').replace(/<\/?(?:p|div|br)\b[^>]*>/gi, ' ')).replace(/\s+/g, ' ');
+    if (!text) return;
+    steps.push(text);
+  }
+  return steps;
+}
+
 export function parseRecipePage(html: string, url: string, sourceUrl = url): RecipeContent[] {
   const byContent = new Map<string, RecipeContent>();
   const scripts = html.matchAll(/<script\b[^>]*\s+type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?=[\s>]))[^>]*>([\s\S]*?)<\/script\s*>/gi);
@@ -144,7 +171,13 @@ export function parseRecipePage(html: string, url: string, sourceUrl = url): Rec
   }
   if (byContent.size) {
     const recipes = [...byContent.values()];
-    if (recipes.length === 1) recipes[0].title = visibleRecipeTitle(html, recipes[0].title);
+    if (recipes.length === 1) {
+      const recipe = recipes[0];
+      recipe.title = visibleRecipeTitle(html, recipe.title);
+      if (URL.canParse(url) && matchesHost(new URL(url).hostname, ['tasteofhome.com'])) {
+        recipe.steps = tasteOfHomeSteps(html) ?? recipe.steps;
+      }
+    }
     return recipes;
   }
   if (url && matchesHost(new URL(url).hostname, social)) {
