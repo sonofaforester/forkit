@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { exportRecipes, importRecipes } from '../src/lib/client/recipe-csv.ts';
 import type { Recipe } from '../src/lib/domain/model.ts';
 
-test('Plan to Eat CSV preview retains multiline contents, discovers duplicates and flags malformed rows', () => {
+test('Plan to Eat CSV preview retains multiline contents, discovers duplicates and flags malformed rows', async () => {
   const header = 'Title,Course,Cuisine,Main Ingredient,Url,Prep Time,Cook Time,Servings,Ingredients,Directions,Tags,Rating,Private,Calories,Carbohydrate,Protein,Fat';
   const row = '"Red bean toast",Lunch,Spanish,Beans,https://example.com/beans,00:10:00,1 hr 5 min,4,"Beans:\n1 cup red beans\n1 tsp oil","Warm the beans.\nSpread on toast.","Fast, Pantry",4,true,302,30 g,15 g,8 g';
-  const rows = importRecipes([header, row, 'Only a title', row].join('\r\n'));
+  const rows = await importRecipes([header, row, 'Only a title', row].join('\r\n'));
   assert.deepEqual(rows.map(({ selected }) => selected), [true, false, false]);
   assert.match(rows[1].error ?? '', /Column count/);
   assert.match(rows[2].error ?? '', /already appears/);
@@ -21,10 +21,10 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
   assert.equal(rows[0].recipe.nutrition?.carbs, 30);
 });
 
-test('Fork It CSV round-trips recipe content, privacy and rating', () => {
-  const [source] = importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time,Serves\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00,1.000001');
+test('Fork It CSV round-trips recipe content, privacy and rating', async () => {
+  const [source] = await importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time,Serves\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00,1.000001');
   const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '' };
-  const [imported] = importRecipes(exportRecipes([recipe]));
+  const [imported] = await importRecipes(exportRecipes([recipe]));
   assert.equal(imported.recipe.sourceUrl, recipe.sourceUrl);
   assert.equal(imported.recipe.title, '=Toast');
   assert.deepEqual(imported.recipe.steps, recipe.steps);
@@ -35,8 +35,8 @@ test('Fork It CSV round-trips recipe content, privacy and rating', () => {
   assert.deepEqual(imported.recipe.servings, { numerator: 1_000_001, denominator: 1_000_000 });
 });
 
-test('the preview rejects unsavable rows without marking later valid sources as duplicates', () => {
-  const rows = importRecipes([
+test('the preview rejects unsavable rows without marking later valid sources as duplicates', async () => {
+  const rows = await importRecipes([
     'Title,Source URL,Prep Time',
     'Bad duration,https://example.test/beans,10081',
     'Bad URL,beans,10',

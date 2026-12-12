@@ -1,4 +1,3 @@
-import { recipeContent, recipeLabels } from '../domain/commands.ts';
 import { parseIngredients } from '../domain/ingredients.ts';
 import { parseQuantity, quantity } from '../domain/quantities.ts';
 import type { Recipe, RecipeContent } from '../domain/model.ts';
@@ -72,11 +71,12 @@ function servings(value: string) {
   return fraction ? quantity(Number(fraction[1]), Number(fraction[2])) : parseQuantity(value);
 }
 
-export function importRecipes(csv: string, existingSources: string[] = []): ImportRow[] {
+export async function importRecipes(csv: string, existingSources: string[] = []): Promise<ImportRow[]> {
   const [columns, ...rows] = csvRows(csv.replace(/^\uFEFF/, ''));
   if (!columns?.length) throw new Error('This CSV is empty.');
   const names = columns.map((name) => name.toLowerCase().replace(/[^a-z]/g, ''));
   if (!names.some((name) => ['title', 'name', 'recipe'].includes(name))) throw new Error('The CSV needs a Title or Name column.');
+  const { recipeContent, recipeLabels } = await import('../domain/commands.ts');
   const used = new Set(existingSources.filter(Boolean));
   const unescape = (cell: string) => /^'[\t\r\n ]*[=+\-@]/.test(cell) ? cell.slice(1) : cell;
   return rows.flatMap((row, offset) => {

@@ -482,7 +482,9 @@
       if (file.size > 5_000_000) throw new Error('Choose a CSV smaller than 5 MB.');
       const data = await file.text();
       if (!input.isConnected || input.files?.[0] !== file) return;
-      csvRows = importRecipes(data, view?.recipes.map((row) => row.sourceUrl)).map((row) => ({ ...row, id: crypto.randomUUID() }));
+      const rows = await importRecipes(data, view?.recipes.map((row) => row.sourceUrl));
+      if (!input.isConnected || input.files?.[0] !== file) return;
+      csvRows = rows.map((row) => ({ ...row, id: crypto.randomUUID() }));
       if (!csvRows.length) message = 'This CSV has no recipe rows.';
     } catch (cause) {
       if (input.isConnected && input.files?.[0] === file) message = describe(cause);
