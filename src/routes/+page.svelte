@@ -617,6 +617,25 @@
     }
   }
 
+  async function removeStore() {
+    const store = editedStore;
+    if (!store || !view) return;
+    const defaultId = view.groceries.defaultStoreId;
+    const destination = view.stores.find(({ id }) => id !== store.id && id === defaultId);
+    const preferences = destination ? 'Saved ingredient placements move there too.' : 'Saved ingredient placements for this store will be cleared.';
+    if (!confirm(`Remove ${store.name}? Its groceries and staples will move to ${destination?.name ?? 'Unassigned'} and their aisles will be cleared. ${preferences}`)) return;
+    if (!await dispatch({ type: 'store-remove', id: store.id, expectedName: store.name, expectedDestination: destination?.id ?? '' })) {
+      if (isOnline) await refresh();
+      editStore(view?.stores.find(({ id }) => id === store.id));
+      return;
+    }
+    if (placementStore === store.id) { placementStore = ''; placementAisle = ''; }
+    originalDefaultStore = view?.groceries.defaultStoreId ?? '';
+    defaultStoreChoice = originalDefaultStore;
+    editStore();
+    message = `${store.name} removed.`;
+  }
+
   async function paste(event: SubmitEvent) {
     event.preventDefault(); busy = true; message = ''; pendingDraft = undefined; pasteCandidates = [];
     const epoch = pasteEpoch;
@@ -998,7 +1017,10 @@
             {#if editedAisles.length}<div class="form-grid">{#each editedAisles as _, index}
               <label>Aisle {index + 1}<input bind:value={editedAisles[index]} required maxlength="100" /></label>
             {/each}</div>{/if}
-            <button class="secondary" disabled={busy || !isOnline}>{editedStore ? 'Save store' : 'Add store'}</button>
+            <div class="controls">
+              <button class="secondary" disabled={busy || !isOnline}>{editedStore ? 'Save store' : 'Add store'}</button>
+              {#if editedStore}<button class="quiet" type="button" disabled={busy || syncing} onclick={removeStore}>Remove store</button>{/if}
+            </div>
           </form>
           {#if view.stores.length}<h3>Ingredient placement</h3><form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'preference-save', ingredient: placementIngredient, storeId: placementStore, aisle: placementAisle })) placementIngredient = ''; }}><label>Ingredient<input bind:value={placementIngredient} required maxlength="250" /></label><div class="form-grid"><label>Store<select bind:value={placementStore} onchange={() => placementAisle = ''} required><option value="">Select store</option>{#each view.stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={placementAisle}><option value="">Unassigned</option>{#each view.stores.find((store) => store.id === placementStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><button class="secondary" disabled={!isOnline || busy || syncing}>Save placement</button></form>{/if}
         {:else}<p>Reconnect to change stores and aisle defaults.</p>{/if}

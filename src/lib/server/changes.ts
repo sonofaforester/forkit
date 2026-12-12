@@ -36,13 +36,7 @@ async function generatedRows(db: Connection, ws: string, list: ListRecord) {
   return project();
 }
 
-async function changeDefaultStore(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'store-default' }>): Promise<CommandResult> {
-  if (list.defaultStoreId !== change.previousStoreId) return review('The default store changed. Review the current setting and try again.');
-  if (list.defaultStoreId === change.storeId) return applied;
-  if (!await validDestination(db, ws, change.storeId, '')) return review('That store is unavailable.');
-  const project = await loadGroceryProjection(db, ws, list);
-  const previous = project();
-  const next = project(change.storeId);
+async function preserveGroceryStates(db: Connection, ws: string, list: ListRecord, previous: GroceryRow[], next: GroceryRow[]) {
   const { rows } = await db.query<{ row_key: string; state: GroceryState }>(`select row_key,state from fork_it.grocery_generated_state
     where workspace_id=$1 and range_revision=$2`, [ws, list.rangeRevision]);
   const reassigned = reassignGroceryStates(previous, next, Object.fromEntries(rows.map(({ row_key, state }) => [row_key, state])));
@@ -52,7 +46,39 @@ async function changeDefaultStore(db: Connection, ws: string, list: ListRecord, 
       select $1,$2,row_key,state from jsonb_to_recordset($3::jsonb) as updated(row_key text,state jsonb)
       on conflict (workspace_id,range_revision,row_key) do update set state=excluded.state`, [ws, list.rangeRevision, JSON.stringify(updates)]);
   }
+}
+
+async function changeDefaultStore(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'store-default' }>): Promise<CommandResult> {
+  if (list.defaultStoreId !== change.previousStoreId) return review('The default store changed. Review the current setting and try again.');
+  if (list.defaultStoreId === change.storeId) return applied;
+  if (!await validDestination(db, ws, change.storeId, '')) return review('That store is unavailable.');
+  const project = await loadGroceryProjection(db, ws, list);
+  await preserveGroceryStates(db, ws, list, project(), project(change.storeId));
   await db.query('update fork_it.grocery_lists set default_store_id=$2 where workspace_id=$1', [ws, change.storeId || null]);
+  return applied;
+}
+
+async function removeStore(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'store-remove' }>): Promise<CommandResult> {
+  const { rows: [store] } = await db.query<Store>('select id,name,aisles from fork_it.stores where workspace_id=$1 and id=$2', [ws, change.id]);
+  if (!store || store.name !== change.expectedName) return changed;
+  const destination = list.defaultStoreId === store.id ? '' : list.defaultStoreId;
+  if (destination !== change.expectedDestination) return review('The default store changed. Review the destination and try again.');
+
+  const previous = await generatedRows(db, ws, list);
+  const parameters = [ws, store.id, destination || null];
+  for (const table of ['grocery_placements', 'staples']) {
+    await db.query(`update fork_it.${table} set store_id=$3,aisle='' where workspace_id=$1 and store_id=$2`, parameters);
+  }
+  if (destination) {
+    await db.query("update fork_it.grocery_preferences set store_id=$3,aisle='' where workspace_id=$1 and store_id=$2", parameters);
+  }
+  await db.query(`update fork_it.grocery_manual_items
+    set item=item || jsonb_build_object('storeId',coalesce($3::text,''),'aisle','','version',(item->>'version')::int+1)
+    where workspace_id=$1 and item->>'storeId'=$2`, parameters);
+  await db.query('delete from fork_it.stores where workspace_id=$1 and id=$2', [ws, store.id]);
+
+  const project = await loadGroceryProjection(db, ws, list);
+  await preserveGroceryStates(db, ws, list, previous, project(destination));
   return applied;
 }
 
@@ -431,6 +457,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'store-default': return changeDefaultStore(db, ws, list, change);
+    case 'store-remove': return removeStore(db, ws, list, change);
     case 'preference-save': {
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
       await db.query(`insert into fork_it.grocery_preferences(workspace_id,ingredient_id,store_id,aisle) values($1,$2,$3,$4)

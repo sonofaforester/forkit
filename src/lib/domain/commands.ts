@@ -84,6 +84,7 @@ export const commandSchema = z.object({
     ]) }),
     z.object({ type: z.literal('store-save'), id, name, aisles: aisleNames, previous: z.object({ name, aisles: aisleNames }).optional() }),
     z.object({ type: z.literal('store-default'), storeId: store, previousStoreId: store }),
+    z.object({ type: z.literal('store-remove'), id, expectedName: name, expectedDestination: store }),
     z.object({ type: z.literal('preference-save'), ingredient: name, storeId: id, aisle: z.string().max(100) })
   ])
 });

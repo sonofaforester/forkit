@@ -1568,6 +1568,86 @@ test('the kitchen default store keeps explicit placements and cached shopping in
   } finally { await peer.close(); }
 });
 
+test('removing grocery stores preserves groceries, staples and purchase state', async ({ page }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const { id: listId, start: day, rangeRevision } = initial.groceries;
+  const source = crypto.randomUUID();
+  const fallback = crypto.randomUUID();
+  const marker = source.slice(0, 8);
+  const sourceName = `Corner market ${marker}`;
+  const fallbackName = `Main market ${marker}`;
+  const beans = `beans ${marker}`;
+  const coffee = `coffee ${marker}`;
+  const soap = `soap ${marker}`;
+  const rice = `rice ${marker}`;
+  const checkedId = crypto.randomUUID();
+  const removedId = crypto.randomUUID();
+  const stapleId = crypto.randomUUID();
+  const command = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change
+  })).text);
+  const send = async (change: Change) => expect(await command(change)).toEqual({ status: 'applied' });
+  await send({ type: 'store-save', id: source, name: sourceName, aisles: ['Pantry'] });
+  await send({ type: 'store-save', id: fallback, name: fallbackName, aisles: [] });
+  await send({ type: 'store-default', storeId: fallback, previousStoreId: initial.groceries.defaultStoreId ?? '' });
+  await send({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'ingredient', title: `2 ${beans}` });
+  const defaultRow = groceryRows(await load()).find((row) => row.name === beans)!;
+  await send({ type: 'grocery-place', listId, rangeRevision, rowKey: defaultRow.key, sourceSignature: defaultRow.sourceSignature,
+    destination: { storeId: source, aisle: 'Pantry' } });
+  await send({ type: 'preference-save', ingredient: rice, storeId: source, aisle: 'Pantry' });
+  const placed = await load();
+  const row = groceryRows(placed).find((item) => item.name === beans)!;
+  await send({ type: 'grocery-intent', listId, rangeRevision, rowKey: row.key, intent: {
+    action: 'check', version: placed.groceries.generatedState[row.key]?.version ?? 0, sourceSignature: row.sourceSignature,
+    demandSignature: row.demandSignature, amount: row.amount!
+  } });
+  await send({ type: 'manual-add', listId, id: checkedId, input: `1/3 kg ${coffee}`, storeId: source, aisle: 'Pantry' });
+  await send({ type: 'manual-state', listId, id: checkedId, status: 'checked', expectedVersion: 0 });
+  await send({ type: 'manual-add', listId, id: removedId, input: soap, storeId: source, aisle: 'Pantry' });
+  await send({ type: 'manual-state', listId, id: removedId, status: 'removed', expectedVersion: 0 });
+  await send({ type: 'staple-add', id: stapleId, name: `2 ${rice}`, storeId: source, aisle: 'Pantry' });
+
+  expect(await command({ type: 'store-remove', id: source, expectedName: sourceName, expectedDestination: '' })).toMatchObject({ status: 'review' });
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+  const manage = page.getByRole('dialog');
+  async function remove(id: string, name: string, destination: string) {
+    await manage.getByLabel('Store to edit').selectOption(id);
+    const prompt = page.waitForEvent('dialog');
+    const click = manage.getByRole('button', { name: 'Remove store', exact: true }).click();
+    const confirmation = await prompt;
+    expect(confirmation.message()).toContain(`move to ${destination}`);
+    await confirmation.accept();
+    await click;
+    await expect(manage.getByText(`${name} removed.`, { exact: true })).toBeVisible();
+  }
+  await remove(source, sourceName, fallbackName);
+  const moved = await load();
+  expect(moved.stores.find(({ id }) => id === source)).toBeUndefined();
+  expect(moved.preferences).toContainEqual({ ingredientId: rice, storeId: fallback, aisle: '' });
+  expect(moved.staples.find(({ id }) => id === stapleId)).toMatchObject({ name: `2 ${rice}`, storeId: fallback, aisle: '' });
+  expect(moved.groceries.manual.find(({ id }) => id === checkedId)).toMatchObject({
+    amount: { numerator: 1, denominator: 3 }, unit: 'kg', status: 'checked', storeId: fallback, aisle: '', version: 2
+  });
+  expect(moved.groceries.lastRemovedManual).toMatchObject({ id: removedId, storeId: fallback, aisle: '', version: 2 });
+  const movedRow = groceryRows(moved).find((item) => item.name === beans)!;
+  expect(movedRow).toMatchObject({ storeId: fallback, aisle: '' });
+  expect(moved.groceries.generatedState[movedRow.key].covered).toEqual(row.amount);
+
+  await remove(fallback, fallbackName, 'Unassigned');
+  const cleared = await load();
+  expect(cleared.groceries.defaultStoreId).toBe('');
+  expect(cleared.preferences.some(({ storeId }) => storeId === fallback)).toBe(false);
+  const unassigned = groceryRows(cleared).find((item) => item.name === beans)!;
+  expect(unassigned.storeId).toBe('');
+  expect(cleared.groceries.generatedState[unassigned.key].covered).toEqual(row.amount);
+  await send({ type: 'manual-restore', listId, id: removedId, expectedVersion: 3 });
+  expect((await load()).groceries.manual.find(({ id }) => id === removedId)).toMatchObject({ storeId: '', aisle: '', name: soap });
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
