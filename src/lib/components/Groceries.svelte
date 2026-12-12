@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, ListPlus, Plus, Printer, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { flushSync } from 'svelte';
   import { api } from '$lib/client/requests';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
@@ -10,6 +11,7 @@
   let itemText = $state('');
   let expanded = $state<string[]>([]);
   let shareStatus = $state('');
+  let printing = $state(false);
   let deliveryUrl = $state('');
   let deliveryBusy = $state(false);
   let lastRemoved: ManualItem | undefined = $state(undefined);
@@ -24,7 +26,23 @@
   const generated = $derived(groceryRows(view));
   const meals = $derived(new Map(view.plan.map((entry) => [entry.id, entry])));
   const stores = $derived([{ id: '', name: 'Unassigned', aisles: [] }, ...view.stores]);
-  const count = $derived(generated.filter((row) => !['checked', 'skipped'].includes(groceryStatus(row, list.generatedState[row.key]).status)).length + list.manual.filter((row) => row.status === 'needed').length);
+  const needed = $derived([
+    ...generated.flatMap((row) => {
+      const status = groceryStatus(row, list.generatedState[row.key]);
+      return status.status === 'needed' || status.status === 'partial' ? [{ ...row, amount: status.remaining }] : [];
+    }),
+    ...list.manual.filter((row) => row.status === 'needed')
+  ]);
+  const count = $derived(needed.length);
+  const shareGroups = $derived(stores.map((store) => {
+    const rows = needed.filter((row) => row.storeId === store.id);
+    const aisles = [...store.aisles, ''].map((aisle) => ({
+      name: aisle || (store.aisles.length ? 'No aisle assigned' : ''),
+      items: rows.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)
+        .map((row) => [displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' '))
+    })).filter((aisle) => aisle.items.length);
+    return { name: store.name, aisles };
+  }).filter((store) => store.aisles.length));
 
   function generatedAction(row: GroceryRow, action: 'check' | 'skip' | 'uncheck') {
     const state = list.generatedState[row.key] ?? unchecked;
@@ -65,15 +83,15 @@
 
   async function shareList() {
     const lines = ['Fork It — Groceries', `${list.start} to ${list.end}`];
-    for (const store of stores) {
-      const rows = generated.flatMap((row) => {
-        if (row.storeId !== store.id) return [];
-        const state = groceryStatus(row, list.generatedState[row.key]);
-        return state.status === 'needed' || state.status === 'partial' ? [`- ${[displayGroceryAmount(state.remaining, row.unit), row.name].filter(Boolean).join(' ')}`] : [];
-      });
-      rows.push(...list.manual.filter((row) => row.storeId === store.id && row.status === 'needed').map((row) => `- ${[displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' ')}`));
-      if (rows.length) lines.push('', store.name, ...rows);
+    for (const store of shareGroups) {
+      lines.push('', store.name);
+      for (const aisle of store.aisles) {
+        if (aisle.name) lines.push(aisle.name);
+        lines.push(...aisle.items.map((item) => `- ${item}`));
+      }
     }
+    if (!shareGroups.length) lines.push('', 'Nothing left to pick up.');
+    shareStatus = '';
     try {
       if (navigator.share) await navigator.share({ title: 'Fork It groceries', text: lines.join('\n') });
       else { await navigator.clipboard.writeText(lines.join('\n')); shareStatus = 'Shopping list copied.'; }
@@ -91,6 +109,9 @@
   }
 </script>
 
+<svelte:window onbeforeprint={() => flushSync(() => { printing = true; })} onafterprint={() => { printing = false; }} />
+
+<div class="grocery-screen">
 <header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" disabled={!online} onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
 <section class="grocery-controls">
   <div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span>
@@ -159,4 +180,25 @@
       </section>
     {/if}
   {/each}
+{/if}
+</div>
+
+{#if printing}
+<section class="grocery-print" aria-label="Printable groceries">
+  <h1>Fork It — Groceries</h1>
+  <p>{list.start} to {list.end}</p>
+  {#each shareGroups as store}
+    <section>
+      <h2>{store.name}</h2>
+      {#each store.aisles as aisle}
+        {#if aisle.name}<h3>{aisle.name}</h3>{/if}
+        <ul>
+          {#each aisle.items as item}<li>{item}</li>{/each}
+        </ul>
+      {/each}
+    </section>
+  {:else}
+    <p>Nothing left to pick up.</p>
+  {/each}
+</section>
 {/if}

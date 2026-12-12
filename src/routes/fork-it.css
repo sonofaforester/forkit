@@ -219,12 +219,20 @@ dialog li { line-height: 1.65; }
   .manual-tools { grid-column: 2 / -1; }
 }
 
+.grocery-print { display: none; }
+
 @media print {
-  body, .workspace, .store-list { color: black; background: white; }
+  body, .workspace { color: black; background: white; }
   .app-shell { display: block; }
   .workspace { width: 100%; padding: 0; }
-  .navigation, .app-bar, .quick-add, .grocery-share, .grocery-controls button, .page-heading button, .grocery-row .quiet, .grocery-row .row-label svg { display: none; }
-  .grocery-row.done { display: none; }
-  .grocery-row .source-meal { display: block; min-height: auto; padding: 0; text-decoration: none; }
-  .store-list { break-inside: avoid; }
+  .navigation, .app-bar, .grocery-screen:has(+ .grocery-print), .page-heading button, .workspace:has(> .grocery-print) > .app-message { display: none; }
+  .grocery-print { display: block; color: black; }
+  .grocery-print h1 { font-size: 24pt; }
+  .grocery-print h2 { font-size: 16pt; margin-top: 1em; }
+  .grocery-print h3 { font-size: 12pt; margin-top: .5em; }
+  .grocery-print h1, .grocery-print h2, .grocery-print h3 { break-after: avoid; }
+  .grocery-print p { color: inherit; }
+  .grocery-print ul { list-style: none; padding-inline-start: 0; margin-block: .35em .75em; }
+  .grocery-print li { break-inside: avoid; margin-block: .2em; overflow-wrap: anywhere; }
+  .grocery-print li::before { content: '☐'; margin-inline-end: .5em; }
 }

@@ -476,6 +476,71 @@ test('staple edits change future copies and preserve items already on the list',
   expect(kitchen.groceries.manual.find((item) => item.name === updated)).toMatchObject({ storeId, aisle: 'Bakery', status: 'needed', amount: { numerator: 3, denominator: 1 } });
 });
 
+test('grocery sharing and print keep aisles and remaining quantities', async ({ page }, testInfo) => {
+  await page.addInitScript((shareSheet) => {
+    const capture = (text: string) => { document.documentElement.dataset.sharedGroceries = text; };
+    Object.defineProperty(navigator, 'share', {
+      value: shareSheet ? async (data: ShareData) => capture(data.text ?? '') : undefined
+    });
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => capture(text) } });
+    window.print = () => { window.dispatchEvent(new Event('beforeprint')); };
+  }, testInfo.project.name === 'iphone-webkit');
+  await signIn(page);
+  const marker = `share-${testInfo.project.name}-${Date.now()}`;
+  const rice = `rice ${marker}`;
+  const lemons = `lemons ${marker}`;
+  const storeName = `Market ${marker}`;
+  const storeId = crypto.randomUUID();
+  const mealId = crypto.randomUUID();
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const { id: listId, start: day, end } = initial.groceries;
+  const send = async (change: Change) => {
+    const result = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(result.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: storeId, name: storeName, aisles: ['Produce', 'Pantry'] });
+  await send({ type: 'preference-save', ingredient: rice, storeId, aisle: 'Pantry' });
+  await send({ type: 'plan-add', id: mealId, day, slot: 'Dinner', kind: 'ingredient', title: `2 cups ${rice}` });
+  const withMeal = await load();
+  const row = groceryRows(withMeal).find((entry) => entry.name === rice)!;
+  await send({
+    type: 'grocery-intent', listId, rangeRevision: withMeal.groceries.rangeRevision, rowKey: row.key,
+    intent: { action: 'check', version: 0, sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, amount: row.amount }
+  });
+  await send({ type: 'plan-edit', id: mealId, day, slot: 'Dinner', expectedVersion: 0, title: `3 cups ${rice}` });
+  await send({ type: 'manual-add', listId, id: crypto.randomUUID(), input: `2 ${lemons}`, storeId, aisle: 'Produce' });
+  for (const status of ['checked', 'skipped'] as const) {
+    const id = crypto.randomUUID();
+    await send({ type: 'manual-add', listId, id, input: `${status} ${marker}`, storeId, aisle: 'Produce' });
+    await send({ type: 'manual-state', listId, id, expectedVersion: 0, status });
+  }
+
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: 'Share list' }).click();
+  const shared = page.locator('html');
+  const expected = [storeName, 'Produce', `- 2 ${lemons}`, 'Pantry', `- 1 cup ${rice}`].join('\n');
+  await expect(shared).toHaveAttribute('data-shared-groceries', new RegExp(expected));
+  const text = await shared.getAttribute('data-shared-groceries');
+  expect(text).toContain(`${day} to ${end}`);
+  expect(text).not.toContain(`checked ${marker}`);
+  expect(text).not.toContain(`skipped ${marker}`);
+
+  await page.getByRole('button', { name: 'Print', exact: true }).click();
+  await page.emulateMedia({ media: 'print' });
+  const output = page.getByRole('region', { name: 'Printable groceries' });
+  await expect(output).toBeVisible();
+  const shop = output.locator('section').filter({ has: page.getByRole('heading', { name: storeName, exact: true }) });
+  await expect(shop.getByRole('heading', { level: 3 })).toHaveText(['Produce', 'Pantry']);
+  await expect(shop.getByRole('listitem')).toHaveText([`2 ${lemons}`, `1 cup ${rice}`]);
+  await expect(output.getByText(`${day} to ${end}`, { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Share list' })).toBeHidden();
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.emulateMedia({ media: 'screen' });
+  await expect(page.getByRole('button', { name: 'Share list' })).toBeVisible();
+});
+
 test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {
   await page.addInitScript(() => {
     const open = IDBFactory.prototype.open;
