@@ -16,6 +16,7 @@
   let showFilters = $state(false);
   let searchName = $state('');
   let selectedSavedSearch = $state('');
+  let queueFilter: HTMLButtonElement;
   let showQueueActions = $state(false);
   let clearingQueue = $state(false);
   let queueStart = $state('');
@@ -42,6 +43,11 @@
   function clearFilters() {
     filters = { ...defaultRecipeFilters, sort: filters.sort };
     selectedSavedSearch = '';
+  }
+
+  function toggleBookmark(recipe: Recipe, button: HTMLButtonElement) {
+    if (filters.queued && recipe.queued && document.activeElement === button) queueFilter.focus();
+    void dispatch({ type: 'recipe-queue', id: recipe.id, queued: !recipe.queued });
   }
 
   function openQueueActions() {
@@ -77,7 +83,7 @@
 {/if}
 <div class="library-controls">
   <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
-  <button class="secondary" class:selected={filters.queued} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
+  <button class="secondary" class:selected={filters.queued} bind:this={queueFilter} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
@@ -107,17 +113,22 @@
   <div class="recipe-grid">
     {#each visible as recipe, index (recipe.id)}
       {@const totalMinutes = totalRecipeMinutes(recipe)}
-      <button class="recipe-card" onclick={() => open(recipe)}>
-        <div class="recipe-picture" data-tone={index % 3}>
-          {#if recipe.imageUrl}<img loading="lazy" src={recipe.imageUrl} alt="" referrerpolicy="no-referrer" />{:else}<BookOpen size={42} strokeWidth={1.25} />{/if}
-          {#if recipe.queued}<span class="queued-marker" aria-label="Queued"><Bookmark size={17} fill="currentColor" /></span>{/if}
-        </div>
-        <div class="recipe-card-text"><h2>{recipe.title}</h2>
-          {#if totalMinutes !== null}<small><Clock3 size={14} /> {totalMinutes} min</small>{/if}
-          {#if recipe.rating}<small class="recipe-card-rating"><Star size={14} fill="currentColor" /> {recipe.rating} of 5 stars</small>{/if}
-          {#if recipe.labels.length}<div class="tags">{#each recipe.labels.slice(0, 3) as label (label)}<span>{label}</span>{/each}</div>{/if}
-        </div>
-      </button>
+      <div class="recipe-card-shell">
+        <button class="recipe-card" onclick={() => open(recipe)}>
+          <div class="recipe-picture" data-tone={index % 3}>
+            {#if recipe.imageUrl}<img loading="lazy" src={recipe.imageUrl} alt="" referrerpolicy="no-referrer" />{:else}<BookOpen size={42} strokeWidth={1.25} />{/if}
+          </div>
+          <div class="recipe-card-text"><h2>{recipe.title}</h2>
+            {#if totalMinutes !== null}<small><Clock3 size={14} /> {totalMinutes} min</small>{/if}
+            {#if recipe.rating}<small class="recipe-card-rating"><Star size={14} fill="currentColor" /> {recipe.rating} of 5 stars</small>{/if}
+            {#if recipe.labels.length}<div class="tags">{#each recipe.labels.slice(0, 3) as label (label)}<span>{label}</span>{/each}</div>{/if}
+          </div>
+        </button>
+        <button class="recipe-bookmark" type="button" aria-label={`Bookmark ${recipe.title}`} aria-pressed={recipe.queued}
+          title={recipe.queued ? 'Remove from Queue' : 'Add to Queue'} disabled={!canEdit} onclick={(event) => toggleBookmark(recipe, event.currentTarget)}>
+          <Bookmark size={19} fill={recipe.queued ? 'currentColor' : 'none'} />
+        </button>
+      </div>
     {/each}
   </div>
 {:else}

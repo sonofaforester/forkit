@@ -114,6 +114,53 @@ test('Google sign-in handles cancel and retry, retains intended links, and uses 
   }
 });
 
+test('recipe bookmarks survive offline reloads and sync with newly created recipes', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const title = `Crispy chickpeas ${crypto.randomUUID().slice(0, 8)}`;
+  const library = page.getByRole('button', { name: 'Recipes', exact: true });
+  const filter = page.getByRole('button', { name: 'Queue', exact: true });
+  const bookmark = page.getByRole('button', { name: `Bookmark ${title}`, exact: true });
+  const dialog = page.getByRole('dialog');
+  await library.click();
+  await expect(page.getByRole('heading', { name: 'Recipes', exact: true })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+  await dialog.getByLabel('Recipe name').fill(title);
+  await dialog.getByLabel('Directions').fill('Roast until crisp.');
+  await dialog.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(bookmark).toHaveAttribute('aria-pressed', 'false');
+  await bookmark.click();
+  await expect(bookmark).toHaveAttribute('aria-pressed', 'true');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+
+  await page.reload();
+  await library.click();
+  await filter.click();
+  await expect(bookmark).toHaveAttribute('aria-pressed', 'true');
+  await bookmark.focus();
+  await bookmark.press('Enter');
+  await expect(bookmark).toHaveCount(0);
+  await expect(filter).toBeFocused();
+  await filter.click();
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await dialog.getByRole('button', { name: 'Add to queue', exact: true }).click();
+  await expect(dialog.getByRole('button', { name: 'Remove from queue', exact: true })).toBeEnabled();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(bookmark).toHaveAttribute('aria-pressed', 'true');
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const recipe = synced.recipes.find((recipe) => recipe.title === title);
+  expect(recipe).toMatchObject({ queued: true });
+  const cleanup = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: synced.workspaceId,
+    change: { type: 'recipe-queue', id: recipe!.id, queued: false } });
+  expect(JSON.parse(cleanup.text)).toEqual({ status: 'applied' });
+});
+
 test('the planner uses the Queue offline and clears only scheduled bookmarks in a date range', async ({ page, context }, testInfo) => {
   await signIn(page, 'offline-planner@example.test');
   const date = localDay();
@@ -664,7 +711,7 @@ test('planner display options sync and show available photos and planned nutriti
   entries.push(noteId);
   await page.reload();
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
-  await page.getByRole('button', { name: new RegExp(title) }).click();
+  await page.getByRole('button', { name: new RegExp(`^${title}`) }).click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('img.detail-image')).toHaveAttribute('src', /^blob:/);
   await expect.poll(() => page.evaluate((source) => new Promise<boolean>((resolve, reject) => {
@@ -833,7 +880,7 @@ test('recipe photos scan on-device and preserve the editable recipe across two p
   const savedTitle = `${title} ${testInfo.project.name}-${Date.now()}`;
   await draft.getByLabel('Recipe name', { exact: true }).fill(savedTitle);
   await draft.getByRole('button', { name: 'Save recipe', exact: true }).click();
-  await page.getByRole('button', { name: new RegExp(savedTitle) }).click();
+  await page.getByRole('button', { name: new RegExp(`^${savedTitle}`) }).click();
   await expect(draft.getByRole('heading', { name: savedTitle, exact: true })).toBeVisible();
   await expect(draft.getByText('Stir in the cumin.', { exact: true })).toBeVisible();
 });
@@ -886,7 +933,7 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
 
   const mirror = await browser.newPage();
   const open = async (tab: Page) => {
-    const card = tab.getByRole('button', { name: new RegExp(title) });
+    const card = tab.getByRole('button', { name: new RegExp(`^${title}`) });
     await card.click();
     return tab.getByLabel('My rating');
   };
@@ -1039,7 +1086,7 @@ test('offline shopping reconciles with a concurrent plan edit and replays manual
   await page.getByLabel('Ingredients', { exact: true }).fill(`1 cup ${ingredient}`);
   await page.getByLabel('Directions', { exact: true }).fill('Cook the rice.');
   await page.getByRole('button', { name: 'Save recipe' }).click();
-  await page.getByRole('button', { name: recipe }).click();
+  await page.getByRole('button', { name: recipe, exact: true }).click();
   await page.getByLabel('Preview servings').fill('4');
   await page.getByRole('button', { name: 'Add to plan' }).click();
   await page.getByRole('button', { name: 'Save', exact: true }).click();

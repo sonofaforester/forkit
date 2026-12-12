@@ -50,6 +50,8 @@ In the desktop week view, drag an existing meal to a day and mealtime. The desti
 
 ## Recipe Queue
 
+Use the bookmark in the upper-right corner of a recipe card or the Queue action in recipe detail. A filled bookmark shows that the recipe is in the Queue. Both controls work offline for recipes on this device.
+
 In the planner’s **Add to plan** form, use **Recipe collection** to choose from the Queue. In the library’s Queue view, **Manage Queue** clears bookmarks by scheduled date range or clears the entire Queue after confirmation.
 
 ## Desktop to iPhone workflow

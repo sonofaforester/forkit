@@ -32,7 +32,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display' || change.type === 'week-start'
-    || change.type === 'planner-display'
+    || change.type === 'recipe-queue' || change.type === 'planner-display'
     || change.type === 'meal-slot-color' || change.type === 'meal-slot-color-reset' || change.type === 'prep-reminder-edit'
     || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
@@ -135,6 +135,10 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
     return pending.filter(({ change: edit }) => edit.type === 'recipe-save' && !!edit.revisionId && revisions.has(edit.revisionId))
       .map(({ operationId }) => operationId);
   }
+  if (change.type === 'recipe-queue') {
+    const creation = pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.id === change.id && edit.expectedRevision === null);
+    return creation ? [creation.operationId] : [];
+  }
   const selectedRevision = change.type === 'recipe-save' ? change.expectedRevision
     : change.type === 'plan-add' || (change.type === 'plan-edit' && change.useLatestRecipe) ? change.recipeRevisionId : undefined;
   const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
@@ -206,6 +210,9 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
     return { ...view, mealSlotColors: colors };
   }
   if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
+  if (change.type === 'recipe-queue') {
+    return { ...view, recipes: view.recipes.map((recipe) => recipe.id === change.id ? { ...recipe, queued: change.queued } : recipe) };
+  }
   if (change.type === 'prep-reminder-edit') {
     const meal = view.plan.find(({ id }) => id === change.mealId);
     const note = change.note;
