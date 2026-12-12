@@ -398,6 +398,81 @@ test('copy week previews existing meals beyond the loaded calendar', async ({ pa
   expect(loadedSource.plan).toEqual(expect.arrayContaining([expect.objectContaining(original)]));
 });
 
+test('cook mode restores recipe progress and timer deadlines and releases a late wake lock', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const wake = { requested: 0, released: 0, resolve: () => {} };
+    Object.defineProperty(window, 'cookWakeFixture', { value: wake });
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request: () => {
+      wake.requested++;
+      return new Promise((resolve) => { wake.resolve = () => resolve({ released: false, release: async () => { wake.released++; } }); });
+    } } });
+  });
+  const wakeState = () => page.evaluate(() => {
+    const { requested, released } = (window as Window & { cookWakeFixture?: { requested: number; released: number } }).cookWakeFixture!;
+    return { requested, released };
+  });
+  await signIn(page, 'planner@example.test');
+  const clock = Date.now();
+  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const marker = `${testInfo.project.name}-${clock}`;
+  const day = localDay(new Date(clock), zone);
+  const first = `Cook bean soup ${marker}`;
+  const second = `Cook lemon toast ${marker}`;
+  const command = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text).status).toBe('applied');
+  };
+  for (const title of [first, second]) {
+    const id = crypto.randomUUID();
+    await command({ type: 'recipe-save', id, expectedRevision: null, labels: [], personalNotes: '', content: {
+      title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '', prepMinutes: null, cookMinutes: null, prepNotes: '',
+      ingredients: [{ id: crypto.randomUUID(), section: '', name: 'white beans', original: '1 cup white beans', amount: { numerator: 1, denominator: 1 }, unit: 'cup' }],
+      steps: ['Rinse the beans.', 'Warm the beans.']
+    } });
+    await command({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'recipe', recipeId: id, servings: { numerator: 4, denominator: 1 } });
+  }
+  await page.clock.setFixedTime(clock);
+  await page.reload();
+  const dialog = page.getByRole('dialog');
+  const startCooking = async () => {
+    await page.getByRole('button', { name: new RegExp(first) }).click();
+    await dialog.getByRole('button', { name: 'Start cooking', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: first, exact: true })).toBeVisible();
+  };
+  await startCooking();
+  const ingredient = dialog.getByRole('checkbox', { name: '2 cup white beans', exact: true });
+  const stepComplete = dialog.getByRole('checkbox', { name: 'Step complete', exact: true });
+  await ingredient.check();
+  await dialog.getByRole('button', { name: 'Next', exact: true }).click();
+  await stepComplete.check();
+  await dialog.getByRole('combobox').selectOption({ label: second });
+  await expect(ingredient).not.toBeChecked();
+  await dialog.getByRole('combobox').selectOption({ label: first });
+  await expect(ingredient).toBeChecked();
+  await expect(stepComplete).toBeChecked();
+  await expect(dialog.getByText('Step 2 of 2')).toBeVisible();
+  await dialog.getByLabel('Timer name').fill('Warm soup');
+  await dialog.getByLabel('Minutes', { exact: true }).fill('2');
+  await dialog.getByRole('button', { name: 'Start timer', exact: true }).click();
+  const timer = dialog.locator('.timer').filter({ hasText: 'Warm soup' });
+  await expect(timer.getByRole('timer')).toHaveText('2:00');
+
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  expect(await wakeState()).toEqual({ requested: 1, released: 0 });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.evaluate(() => (window as Window & { cookWakeFixture?: { resolve: () => void } }).cookWakeFixture!.resolve());
+  await expect.poll(wakeState).toEqual({ requested: 1, released: 1 });
+
+  await page.clock.setFixedTime(clock + 75_000);
+  await page.reload();
+  await startCooking();
+  await expect(ingredient).toBeChecked();
+  await expect(stepComplete).toBeChecked();
+  await expect(timer.getByRole('timer')).toHaveText('0:45');
+  await page.clock.setFixedTime(clock + 120_000);
+  await expect(timer.getByRole('status')).toHaveText('Done');
+});
+
 test('freezer reservations are bounded and calendar links are revocable', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Freezer soup ${testInfo.project.name}-${Date.now()}`;

@@ -17,18 +17,26 @@
   let overview = $state(false);
   let ready = $state(false);
   let lock: WakeLockSentinel | null = null;
+  let mounted = false;
+  let wakePending = false;
   const opened = $derived(recipes.find((entry) => entry.key === (selected || activeKey)) ?? recipes[0]);
   const progressState = $derived((opened && progress[opened.key]) ?? { step: 0, ingredients: [], steps: [] });
 
   function update(change: Partial<Progress>) { if (opened) progress[opened.key] = { ...progressState, ...change }; }
 
   async function wake() {
-    if ('wakeLock' in navigator && document.visibilityState === 'visible' && (!lock || lock.released)) {
-      try { lock = await navigator.wakeLock.request('screen'); } catch { /* Screen can still be used normally. */ }
-    }
+    if (!mounted || wakePending || !('wakeLock' in navigator) || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
+    wakePending = true;
+    try {
+      const acquired = await navigator.wakeLock.request('screen');
+      if (mounted && document.visibilityState === 'visible') lock = acquired;
+      else await acquired.release();
+    } catch { /* Screen can still be used normally. */ }
+    finally { wakePending = false; }
   }
 
   onMount(() => {
+    mounted = true;
     try {
       const stored = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
       if (stored) { progress = stored.progress ?? {}; timers = stored.timers ?? []; }
@@ -39,7 +47,12 @@
     const interval = setInterval(tick, 500);
     document.addEventListener('visibilitychange', visible);
     void wake();
-    return () => { clearInterval(interval); document.removeEventListener('visibilitychange', visible); void lock?.release(); };
+    return () => {
+      mounted = false;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', visible);
+      void lock?.release().catch(() => {});
+    };
   });
 
   $effect(() => {
