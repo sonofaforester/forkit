@@ -96,7 +96,9 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   const startImport = async (url = source) => {
     await page.getByRole('button', { name: 'Paste link' }).click();
-    await page.getByLabel('Recipe link').fill(url);
+    const link = page.getByLabel('Recipe link');
+    await expect(link).toHaveValue('');
+    await link.fill(url);
     await page.getByRole('button', { name: 'Import link' }).click();
   };
   await startImport();

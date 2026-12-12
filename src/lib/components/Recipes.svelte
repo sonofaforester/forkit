@@ -42,7 +42,7 @@
   <button class="secondary" class:selected={filters.queued} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
-  <button class="secondary" disabled={!online} onclick={paste}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
+  <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
 </div>
 {#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
