@@ -2,7 +2,7 @@ import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, normalizeIngredient, projectGroceries, unchecked, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
+import { editManualItem, listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
 import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
@@ -268,12 +268,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       if (!await validDestination(db, ws, change.storeId, change.aisle)) return review('That store or aisle is unavailable.');
       const { rows: [found] } = await db.query<{ item: ManualItem }>('select item from fork_it.grocery_manual_items where workspace_id=$1 and id=$2 and removed_at is null', [ws, change.id]);
       if (!found || found.item.version !== change.expectedVersion) return changed;
-      const previous = found.item;
-      const moved = { ...previous, storeId: change.storeId, aisle: change.aisle };
-      const edited = change.input === undefined ? moved : manualItem(change.id, change.input, change.storeId, change.aisle);
-      const sameItem = previous.name === edited.name && previous.unit === edited.unit
-        && previous.amount?.numerator === edited.amount?.numerator && previous.amount?.denominator === edited.amount?.denominator;
-      const item = { ...edited, status: sameItem ? previous.status : edited.status, version: previous.version + 1 };
+      const item = editManualItem(found.item, change.storeId, change.aisle, change.input);
       await db.query('update fork_it.grocery_manual_items set item=$3 where workspace_id=$1 and id=$2', [ws, change.id, item]);
       return applied;
     }

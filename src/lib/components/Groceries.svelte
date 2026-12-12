@@ -29,7 +29,7 @@
   let deliveryUrl = $state('');
   let deliveryStore = $state<string | undefined>(undefined);
   let deliveryBusy = $state(false);
-  let lastRemoved: ManualItem | undefined = $state(undefined);
+  let undoRemovalButton: HTMLButtonElement | undefined = $state();
   let editItem: ManualItem | undefined = $state(undefined);
   let moveRow: GroceryRow | undefined = $state(undefined);
   let editText = $state('');
@@ -134,8 +134,26 @@
       intent: { action, version: state.version, sourceSignature: row.sourceSignature, demandSignature: row.demandSignature, amount: row.amount } });
   }
 
-  async function manualAction(row: ManualItem, status: 'needed' | 'checked' | 'skipped' | 'removed') {
-    if (await dispatch({ type: 'manual-state', listId: list.id, id: row.id, expectedVersion: row.version, status }) && status === 'removed') lastRemoved = row;
+  function manualAction(row: ManualItem, status: 'needed' | 'checked' | 'skipped' | 'removed') {
+    return dispatch({ type: 'manual-state', listId: list.id, id: row.id, expectedVersion: row.version, status });
+  }
+
+  async function removeManual(row: ManualItem, trigger: HTMLButtonElement) {
+    const focused = document.activeElement === trigger;
+    if (!await manualAction(row, 'removed') || !focused) return;
+    await tick();
+    if (document.activeElement === document.body) undoRemovalButton?.focus();
+  }
+
+  async function undoRemoval() {
+    const removed = list.lastRemovedManual;
+    const trigger = undoRemovalButton;
+    const focused = document.activeElement === trigger;
+    if (!removed || !await dispatch({ type: 'manual-restore', listId: list.id, id: removed.id, expectedVersion: removed.version }) || !focused) return;
+    await tick();
+    if (document.activeElement !== document.body && document.activeElement !== trigger) return;
+    const restored = document.getElementById(`manual-check-${removed.id}`);
+    (restored ?? purchasedControl)?.focus();
   }
 
   function manualInput(row: ManualItem) {
@@ -154,6 +172,7 @@
     event.preventDefault();
     if (!editItem) return;
     const input = editText.trim();
+    if (!input) return;
     if (await dispatch({ type: 'manual-edit', listId: list.id, id: editItem.id, expectedVersion: editItem.version,
       input: input === manualInput(editItem) ? undefined : input, storeId: editStore, aisle: editAisle })) editItem = undefined;
   }
@@ -261,9 +280,11 @@
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
-{#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
+{#if list.lastRemovedManual}
+  <div class="notice app-message"><span>Removed {list.lastRemovedManual.name}.</span><button class="secondary small" bind:this={undoRemovalButton} disabled={!canShop || busy} onclick={undoRemoval}>Undo removal</button></div>
+{/if}
 {#if editItem}<form class="recipe-filters stack" onsubmit={saveManual}>
-  <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!online || busy}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
+  <label>Edit grocery item<input bind:value={editText} maxlength="250" required /></label><div class="form-grid"><label>Store<select bind:value={editStore} onchange={() => editAisle = ''}>{#each stores as store (store.id)}<option value={store.id}>{store.name}</option>{/each}</select></label><label>Aisle<select bind:value={editAisle}><option value="">Unassigned</option>{#each stores.find((store) => store.id === editStore)?.aisles ?? [] as aisle}<option>{aisle}</option>{/each}</select></label></div><div class="controls"><button class="primary" disabled={!canShop || busy || !editText.trim()}>Save item</button><button type="button" class="quiet" onclick={() => editItem = undefined}>Cancel</button></div>
 </form>{/if}
 {#if moveRow}
   <form class="recipe-filters stack" onsubmit={(event) => { event.preventDefault(); void savePlacement({ storeId: editStore, aisle: editAisle }); }}>
@@ -309,8 +330,8 @@
           {:else}
             {@const { row } = item}
             <div class="grocery-row" class:done={row.status !== 'needed'}>
-              <button class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => manualAction(row, row.status === 'checked' ? 'needed' : 'checked'))}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
-              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span><div class="controls manual-tools"><button class="quiet" disabled={!online || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!online || !canShop || busy} onclick={() => manualAction(row, 'removed')}>Remove</button></div>
+              <button id={`manual-check-${row.id}`} class="grocery-check" aria-label={`${row.status === 'checked' ? 'Uncheck' : 'Check off'} ${row.name}`} aria-pressed={row.status === 'checked'} disabled={!canShop || busy} onclick={(event) => togglePurchase(event.currentTarget, () => manualAction(row, row.status === 'checked' ? 'needed' : 'checked'))}>{#if row.status === 'checked'}<Check size={17} />{/if}</button>
+              <div class="grocery-detail"><strong>{row.name}</strong><small>{row.status === 'skipped' ? 'Skipped' : 'Added item'}</small></div><span class="grocery-amount">{displayGroceryAmount(row.amount, row.unit, metric)}</span><div class="controls manual-tools"><button class="quiet" disabled={!canShop || busy} onclick={() => edit(row)}>Edit</button><button class="quiet" disabled={!canShop || busy} onclick={() => manualAction(row, row.status === 'skipped' ? 'needed' : 'skipped')}>{row.status === 'skipped' ? 'Restore' : 'Skip'}</button><button class="quiet" disabled={!canShop || busy} onclick={(event) => removeManual(row, event.currentTarget)}>Remove</button></div>
             </div>
           {/if}
         {/each}

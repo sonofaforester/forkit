@@ -24,7 +24,7 @@ Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Deskto
 
 1. Add a recipe and preview a different yield. Plan it for a chosen day and confirm servings, then add a leftover to a subsequent day.
 2. On desktop, open Groceries and select the date range. Expand an ingredient to review why it is there, add staples, and set store or aisle placement.
-3. On the installed iPhone, open the active list while online. During an offline session, show the cached range and last sync time. Offer check-off, uncheck, and manual add. Display pending changes after a relaunch.
+3. On the installed iPhone, open the active list while online. During an offline session, show the cached range and last sync time. Offer check-off, uncheck, and manual add or edit. Use **Undo removal** to restore the latest removed manual item, including after an offline relaunch. Display pending changes after a relaunch.
 4. On reconnect, replay pending changes and load the current list. Show the changed row and a short reason if an edit needs review. Keep independent manual additions visible. For a missing offline snapshot, show a reconnect prompt and retain any queued edits belonging to that account.
 
 ## Interaction and accessibility

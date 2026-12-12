@@ -113,6 +113,9 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     left join fork_it.recipe_user_details u on (u.workspace_id, u.recipe_id, u.user_id) = (r.workspace_id, r.id, $2::uuid)
     where r.workspace_id = $1 and r.archived_at is null and (r.private_to is null or r.private_to=$2) order by lower(v.content->>'title'), r.id`, [workspace.id, user]);
   const groceryDetails = await loadGroceryDetails(db, workspace.id, list);
+  const { rows: [lastRemoval] } = await db.query<{ item: ManualItem }>(`select item from fork_it.grocery_manual_items
+    where workspace_id=$1 and removed_at is not null order by removed_at desc, id desc limit 1`, [workspace.id]);
+  groceryDetails.groceries.lastRemovedManual = lastRemoval?.item;
   const { rows: staples } = await db.query<Staple>(`select id, name, coalesce(store_id::text, '') as "storeId", aisle from fork_it.staples where workspace_id = $1 order by name`, [workspace.id]);
   const { rows: menus } = await db.query<Menu>(`select m.id,m.name,count(e.id)::int as entries
     from fork_it.menus m left join fork_it.menu_entries e on (e.workspace_id,e.menu_id)=(m.workspace_id,m.id)

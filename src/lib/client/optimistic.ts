@@ -1,13 +1,18 @@
 import type { Change, Command } from '$lib/domain/commands';
 import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { groceryRows, manualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+import { editManualItem, groceryRows, manualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
 type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
 type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
+type ManualChange = Extract<Change, { type: 'manual-add' | 'manual-edit' | 'manual-state' | 'manual-restore' }>;
 
 function isPlanChange(change: Change): change is PlanChange {
   return change.type === 'plan-add' || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
+}
+
+function isManualChange(change: Change): change is ManualChange {
+  return change.type === 'manual-add' || change.type === 'manual-edit' || change.type === 'manual-state' || change.type === 'manual-restore';
 }
 
 export function canPlanOffline(entry: PlanEntry): boolean {
@@ -21,7 +26,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
-    || change.type === 'manual-add' || change.type === 'manual-state' || change.type === 'grocery-intent';
+    || isManualChange(change) || change.type === 'grocery-intent';
 }
 
 function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceView {
@@ -89,6 +94,10 @@ function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceVie
 
 export function pendingDependencies(view: WorkspaceView, pending: Command[], change: Change): string[] {
   if (!pending.length) return [];
+  if (isManualChange(change)) {
+    const previous = pending.findLast(({ change: edit }) => isManualChange(edit) && edit.listId === change.listId && edit.id === change.id);
+    return previous ? [previous.operationId] : [];
+  }
   const selectedRevision = change.type === 'recipe-save' ? change.expectedRevision
     : change.type === 'plan-add' || (change.type === 'plan-edit' && change.useLatestRecipe) ? change.recipeRevisionId : undefined;
   const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
@@ -120,23 +129,36 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
   return dependencies;
 }
 
+function applyManualOffline(view: WorkspaceView, change: ManualChange): WorkspaceView {
+  const groceries = view.groceries;
+  if (change.listId !== groceries.id) return view;
+  const found = groceries.manual.find((item) => item.id === change.id);
+  if (change.type === 'manual-add') {
+    if (found || groceries.lastRemovedManual?.id === change.id) return view;
+    return { ...view, groceries: { ...groceries, manual: [...groceries.manual, manualItem(change.id, change.input, change.storeId, change.aisle)] } };
+  }
+  if (change.type === 'manual-restore') {
+    const removed = groceries.lastRemovedManual;
+    if (found || removed?.id !== change.id || removed.version !== change.expectedVersion) return view;
+    return { ...view, groceries: { ...groceries, lastRemovedManual: undefined, manual: [...groceries.manual, { ...removed, version: removed.version + 1 }] } };
+  }
+  if (!found || found.version !== change.expectedVersion) return view;
+  const status = change.type === 'manual-state' ? change.status : found.status;
+  if (status === 'removed') {
+    const lastRemovedManual = { ...found, version: found.version + 1 };
+    return { ...view, groceries: { ...groceries, lastRemovedManual, manual: groceries.manual.filter((item) => item.id !== change.id) } };
+  }
+  const next = change.type === 'manual-edit' ? editManualItem(found, change.storeId, change.aisle, change.input)
+    : { ...found, status, version: found.version + 1 };
+  return { ...view, groceries: { ...groceries, manual: groceries.manual.map((item) => item.id === next.id ? next : item) } };
+}
+
 export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView {
   if (change.type === 'unit-display') return { ...view, metricUnits: change.metric };
   if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
   if (isPlanChange(change)) return applyPlanOffline(view, change);
+  if (isManualChange(change)) return applyManualOffline(view, change);
   const groceries = view.groceries;
-  if (change.type === 'manual-add' && change.listId === groceries.id && !groceries.manual.some((item) => item.id === change.id)) {
-    return { ...view, groceries: { ...groceries, manual: [...groceries.manual, manualItem(change.id, change.input, change.storeId, change.aisle)] } };
-  }
-  if (change.type === 'manual-state' && change.listId === groceries.id) {
-    const found = groceries.manual.find((item) => item.id === change.id);
-    if (!found || found.version !== change.expectedVersion) return view;
-    const status = change.status;
-    const manual = status === 'removed'
-      ? groceries.manual.filter((item) => item.id !== change.id)
-      : groceries.manual.map((item) => item.id === change.id ? { ...item, status, version: item.version + 1 } : item);
-    return { ...view, groceries: { ...groceries, manual } };
-  }
   if (change.type === 'grocery-intent' && change.listId === groceries.id && change.rangeRevision === groceries.rangeRevision) {
     const row = groceryRows(view).find((item) => item.key === change.rowKey);
     const result = applyGroceryIntent(row, groceries.generatedState[change.rowKey] ?? unchecked, change.intent);

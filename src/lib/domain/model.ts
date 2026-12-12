@@ -76,6 +76,7 @@ export type GroceryList = {
   rangeRevision: number;
   generatedState: Record<string, GroceryState>;
   manual: ManualItem[];
+  lastRemovedManual?: ManualItem;
 };
 
 export type WorkspaceView = {
@@ -132,4 +133,11 @@ export function groceryRows(view: Omit<GroceryView, 'stores'>): GroceryRow[] {
 export function manualItem(id: string, input: string, storeId = '', aisle = ''): ManualItem {
   const ingredient = parseIngredient(input, '', id);
   return { id, name: ingredient.name, amount: ingredient.amount, unit: ingredient.unit, storeId, aisle, status: 'needed', version: 0 };
+}
+
+export function editManualItem(previous: ManualItem, storeId: string, aisle: string, input?: string): ManualItem {
+  const edited = input === undefined ? { ...previous, storeId, aisle } : manualItem(previous.id, input, storeId, aisle);
+  const sameItem = previous.name === edited.name && previous.unit === edited.unit
+    && previous.amount?.numerator === edited.amount?.numerator && previous.amount?.denominator === edited.amount?.denominator;
+  return { ...edited, status: sameItem ? previous.status : edited.status, version: previous.version + 1 };
 }

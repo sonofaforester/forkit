@@ -1079,6 +1079,96 @@ test('purchased views work offline and show new demand after reconnecting', asyn
   } finally { await desktop.close(); }
 });
 
+test('manual edits and removal undo work offline without overwriting a newer edit', async ({ page, context, browser }) => {
+  const email = 'offline-planner@example.test';
+  await signIn(page, email);
+  const load = async (tab = page): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, '/api/workspace')).text);
+  const initial = await load();
+  const listId = initial.groceries.id;
+  const first = crypto.randomUUID();
+  const second = crypto.randomUUID();
+  const itemId = crypto.randomUUID();
+  const conflictId = crypto.randomUUID();
+  const marker = itemId.slice(0, 8);
+  const lemon = `lemon zest ${marker}`;
+  const zest = `orange zest ${marker}`;
+  const pears = `pears ${marker}`;
+  const send = async (change: Change, tab = page) => {
+    const response = await requestOn(tab, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: first, name: `Corner shop ${marker}`, aisles: ['Produce'] });
+  await send({ type: 'store-save', id: second, name: `Market ${marker}`, aisles: ['Pantry'] });
+  await send({ type: 'manual-add', listId, id: itemId, input: `1/32 kg ${lemon}`, storeId: first, aisle: 'Produce' });
+  await send({ type: 'manual-state', listId, id: itemId, expectedVersion: 0, status: 'checked' });
+  await send({ type: 'manual-add', listId, id: conflictId, input: `2 ${pears}`, storeId: first, aisle: 'Produce' });
+  const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const row = (name: string) => page.locator('.grocery-row').filter({ hasText: name });
+  const edit = (name: string) => row(name).getByRole('button', { name: 'Edit', exact: true }).click();
+  const remove = (name: string) => row(name).getByRole('button', { name: 'Remove', exact: true });
+  const undo = page.getByRole('button', { name: 'Undo removal', exact: true });
+  const input = page.getByLabel('Edit grocery item');
+  const save = () => page.getByRole('button', { name: 'Save item', exact: true }).click();
+  await page.reload();
+  await openGroceries();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const desktop = await browser.newPage();
+  try {
+    await signIn(desktop, email);
+    await context.setOffline(true);
+    await edit(lemon);
+    await expect(input).toHaveValue(`1/32 kg ${lemon}`);
+    await page.getByRole('combobox', { name: 'Store', exact: true }).selectOption(second);
+    await page.getByRole('combobox', { name: 'Aisle', exact: true }).selectOption('Pantry');
+    await save();
+    const market = page.locator('.store-list').filter({ has: page.getByRole('heading', { name: `Market ${marker}`, exact: true }) });
+    await expect(market.getByRole('button', { name: `Uncheck ${lemon}`, exact: true })).toBeVisible();
+    await edit(lemon);
+    await input.fill(`1/16 kg ${zest}`);
+    await save();
+    await expect(row(zest).getByRole('button', { name: `Check off ${zest}`, exact: true })).toBeVisible();
+    await remove(zest).focus();
+    await page.keyboard.press('Space');
+    await expect(row(zest)).toHaveCount(0);
+    await expect(undo).toBeFocused();
+
+    await page.reload();
+    await openGroceries();
+    await expect(page.getByText(`Removed ${zest}.`, { exact: true })).toBeVisible();
+    await undo.focus();
+    await page.keyboard.press('Space');
+    const checked = row(zest).getByRole('button', { name: `Check off ${zest}`, exact: true });
+    await expect(checked).toBeFocused();
+    await checked.click();
+    await edit(pears);
+    await input.fill(`4 ${pears}`);
+    await save();
+    await remove(pears).click();
+    await expect(page.getByText('7 pending', { exact: true })).toBeVisible();
+
+    await send({ type: 'manual-edit', listId, id: conflictId, expectedVersion: 0, input: `3 ${pears}`, storeId: first, aisle: 'Produce' }, desktop);
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    await expect(page.getByText('An earlier offline edit could not sync. Review the current plan and grocery list.')).toBeVisible();
+    const manual = (await load(desktop)).groceries.manual;
+    expect(manual.filter(({ id }) => id === itemId)).toEqual([expect.objectContaining({ name: zest, amount: { numerator: 1, denominator: 16 },
+      unit: 'kg', version: 6, status: 'checked', storeId: second, aisle: 'Pantry' })]);
+    expect(manual.find(({ id }) => id === conflictId)).toMatchObject({ name: pears, amount: { numerator: 3, denominator: 1 }, version: 1 });
+
+    await remove(zest).click();
+    await expect(page.getByText(`Removed ${zest}.`, { exact: true })).toBeVisible();
+    await expect(undo).toBeEnabled();
+    await context.setOffline(true);
+    await page.reload();
+    await openGroceries();
+    await undo.click();
+    await expect(row(zest).getByRole('button', { name: `Uncheck ${zest}`, exact: true })).toBeVisible();
+    await context.setOffline(false);
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+    expect((await load(desktop)).groceries.manual.find(({ id }) => id === itemId)).toMatchObject({ version: 8, status: 'checked' });
+  } finally { await desktop.close(); }
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
