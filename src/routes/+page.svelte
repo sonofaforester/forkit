@@ -7,6 +7,7 @@
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
   import Groceries from '$lib/components/Groceries.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
+  import CopyWeek from '$lib/components/CopyWeek.svelte';
   import CookMode from '$lib/components/CookMode.svelte';
   import FoodLog from '$lib/components/FoodLog.svelte';
   import Household from '$lib/components/Household.svelte';
@@ -446,7 +447,7 @@
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if clippedUrl}<div class="notice app-message"><span>A recipe link is ready.</span><button class="primary" disabled={!isOnline} onclick={() => { startPaste(clippedUrl); clippedUrl = ''; }}>Review link</button><button class="icon-button" aria-label="Dismiss recipe link" onclick={() => clippedUrl = ''}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
-      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => { targetStart = addDays(weekStart(focus), 7); dialog = 'copy'; }} />
+      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} online={isOnline} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => dialog = 'pantry'} />{/if}
     </main>
@@ -544,8 +545,7 @@
       {:else if dialog === 'range'}
         <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'list-range', start: targetStart, end: targetEnd })) close(); }}><div class="form-grid"><label>From<input type="date" bind:value={targetStart} required /></label><label>To<input type="date" bind:value={targetEnd} min={targetStart} required /></label></div><button class="primary" disabled={busy}>Update dates</button></form>
       {:else if dialog === 'copy'}
-        {@const destinationCount = targetStart ? view.plan.filter((entry) => entry.day >= targetStart && entry.day <= addDays(targetStart, 6)).length : 0}
-        <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'plan-copy-week', sourceStart: weekStart(focus), targetStart })) { jump(targetStart); close(); } }}><label>Destination start date<input type="date" bind:value={targetStart} required /></label><p>Recipes, ingredients, leftovers, and notes are copied. Freezer reservations and thaw reminders stay with their original meals.</p>{#if destinationCount}<p class="notice">The destination has {destinationCount} {destinationCount === 1 ? 'entry' : 'entries'}. Copies will be added alongside them.</p>{/if}<button class="primary" disabled={busy || !isOnline}>Copy week</button></form>
+        <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus)} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
       {:else if dialog === 'pantry'}
         <h3>Staples</h3><form class="quick-add" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'staple-add', id: crypto.randomUUID(), name: stapleText, storeId: '', aisle: '' })) stapleText = ''; }}><label class="sr-only" for="new-staple">New staple</label><input id="new-staple" bind:value={stapleText} required maxlength="250" placeholder="Save a frequent purchase" /><button class="primary" disabled={busy}>Save staple</button></form>
         {#each view.staples as staple (staple.id)}<div class="controls"><strong>{staple.name}</strong><button class="secondary small" onclick={() => dispatch({ type: 'manual-add', listId: view.groceries.id, id: crypto.randomUUID(), input: staple.name, storeId: staple.storeId, aisle: staple.aisle })}>Add to list</button><button class="quiet" onclick={() => dispatch({ type: 'staple-remove', id: staple.id })}>Remove</button></div>{/each}

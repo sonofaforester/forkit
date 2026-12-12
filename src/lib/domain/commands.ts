@@ -6,6 +6,7 @@ const text = z.string().trim().max(8_000);
 const name = z.string().trim().min(1).max(250);
 const day = z.iso.date();
 const version = z.number().int().nonnegative().max(2_147_483_646);
+const previewFingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 const amount = z.object({ numerator: z.number().int().min(1).max(100_000_000), denominator: z.number().int().min(1).max(1_000_000) });
 const densitySafeAmount = z.object({ numerator: z.number().int().positive(), denominator: z.number().int().positive() });
 const slot = z.string().trim().min(1).max(40);
@@ -40,11 +41,11 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
     z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
-    z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day }),
+    z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
     z.object({ type: z.literal('plan-bulk'), sourceStart: day, targetStart: day, action: z.enum(['move', 'swap']) }),
     z.object({ type: z.literal('menu-save'), id, name, start: day }),
-    z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+    z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint }),
     z.object({ type: z.literal('menu-remove'), id }),
     z.object({ type: z.literal('freezer-prep'), id, recipeId: id, day, slot, portions: z.number().int().min(1).max(1000), addPrepMeal: z.boolean() }),
     z.object({ type: z.literal('freezer-plan'), id, batchId: id, day, slot, portions: z.number().int().min(1).max(1000) }),

@@ -148,16 +148,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       await db.query('delete from fork_it.plan_entries where workspace_id=$1 and id=$2', [ws, change.id]);
       return applied;
     }
-    case 'plan-copy-week': {
-      if (change.sourceStart === change.targetStart) return review('Choose a different week.');
-      await db.query(`insert into fork_it.plan_entries(workspace_id, id, local_day, slot, kind, title, recipe_id, revision_id, servings, ingredient)
-        select workspace_id, gen_random_uuid(), $3::date + (local_day - $2::date), slot, kind, title, recipe_id, revision_id, servings, ingredient
-        from fork_it.plan_entries p where workspace_id = $1 and local_day between $2::date and ($2::date + 6) and kind <> 'frozen'
-          and not exists (select 1 from fork_it.freezer_reservations r where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id))
-        order by p.display_order`, [ws, change.sourceStart, change.targetStart]);
-      return applied;
-    }
-    case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
+    case 'plan-copy-week': case 'plan-complete': case 'plan-bulk': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-plan': case 'freezer-adjust':
       return applyPlanTool(db, ws, change);
     case 'food-log-add': {
       const result = await db.query(`insert into fork_it.food_log(workspace_id,user_id,id,local_day,meal_slot,label,nutrients) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [ws, actor, change.id, change.day, change.slot, change.label, change.nutrients]);

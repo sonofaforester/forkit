@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { addDays } from '../../src/lib/domain/dates';
+import { addDays, localDay, weekStart } from '../../src/lib/domain/dates';
 import type { Change } from '../../src/lib/domain/commands';
 import { groceryRows, type RecipeContent, type WorkspaceView } from '../../src/lib/domain/model';
 
@@ -365,6 +365,37 @@ test('menus and copied weeks preserve the order of independent planner entries',
   for (const day of [source, target, moved]) expect(entries.filter((entry) => entry.day === day).map((entry) => entry.title)).toEqual(titles);
   expect(entries.some((entry) => entry.day === copied)).toBe(false);
   expect(new Set(entries.map((entry) => entry.id)).size).toBe(9);
+});
+
+test('copy week previews existing meals beyond the loaded calendar', async ({ page }, testInfo) => {
+  await signIn(page, 'planner@example.test');
+  const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const source = weekStart(localDay(new Date(), zone));
+  const target = addDays(source, 70);
+  const marker = `Copy preview ${testInfo.project.name}-${Date.now()}`;
+  const original = { id: crypto.randomUUID(), title: `Original ${marker}`, day: source };
+  const existing = { id: crypto.randomUUID(), title: `Existing ${marker}`, day: target };
+  for (const entry of [original, existing]) {
+    const response = await requestOn(page, '/api/workspace', 'POST', {
+      operationId: crypto.randomUUID(), change: { ...entry, type: 'plan-add', kind: 'note', slot: 'Dinner' }
+    });
+    expect(JSON.parse(response.text).status).toBe('applied');
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'Copy week', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Destination start date').fill(target);
+  await dialog.getByRole('button', { name: 'Preview copy', exact: true }).click();
+  const preview = dialog.getByRole('region', { name: 'Copy week preview' });
+  await expect(preview).toContainText(existing.title);
+  await preview.getByRole('button', { name: 'Copy week', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const loadedDestination: WorkspaceView = JSON.parse((await requestOn(page, `/api/workspace?day=${target}`)).text);
+  expect(loadedDestination.plan).toEqual(expect.arrayContaining([expect.objectContaining(existing), expect.objectContaining({ day: target, title: original.title })]));
+  expect(loadedDestination.plan.find((entry) => entry.day === target && entry.title === original.title)?.id).not.toBe(original.id);
+  const loadedSource: WorkspaceView = JSON.parse((await requestOn(page, `/api/workspace?day=${source}`)).text);
+  expect(loadedSource.plan).toEqual(expect.arrayContaining([expect.objectContaining(original)]));
 });
 
 test('freezer reservations are bounded and calendar links are revocable', async ({ page }, testInfo) => {
