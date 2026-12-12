@@ -47,3 +47,14 @@ On December 12, 2026, I retried the eight failed URLs through **Paste link** on 
 | The Pioneer Woman | HTTP 406 |
 
 Build `5f7a2c5` broadened the accepted response formats while keeping the parser limited to HTML and XHTML. The Pioneer Woman returned HTTP 406 again in a signed-in live retest. The form preserved the link and offered the desktop clipper and pasted-text fallback. The direct URL release check still requires successful saves and reopens in a dedicated test workspace. [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48972447065)
+
+## Preview field audit
+
+On December 12, 2026, all 12 previously successful links opened a draft on build `5f7a2c5`. Every draft retained the pasted link and included a photo address. I checked draft fields, canceled each preview, and recorded observations using the publisher links in the table above.
+
+- For Love and Lemons, Delish, Food.com, Natasha’s Kitchen, Spend With Pennies, Tasting Table, Bon Appétit, and Good Housekeeping, the draft titles and ordered ingredient and direction lines matched each publisher’s structured recipe metadata after whitespace normalization. Some rendered card strings differ from their structured counterparts. Tasting Table’s structured title includes a site suffix, and Taste of Home’s visible recipe card title and step grouping differ from the draft.
+- The visible cards for Sally’s Baking Addiction, Tastes Better From Scratch, Sugar Spun Run, and Taste of Home supplied a second check for titles, counts, or timing. Full line comparison for those four is pending.
+- Bon Appétit publishes an exact yield with a verbal prefix and a cook duration as plain text. Taste of Home expresses its exact yield in dozens. Tasting Table supplies both a numeric yield and an alternative serving-size description. Food.com supplies a yield range.
+- The importer currently stores prep and cook durations. Publisher total time can include chilling or resting and needs a separate field to support a true maximum-total-time filter.
+
+In build `bcf0959`, the live previews showed 16 portions and a 20-minute cook time for Bon Appétit, and 36 portions for Taste of Home. Tasting Table and Sally’s Baking Addiction kept their descriptive alternate-size yields alongside their numeric counts. Food.com kept its yield range and left the numeric count blank. [Deployment](https://github.com/sonofaforester/forkit/actions/runs/48973157444)
