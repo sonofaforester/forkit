@@ -13,6 +13,7 @@ const slot = z.string().trim().min(1).max(40);
 const store = z.union([id, z.literal('')]);
 const aisleNames = z.array(z.string().trim().min(1).max(100)).max(40);
 const stapleFields = { name, storeId: store, aisle: z.string().max(100) };
+const stapleSelection = z.object({ id, ...stapleFields });
 const groceryDestination = z.object({ storeId: store, aisle: z.string().max(100) });
 const groceryRowKey = z.string().min(1).max(1_000);
 const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
@@ -76,6 +77,10 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('staple-add'), id, ...stapleFields }),
     z.object({ type: z.literal('staple-edit'), id, ...stapleFields, previous: z.object(stapleFields) }),
     z.object({ type: z.literal('staple-remove'), id }),
+    z.object({ type: z.literal('staple-copy'), listId: id, items: z.array(stapleSelection.extend({ copyId: id })).min(1), destination: groceryDestination.nullable() }),
+    z.object({ type: z.literal('staple-bulk'), items: z.array(stapleSelection).min(1), action: z.discriminatedUnion('type', [
+      z.object({ type: z.literal('move'), destination: groceryDestination }), z.object({ type: z.literal('remove') })
+    ]) }),
     z.object({ type: z.literal('store-save'), id, name, aisles: aisleNames, previous: z.object({ name, aisles: aisleNames }).optional() }),
     z.object({ type: z.literal('preference-save'), ingredient: name, storeId: id, aisle: z.string().max(100) })
   ])

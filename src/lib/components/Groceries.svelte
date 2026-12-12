@@ -305,7 +305,7 @@
 {/snippet}
 
 <div class="grocery-screen">
-<header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" disabled={!online} onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
+<header class="page-heading"><div><h1>Groceries</h1><p>{count ? `${count} ${count === 1 ? 'item' : 'items'} to pick up` : 'Your shopping list, built from the plan.'}</p></div><button class="secondary" onclick={manage}><ListPlus size={19} /> Stores & staples</button></header>
 <section class="grocery-controls">
   <div><strong>Shopping dates</strong> <span>{list.start} to {list.end}</span>
     {#if !online && syncDate}<small class="grocery-sync">Last synced <time datetime={syncDate.toISOString()}>{syncLabel.format(syncDate)}</time></small>{/if}

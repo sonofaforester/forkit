@@ -1257,6 +1257,104 @@ test('grocery bulk edits move selected groups, save Staples and reject a stale s
   expect(removed.groceries.lastRemovedManual?.id).toBe(itemId);
 });
 
+test('bulk Staples can be copied for one trip offline, moved, or removed as a group', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const homeStore = crypto.randomUUID();
+  const tripStore = crypto.randomUUID();
+  const marker = homeStore.slice(0, 8);
+  const lemons = `lemon zest ${marker}`;
+  const shallots = `shallots ${marker}`;
+  const yogurt = `yogurt ${marker}`;
+  const original = [
+    { id: crypto.randomUUID(), name: `1/32 kg ${lemons}`, storeId: homeStore, aisle: 'Produce' },
+    { id: crypto.randomUUID(), name: `2 ${shallots}`, storeId: homeStore, aisle: 'Produce' },
+    { id: crypto.randomUUID(), name: yogurt, storeId: homeStore, aisle: 'Dairy' }
+  ];
+  const send = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await send({ type: 'store-save', id: homeStore, name: `Local ${marker}`, aisles: ['Produce', 'Dairy'] });
+  await send({ type: 'store-save', id: tripStore, name: `Market ${marker}`, aisles: ['Pantry'] });
+  for (const item of original) await send({ type: 'staple-add', ...item });
+  await page.reload();
+  const openGroceries = () => page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await openGroceries();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const start = () => page.getByRole('button', { name: 'Stores & staples', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const close = () => dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  const select = () => dialog.getByRole('button', { name: 'Select staples', exact: true }).click();
+  const apply = () => dialog.getByRole('button', { name: 'Apply to selected staples', exact: true }).click();
+  const group = async (store: string, aisle: string) => {
+    await dialog.getByRole('combobox', { name: 'Store to select', exact: true }).selectOption(store);
+    await dialog.getByRole('combobox', { name: 'Aisle to select', exact: true }).selectOption(aisle);
+    await dialog.getByRole('button', { name: 'Select matching staples', exact: true }).click();
+    await expect(dialog.getByText('2 selected', { exact: true })).toBeVisible();
+  };
+  const destination = async () => {
+    await dialog.getByRole('combobox', { name: 'Destination store', exact: true }).selectOption(tripStore);
+    await dialog.getByRole('combobox', { name: 'Destination aisle', exact: true }).selectOption('Pantry');
+  };
+  const action = dialog.getByRole('combobox', { name: 'Staple action', exact: true });
+
+  await context.setOffline(true);
+  await start();
+  await select();
+  await group(homeStore, 'Produce');
+  await destination();
+  await apply();
+  await expect(dialog.getByText('2 staples added to the grocery list.', { exact: true })).toBeVisible();
+  await close();
+  await page.getByRole('button', { name: `Check off ${lemons}`, exact: true }).click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  await page.reload();
+  await openGroceries();
+  await expect(page.getByRole('button', { name: `Uncheck ${lemons}`, exact: true })).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced = await load();
+  expect(synced.staples.filter(({ name }) => name.includes(marker))).toEqual(expect.arrayContaining(original));
+  expect(synced.groceries.manual.filter(({ name }) => name === lemons)).toEqual([expect.objectContaining({ amount: { numerator: 1, denominator: 32 }, status: 'checked', storeId: tripStore, aisle: 'Pantry' })]);
+  expect(synced.groceries.manual.filter(({ name }) => name === shallots)).toEqual([expect.objectContaining({ amount: { numerator: 2, denominator: 1 }, storeId: tripStore, aisle: 'Pantry' })]);
+
+  await start();
+  await select();
+  await dialog.getByRole('checkbox', { name: `Select ${yogurt}`, exact: true }).check();
+  await apply();
+  await expect(dialog.getByText('1 staple added to the grocery list.', { exact: true })).toBeVisible();
+  expect((await load()).groceries.manual.find(({ name }) => name === yogurt)).toMatchObject({ storeId: homeStore, aisle: 'Dairy' });
+
+  await select();
+  await group(homeStore, 'Produce');
+  await action.selectOption('move');
+  await destination();
+  await apply();
+  await expect(dialog.getByText('2 staples moved.', { exact: true })).toBeVisible();
+  const moved = (await load()).staples.filter(({ storeId }) => storeId === tripStore);
+  expect(moved).toHaveLength(2);
+  expect(moved.every(({ aisle }) => aisle === 'Pantry')).toBe(true);
+
+  await select();
+  await group(tripStore, 'Pantry');
+  await send({ type: 'staple-edit', id: moved[0].id, name: `Updated ${moved[0].name}`, storeId: tripStore, aisle: 'Pantry', previous: moved[0] });
+  await action.selectOption('remove');
+  page.once('dialog', (prompt) => prompt.accept());
+  await apply();
+  await expect(dialog.getByRole('button', { name: 'Select staples again', exact: true })).toBeVisible();
+  expect((await load()).staples.filter(({ storeId }) => storeId === tripStore)).toHaveLength(2);
+  await dialog.getByRole('button', { name: 'Select staples again', exact: true }).click();
+  await group(tripStore, 'Pantry');
+  page.once('dialog', (prompt) => prompt.accept());
+  await apply();
+  await expect(dialog.getByText('2 staples removed.', { exact: true })).toBeVisible();
+  const result = await load();
+  expect(result.staples.filter(({ name }) => name.includes(marker))).toEqual([original[2]]);
+  expect(result.groceries.manual.filter(({ name }) => [lemons, shallots, yogurt].includes(name))).toHaveLength(3);
+});
+
 test('a grocery link follows the synced list and can be replaced or revoked', async ({ page, browser }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);

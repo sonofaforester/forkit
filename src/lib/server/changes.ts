@@ -2,7 +2,7 @@ import type { Change, Command, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
 import { applyGroceryIntent, groceryMeasurement, normalizeIngredient, projectGroceries, unchecked, type GroceryRow, type GroceryState } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { editManualItem, groceryItemInput, listContributions, manualItem, slots, type ManualItem, type RecipeContent, type Store } from '$lib/domain/model';
+import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
 import { applyPlanTool, moveReminder } from './plan-tools';
 import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
@@ -141,6 +141,36 @@ async function renameAisles(db: Connection, ws: string, list: ListRecord, storeI
     next.set(newKey, { ...state, version: Math.max(state.version, originals.get(newKey)?.version ?? 0) + 1 });
   }
   for (const [key, state] of next) await writeGeneratedState(db, ws, list, key, state);
+}
+
+async function applyStapleSelection(db: Connection, ws: string, list: ListRecord, change: Extract<Change, { type: 'staple-copy' | 'staple-bulk' }>): Promise<CommandResult> {
+  if (change.type === 'staple-copy' && change.listId !== list.id) return review('The active list changed.');
+  const ids = [...new Set(change.items.map(({ id }) => id))];
+  const { rows } = await db.query<Staple>(`select id,name,coalesce(store_id::text,'') as "storeId",aisle from fork_it.staples
+    where workspace_id=$1 and id=any($2::uuid[])`, [ws, ids]);
+  const current = new Map(rows.map((item) => [item.id, item]));
+  if (ids.length !== change.items.length || change.items.some((item) => !sameStaple(current.get(item.id), item))) {
+    return review('The selected staples changed. Review them and select the items again.');
+  }
+  if (change.type === 'staple-copy') {
+    const { destination } = change;
+    if (destination && !await validDestination(db, ws, destination.storeId, destination.aisle)) return review('That store or aisle is unavailable.');
+    const copies = change.items.map((item) => manualItem(item.copyId, item.name, destination?.storeId ?? item.storeId, destination?.aisle ?? item.aisle));
+    const copyIds = [...new Set(copies.map(({ id }) => id))];
+    const duplicate = await db.query('select 1 from fork_it.grocery_manual_items where workspace_id=$1 and id=any($2::uuid[]) limit 1', [ws, copyIds]);
+    if (duplicate.rowCount || copies.length !== copyIds.length) return review('Some grocery item identifiers have already been used. Select the staples again.');
+    await db.query(`insert into fork_it.grocery_manual_items(workspace_id,id,item)
+      select $1,(entry.item->>'id')::uuid,entry.item from jsonb_array_elements($2::jsonb) as entry(item)`, [ws, JSON.stringify(copies)]);
+    return applied;
+  }
+  if (change.action.type === 'remove') {
+    await db.query('delete from fork_it.staples where workspace_id=$1 and id=any($2::uuid[])', [ws, ids]);
+    return applied;
+  }
+  const { storeId, aisle } = change.action.destination;
+  if (!await validDestination(db, ws, storeId, aisle)) return review('That store or aisle is unavailable.');
+  await db.query('update fork_it.staples set store_id=$3,aisle=$4 where workspace_id=$1 and id=any($2::uuid[])', [ws, ids, storeId || null, aisle]);
+  return applied;
 }
 
 async function applyChange(db: Connection, ws: string, actor: string, list: ListRecord, change: Change): Promise<CommandResult> {
@@ -350,6 +380,7 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       await db.query('delete from fork_it.staples where workspace_id=$1 and id=$2', [ws, change.id]);
       return applied;
     }
+    case 'staple-copy': case 'staple-bulk': return applyStapleSelection(db, ws, list, change);
     case 'store-save': {
       if (change.previous) {
         const { rows: [store] } = await db.query<Store>('select id,name,aisles from fork_it.stores where workspace_id=$1 and id=$2', [ws, change.id]);

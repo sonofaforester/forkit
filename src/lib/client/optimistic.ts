@@ -1,7 +1,7 @@
 import type { Change, Command } from '$lib/domain/commands';
 import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
-import { editManualItem, groceryRows, manualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+import { editManualItem, groceryRows, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
 type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
 type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
@@ -26,7 +26,8 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display'
-    || isManualChange(change) || change.type === 'grocery-intent' || change.type === 'grocery-bulk';
+    || isManualChange(change) || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
+    || change.type === 'staple-copy' || change.type === 'staple-bulk';
 }
 
 function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceView {
@@ -95,7 +96,8 @@ function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceVie
 export function pendingDependencies(view: WorkspaceView, pending: Command[], change: Change): string[] {
   if (!pending.length) return [];
   if (isManualChange(change)) {
-    const previous = pending.findLast(({ change: edit }) => isManualChange(edit) && edit.listId === change.listId && edit.id === change.id);
+    const previous = pending.findLast(({ change: edit }) => (isManualChange(edit) && edit.listId === change.listId && edit.id === change.id)
+      || (edit.type === 'staple-copy' && edit.listId === change.listId && edit.items.some(({ copyId }) => copyId === change.id)));
     return previous ? [previous.operationId] : [];
   }
   const selectedRevision = change.type === 'recipe-save' ? change.expectedRevision
@@ -159,6 +161,13 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);
   const groceries = view.groceries;
+  if (change.type === 'staple-copy' && change.listId === groceries.id) {
+    const current = new Map(view.staples.map((item) => [item.id, item]));
+    const existing = new Set(groceries.manual.map(({ id }) => id));
+    if (change.items.some((item) => !sameStaple(current.get(item.id), item) || existing.has(item.copyId))) return view;
+    const copies = change.items.map((item) => manualItem(item.copyId, item.name, change.destination?.storeId ?? item.storeId, change.destination?.aisle ?? item.aisle));
+    return { ...view, groceries: { ...groceries, manual: [...groceries.manual, ...copies] } };
+  }
   if (change.type === 'grocery-intent' && change.listId === groceries.id && change.rangeRevision === groceries.rangeRevision) {
     const row = groceryRows(view).find((item) => item.key === change.rowKey);
     const result = applyGroceryIntent(row, groceries.generatedState[change.rowKey] ?? unchecked, change.intent);

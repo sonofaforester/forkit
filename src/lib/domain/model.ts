@@ -139,6 +139,10 @@ export function groceryItemInput(item: { name: string; amount: Quantity | null; 
   return [item.amount ? formatExactQuantity(item.amount) : '', item.unit, item.name].filter(Boolean).join(' ');
 }
 
+export function sameStaple(current: Staple | undefined, selected: Staple): boolean {
+  return !!current && current.id === selected.id && current.name === selected.name && current.storeId === selected.storeId && current.aisle === selected.aisle;
+}
+
 export function editManualItem(previous: ManualItem, storeId: string, aisle: string, input?: string): ManualItem {
   const edited = input === undefined ? { ...previous, storeId, aisle } : manualItem(previous.id, input, storeId, aisle);
   const sameItem = previous.name === edited.name && previous.unit === edited.unit
