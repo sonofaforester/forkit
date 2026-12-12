@@ -4,6 +4,7 @@
   import type { Change } from '$lib/domain/commands';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
+  import { addDays, localDay, weekStart } from '$lib/domain/dates';
 
   let { recipes, open, add, paste, importCsv, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
     recipes: Recipe[]; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; online: boolean; canEdit: boolean;
@@ -14,6 +15,11 @@
   let showFilters = $state(false);
   let searchName = $state('');
   let selectedSavedSearch = $state('');
+  let showQueueActions = $state(false);
+  let clearingQueue = $state(false);
+  let queueStart = $state('');
+  let queueEnd = $state('');
+  const queuedIds = $derived(recipes.filter(({ queued }) => queued).map(({ id }) => id));
   const labels = $derived([...new Set(recipes.flatMap((recipe) => recipe.labels))].sort());
   const visible = $derived(discoverRecipes(recipes, filters));
   const active = $derived([
@@ -35,6 +41,24 @@
   function clearFilters() {
     filters = { ...defaultRecipeFilters, sort: filters.sort };
     selectedSavedSearch = '';
+  }
+
+  function openQueueActions() {
+    if (!showQueueActions) {
+      queueStart = weekStart(localDay());
+      queueEnd = addDays(queueStart, 6);
+    }
+    showQueueActions = !showQueueActions;
+  }
+
+  async function clearQueue(planned: { start: string; end: string } | null) {
+    const ids = [...queuedIds];
+    if (!ids.length || clearingQueue) return;
+    if (!confirm(planned ? `Remove recipes scheduled ${planned.start} through ${planned.end} from your Queue?` : `Clear all ${ids.length} recipes from your Queue?`)) return;
+    clearingQueue = true;
+    try {
+      if (await dispatch({ type: 'recipe-queue-clear', ids, planned })) showQueueActions = false;
+    } finally { clearingQueue = false; }
   }
 </script>
 
@@ -58,6 +82,21 @@
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
 </div>
 {#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}
+{#if filters.queued && queuedIds.length && online}
+  <button class="secondary" type="button" aria-expanded={showQueueActions} onclick={openQueueActions}>Manage Queue</button>
+  {#if showQueueActions}
+    <form class="recipe-filters stack" aria-label="Manage Queue" onsubmit={(event) => { event.preventDefault(); void clearQueue({ start: queueStart, end: queueEnd }); }}>
+      <div class="form-grid">
+        <label>Planned from<input type="date" bind:value={queueStart} required /></label>
+        <label>Planned through<input type="date" bind:value={queueEnd} min={queueStart} required /></label>
+      </div>
+      <div class="controls">
+        <button class="secondary" disabled={clearingQueue}>Remove planned recipes</button>
+        <button class="quiet" type="button" disabled={clearingQueue} onclick={() => clearQueue(null)}>Clear entire Queue</button>
+      </div>
+    </form>
+  {/if}
+{/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
   <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label><label class="check-label"><input type="checkbox" bind:checked={filters.neverPlanned} /> Never planned</label></div>
   <div class="form-grid"><label>Saved search<select aria-label="Saved search" bind:value={selectedSavedSearch} onchange={(event) => openSavedSearch(event.currentTarget.value)}><option value="">Choose a search</option>{#each savedSearches as saved (saved.id)}<option value={saved.id}>{saved.name}</option>{/each}</select></label><label>New search name<input bind:value={searchName} maxlength="250" placeholder="Weeknight staples" /></label></div>

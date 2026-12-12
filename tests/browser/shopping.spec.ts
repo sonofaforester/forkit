@@ -109,6 +109,76 @@ test('Google sign-in handles cancel and retry, retains intended links, and uses 
   }
 });
 
+test('the planner uses the Queue offline and clears only scheduled bookmarks in a date range', async ({ page, context }, testInfo) => {
+  await signIn(page, 'offline-planner@example.test');
+  const date = localDay();
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${date}`)).text);
+  const initial = await load();
+  const suffix = `${testInfo.project.name} ${Date.now()}`;
+  const todayRecipe = `Ginger rice ${suffix}`;
+  const laterRecipe = `Lime beans ${suffix}`;
+  const libraryRecipe = `Roast peppers ${suffix}`;
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const command = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  for (const [index, title] of [todayRecipe, laterRecipe, libraryRecipe].entries()) {
+    await command({ type: 'recipe-save', id: ids[index], expectedRevision: null, personalNotes: '', labels: [], content: {
+      title, description: '', imageUrl: '', sourceUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '',
+      prepMinutes: null, cookMinutes: 20, ingredients: [], steps: ['Cook until tender.'], prepNotes: ''
+    } });
+  }
+  await command({ type: 'recipe-queue', id: ids[0], queued: true });
+  await command({ type: 'recipe-queue', id: ids[1], queued: true });
+  await command({ type: 'recipe-rate', id: ids[0], rating: 4 });
+  await command({ type: 'plan-add', id: crypto.randomUUID(), day: addDays(date, 14), slot: 'Dinner', kind: 'recipe', recipeId: ids[1] });
+  const revision = (await load()).recipes.find(({ id }) => id === ids[0])!.revisionId;
+
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Meal plan', exact: true })).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Recipe collection').selectOption('queue');
+  const picker = dialog.getByRole('combobox', { name: 'Recipe', exact: true });
+  await expect(picker.locator(`option[value="${ids[0]}"]`)).toHaveText(todayRecipe);
+  await expect(picker.locator(`option[value="${ids[1]}"]`)).toHaveText(laterRecipe);
+  await expect(picker.locator(`option[value="${ids[2]}"]`)).toHaveCount(0);
+  await picker.selectOption(ids[0]);
+  await dialog.getByLabel('Date', { exact: true }).fill(date);
+  await dialog.getByLabel('Mealtime').selectOption('Lunch');
+  await dialog.getByLabel('Servings').fill('3');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Queue', exact: true }).click();
+  const manage = page.getByRole('button', { name: 'Manage Queue', exact: true });
+  const actions = page.getByRole('form', { name: 'Manage Queue' });
+  await manage.click();
+  await actions.getByLabel('Planned from').fill(date);
+  await actions.getByLabel('Planned through').fill(date);
+  page.once('dialog', (prompt) => prompt.accept());
+  await actions.getByRole('button', { name: 'Remove planned recipes', exact: true }).click();
+  await expect(actions).toBeHidden();
+  await expect(page.getByRole('heading', { name: todayRecipe, exact: true })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: laterRecipe, exact: true })).toBeVisible();
+  const reviewed = await load();
+  expect(reviewed.recipes.find(({ id }) => id === ids[0])).toMatchObject({ queued: false, rating: 4, revisionId: revision });
+  expect(reviewed.plan.find(({ title }) => title === todayRecipe)).toMatchObject({ revisionId: revision, slot: 'Lunch', servings: { numerator: 3, denominator: 1 } });
+
+  await manage.click();
+  page.once('dialog', (prompt) => prompt.accept());
+  await actions.getByRole('button', { name: 'Clear entire Queue', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'The queue is empty', exact: true })).toBeVisible();
+  expect((await load()).recipes.find(({ id }) => id === ids[1])).toMatchObject({ queued: false });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

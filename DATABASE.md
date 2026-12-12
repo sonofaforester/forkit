@@ -2,7 +2,7 @@
 
 **Status** Draft logical schema for Supabase PostgreSQL. Store SQL migrations in `supabase/migrations` in GitHub. Apply them from GitHub Actions using a migration credential separate from the restricted Worker runtime role. Test migrations against local or disposable databases in pull requests. [Architecture](ARCHITECTURE.md) · [Product requirements](PRD.md)
 
-The checked-in [SQL migrations](supabase/migrations) are the physical schema. They currently store immutable ingredient sections and steps in the `recipe_revisions.content` document, template entries in `menu_entries`, personal Queue state, ratings and notes in `recipe_user_details`, and ordered aisle names on each `stores` record. Recipe photos are capped JPEG records scoped to the kitchen. This keeps revision reads atomic and avoids provisioning separate object storage for the free-tier deployment.
+The checked-in [SQL migrations](supabase/migrations) are the physical schema. They currently store immutable ingredient sections and steps in the `recipe_revisions.content` document, template entries in `menu_entries`, personal Queue state, ratings and notes in `recipe_user_details`, and ordered aisle names on each `stores` record. Recipe photos are capped JPEG records scoped to the kitchen. This keeps revision reads atomic and avoids provisioning separate object storage for the free-tier deployment. Clearing the Queue updates the requesting member’s bookmarks only. For date-limited clearing, use recipe and frozen meals scheduled within the inclusive range.
 
 ## Storage conventions
 

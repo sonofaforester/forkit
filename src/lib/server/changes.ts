@@ -251,6 +251,18 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         on conflict (workspace_id, recipe_id, user_id) do update set queued = excluded.queued`, [ws, change.id, actor, change.queued]);
       return result.rowCount ? applied : changed;
     }
+    case 'recipe-queue-clear': {
+      const range = change.planned;
+      if (range && range.start > range.end) return review('Choose an end date on or after the start date.');
+      await db.query(`update fork_it.recipe_user_details d set queued=false
+        from fork_it.recipes r where (r.workspace_id,r.id)=(d.workspace_id,d.recipe_id)
+        and d.workspace_id=$1 and d.user_id=$2 and d.recipe_id=any($3::uuid[]) and d.queued
+        and r.archived_at is null and (r.private_to is null or r.private_to=$2)
+        and ($4::date is null or exists (select 1 from fork_it.plan_entries p
+          where (p.workspace_id,p.recipe_id)=(d.workspace_id,d.recipe_id) and p.kind in ('recipe','frozen') and p.local_day between $4 and $5))`,
+      [ws, actor, change.ids, range?.start ?? null, range?.end ?? null]);
+      return applied;
+    }
     case 'recipe-rate': {
       const result = await db.query(`insert into fork_it.recipe_user_details(workspace_id,recipe_id,user_id,rating)
         select $1,id,$3,$4 from fork_it.recipes where workspace_id=$1 and id=$2 and archived_at is null and (private_to is null or private_to=$3)

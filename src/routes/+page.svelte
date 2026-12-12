@@ -78,6 +78,7 @@
   let editKind: 'recipe' | 'leftover' | 'ingredient' | 'note' = $state('recipe');
   let entryTitle = $state('');
   let chooseRecipe = $state('');
+  let plannerQueue = $state(false);
   let servings = $state('');
   let scaleText = $state('');
   let allowDuplicate = $state(false);
@@ -117,6 +118,7 @@
   const metricUnits = $derived(view?.metricUnits ?? false);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
+  const planRecipes = $derived((view?.recipes ?? []).filter((recipe) => !recipe.onlyMe && (!plannerQueue || recipe.queued)));
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
   const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
@@ -545,6 +547,7 @@
   }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
+    plannerQueue = false;
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes.find((item) => !item.onlyMe)?.id ?? '';
     servings = recipe ? scaleText : ''; dialog = 'add-plan';
   }
@@ -974,7 +977,16 @@
         {#if !isOnline && dialog === 'edit-plan' && editEntry?.kind === 'frozen'}<p>Reconnect to change this freezer meal.</p>{/if}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
-            {#if ['recipe', 'leftover'].includes(editKind)}<label>Recipe<select bind:value={chooseRecipe} required><option value="">Choose a recipe</option>{#each view.recipes.filter((recipe) => !recipe.onlyMe) as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}</select></label>{:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
+            {#if ['recipe', 'leftover'].includes(editKind)}
+              <label>Recipe collection<select value={plannerQueue ? 'queue' : 'all'} onchange={(event) => {
+                plannerQueue = event.currentTarget.value === 'queue';
+                if (!planRecipes.some(({ id }) => id === chooseRecipe)) { chooseRecipe = ''; servings = ''; }
+              }}><option value="all">All recipes</option><option value="queue">Queue</option></select></label>
+              <label>Recipe<select bind:value={chooseRecipe} onchange={() => servings = ''} required>
+                <option value="">{plannerQueue && !planRecipes.length ? 'No queued recipes available' : 'Choose a recipe'}</option>
+                {#each planRecipes as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}
+              </select></label>
+            {:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}
           {/if}
           <div class="form-grid"><label>Date<input type="date" bind:value={editDay} required /></label><label>Mealtime<select bind:value={editSlot}>{#each view.mealSlots ?? slots as slot}<option>{slot}</option>{/each}</select></label></div>
           {#if dialog === 'edit-plan' && (editEntry?.kind === 'note' || editEntry?.kind === 'ingredient')}<label>{editEntry.kind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}

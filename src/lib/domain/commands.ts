@@ -42,6 +42,7 @@ export const commandSchema = z.object({
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),
+    z.object({ type: z.literal('recipe-queue-clear'), ids: z.array(id).min(1), planned: z.object({ start: day, end: day }).nullable() }),
     z.object({ type: z.literal('recipe-rate'), id, rating: z.number().int().min(1).max(5).nullable() }),
     z.object({ type: z.literal('recipe-privacy'), id, onlyMe: z.boolean() }),
     z.object({ type: z.literal('search-save'), id, name, filters: z.object({ query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250), minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), maximumMinutes: z.number().int().min(0).max(20_160).optional(), sort: z.enum(recipeSorts).optional() }) }),

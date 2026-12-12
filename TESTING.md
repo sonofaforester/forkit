@@ -17,6 +17,7 @@ Use original recipes and a disposable database. Stub external recipe pages and p
 
 | IDs | Scenario and expected result |
 | --- | --- |
+| R2–R3 | Select a queued recipe from the planner offline and verify its pinned version and servings after sync. Clear bookmarks for a planned date range, check that an out-of-range bookmark stays queued, and clear the remaining Queue. Verify recipe revisions, ratings, and planned meals remain available. |
 | R1–R2 | Capture a structured recipe with two ingredient sections, mixed fractions, and an alternate metric display. Preview at half yield, reopen, and verify saved amounts are unchanged. Assert the alternate display never creates extra grocery demand. Handle missing fields and inaccessible sources with a useful editable fallback. |
 | R1 | Import a Plan to Eat CSV with a valid row, a malformed row, a duplicate source URL, and multiline directions. Save only selected valid rows and show row-level errors. Reimport an export and compare recipe fields, sections, and source URLs. |
 | R2–R3 | Schedule a recipe, edit its library ingredients, and verify the plan keeps its pinned revision. Apply the newer revision to that meal explicitly and keep its planned servings. Copy a week into a populated destination and verify it appends independent entries. |
