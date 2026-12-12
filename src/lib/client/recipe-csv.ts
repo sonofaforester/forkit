@@ -1,9 +1,10 @@
 import { parseIngredients } from '../domain/ingredients.ts';
 import { parseQuantity, quantity } from '../domain/quantities.ts';
 import type { Recipe, RecipeContent } from '../domain/model.ts';
+import { recipeCategories } from '../domain/recipe-categories.ts';
 import { csvLine } from './csv.ts';
 
-const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time', 'Prep Reminders'];
+const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time', 'Prep Reminders', 'Course', 'Cuisine', 'Main Ingredient'];
 
 export function ingredientsText(ingredients: RecipeContent['ingredients']) {
   let section = '';
@@ -22,7 +23,8 @@ export function exportRecipes(recipes: Recipe[]): string {
     ingredientsText(recipe.ingredients), recipe.steps.join('\n'), recipe.prepNotes, recipe.labels.join(', '),
     recipe.nutrition?.calories.toString() ?? '', recipe.nutrition?.protein.toString() ?? '', recipe.nutrition?.carbs.toString() ?? '', recipe.nutrition?.fat.toString() ?? '', recipe.nutrition?.source ?? '',
     recipe.rating?.toString() ?? '', recipe.onlyMe ? 'true' : 'false', recipe.totalMinutes?.toString() ?? '',
-    recipe.prepReminders?.length ? JSON.stringify(recipe.prepReminders) : ''
+    recipe.prepReminders?.length ? JSON.stringify(recipe.prepReminders) : '',
+    recipe.categories?.course ?? '', recipe.categories?.cuisine ?? '', recipe.categories?.mainIngredient ?? ''
   ]))].join('\r\n');
 }
 
@@ -91,11 +93,12 @@ export async function importRecipes(csv: string, existingSources: string[] = [])
       ingredients: parseIngredients(get('ingredients')), steps: get('directions', 'instructions', 'steps').split(/\r?\n/).map((step) => step.trim()).filter(Boolean),
       prepMinutes: minutes(get('preptime', 'prepminutes')), cookMinutes: minutes(get('cooktime', 'cookminutes')),
       totalMinutes: minutes(get('totaltime', 'totalminutes')), prepNotes: get('notes', 'prepnotes'),
+      categories: recipeCategories({ course: get('course'), cuisine: get('cuisine'), mainIngredient: get('mainingredient') }),
       nutrition: calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: get('nutritionsource') || 'Imported recipe' }
     };
     const rating = /^[1-5](?:\.0+)?$/.test(get('rating')) ? Number(get('rating')) : null;
     const onlyMe = /^(?:1|true|yes)$/i.test(get('private'));
-    const labels = [...new Set([...get('tags', 'labels').split(','), get('course'), get('cuisine'), get('mainingredient')].map((label) => label.trim()).filter(Boolean))];
+    const labels = [...new Set(get('tags', 'labels').split(',').map((label) => label.trim()).filter(Boolean))];
     let prepReminders: unknown;
     const reminderColumn = get('prepreminders');
     if (reminderColumn) {

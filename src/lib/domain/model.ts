@@ -3,6 +3,7 @@ import { parseIngredient, type Ingredient } from './ingredients.ts';
 import { normalizeIngredient, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, formatExactQuantity, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
+import type { RecipeCategories } from './recipe-categories.ts';
 import type { PlannerDisplay } from './planner-display.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
@@ -23,6 +24,7 @@ export type RecipeContent = {
   steps: string[];
   prepNotes: string;
   prepReminders?: PrepReminder[];
+  categories?: RecipeCategories;
   nutrition?: RecipeNutrition | null;
 };
 
@@ -83,6 +85,7 @@ export type RecipeFilters = {
   minimumTimesPlanned?: typeof planningCountMinimums[number];
   lastPlannedMonthsAgo?: typeof lastPlannedMonthMinimums[number];
   hideRecentlyPlanned?: boolean;
+  categories?: RecipeCategories;
 };
 export type ArchivedRecipeCursor = { id: string; archivedAt: string };
 export type ArchivedRecipe = ArchivedRecipeCursor & { title: string; revisionId: string };

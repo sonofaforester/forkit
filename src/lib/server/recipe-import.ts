@@ -1,3 +1,4 @@
+import { categoryLengthLimit, recipeCategories } from '../domain/recipe-categories.ts';
 import { parseIngredients } from '../domain/ingredients.ts';
 import type { RecipeContent } from '../domain/model.ts';
 import type { RecipeNutrition } from '../domain/nutrition.ts';
@@ -211,6 +212,11 @@ export function parseRecipeJson(data: string, url = '', sourceUrl = url): Recipe
   return [...byContent.values()];
 }
 
+function categoryText(value: unknown) {
+  const values = Array.isArray(value) ? value : [value];
+  return values.map(clean).find(Boolean)?.slice(0, categoryLengthLimit);
+}
+
 function recipeContent(recipe: RecordValue, title: string, url: string, sourceUrl: string): RecipeContent {
   const yields = (Array.isArray(recipe.recipeYield) ? recipe.recipeYield : [recipe.recipeYield])
     .map((value) => typeof value === 'number' && Number.isFinite(value) ? String(value) : clean(value)).filter(Boolean);
@@ -219,7 +225,8 @@ function recipeContent(recipe: RecordValue, title: string, url: string, sourceUr
   return { title, description: clean(recipe.description), sourceUrl, imageUrl: image(recipe.image, url),
     servings, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime), totalMinutes: duration(recipe.totalTime),
     ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
-    steps: instructions(recipe.recipeInstructions), prepNotes: instructions(recipe.recipeNotes).join('\n'), nutrition: nutrition(recipe.nutrition, url) };
+    steps: instructions(recipe.recipeInstructions), prepNotes: instructions(recipe.recipeNotes).join('\n'), nutrition: nutrition(recipe.nutrition, url),
+    categories: recipeCategories({ course: categoryText(recipe.recipeCategory), cuisine: categoryText(recipe.recipeCuisine) }) };
 }
 
 export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {

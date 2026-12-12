@@ -1267,6 +1267,77 @@ test('planning history filters account for older meals and pending changes while
   expect(synced.plan.some(({ id }) => id === recentMeal)).toBe(false);
 });
 
+test('recipe categories survive offline edits, legacy saves, and saved planner searches', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const title = `Roasted celery salad ${marker}`;
+  const course = `Lunch ${marker}`;
+  const cuisine = `Mediterranean ${marker}`;
+  const mainIngredient = `Celery ${marker}`;
+  const library = page.getByRole('button', { name: 'Recipes', exact: true });
+  const dialog = page.getByRole('dialog');
+  await library.click();
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+  await dialog.getByLabel('Recipe name').fill(title);
+  await openRecipeSection(dialog, 'Recipe categories');
+  await dialog.getByLabel('Course', { exact: true }).fill(course);
+  await dialog.getByLabel('Cuisine', { exact: true }).fill(cuisine);
+  await dialog.getByLabel('Main ingredient', { exact: true }).fill(mainIngredient);
+  await dialog.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await page.reload();
+  await library.click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByText('Recipe categories', { exact: true }).click();
+  const choose = (field: string, label: string) => page.getByRole('combobox', { name: field, exact: true }).selectOption({ label });
+  await choose('Course', course);
+  await choose('Cuisine', cuisine);
+  await choose('Main ingredient', mainIngredient);
+  const card = page.locator('.recipe-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await expect(page.locator('.recipe-card')).toHaveCount(1);
+  await card.click();
+  await expect(dialog.getByRole('list', { name: 'Recipe categories' })).toContainText(mainIngredient);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const synced = await load();
+  const current = synced.recipes.find((recipe) => recipe.title === title)!;
+  expect(current.categories).toEqual({ course, cuisine, mainIngredient });
+  expect(current.labels).toEqual([]);
+  const { categories, ...legacyContent } = current;
+  const edit = await requestOn(page, '/api/workspace', 'POST', { workspaceId: synced.workspaceId, operationId: crypto.randomUUID(), change: {
+    type: 'recipe-save', id: current.id, expectedRevision: current.revisionId, content: { ...legacyContent, description: 'A legacy client edit.' }, labels: [], personalNotes: ''
+  } });
+  expect(JSON.parse(edit.text)).toEqual({ status: 'applied' });
+  expect((await load()).recipes.find(({ id }) => id === current.id)?.categories).toEqual(categories);
+  await library.click();
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByText('Recipe categories', { exact: true }).click();
+  await choose('Cuisine', cuisine);
+  const name = `Category search ${marker}`;
+  await page.getByLabel('New search name').fill(name);
+  await page.getByRole('button', { name: 'Save current search' }).click();
+  await expect(page.getByRole('option', { name, exact: true })).toBeAttached();
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  await dialog.getByLabel('Recipe collection').selectOption({ label: name });
+  const options = dialog.getByRole('combobox', { name: 'Recipe', exact: true }).locator('option');
+  await expect(options).toHaveCount(2);
+  await expect(options.last()).toHaveText(title);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await library.click();
+  await card.click();
+  await dialog.getByRole('button', { name: 'Edit', exact: true }).click();
+  await openRecipeSection(dialog, 'Recipe categories');
+  for (const field of ['Course', 'Cuisine', 'Main ingredient']) await dialog.getByLabel(field, { exact: true }).fill('');
+  await dialog.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect.poll(async () => (await load()).recipes.find(({ id }) => id === current.id)?.categories).toEqual({});
+});
+
 test('a saved recipe search restores ingredient, time, and nutrition filters and sorting', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;

@@ -12,7 +12,8 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
   assert.match(rows[2].error ?? '', /already appears/);
   assert.deepEqual(rows[0].recipe.steps, ['Warm the beans.', 'Spread on toast.']);
   assert.equal(rows[0].recipe.ingredients[0].section, 'Beans');
-  assert.deepEqual(rows[0].labels, ['Fast', 'Pantry', 'Lunch', 'Spanish', 'Beans']);
+  assert.deepEqual(rows[0].labels, ['Fast', 'Pantry']);
+  assert.deepEqual(rows[0].recipe.categories, { course: 'Lunch', cuisine: 'Spanish', mainIngredient: 'Beans' });
   assert.equal(rows[0].rating, 4);
   assert.equal(rows[0].onlyMe, true);
   assert.equal(rows[0].recipe.prepMinutes, 10);
@@ -24,6 +25,7 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
 test('Fork It CSV round-trips recipe content, privacy and rating', async () => {
   const [source] = await importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time,Serves\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00,1.000001');
   const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '',
+    categories: { course: 'Breakfast', cuisine: 'French', mainIngredient: 'Bread' },
     prepReminders: [{ id: crypto.randomUUID(), daysBefore: 2, text: 'Mix honey, oil, and "whole-grain" mustard.' }] };
   const [imported] = await importRecipes(exportRecipes([recipe]));
   assert.equal(imported.recipe.sourceUrl, recipe.sourceUrl);
@@ -34,6 +36,8 @@ test('Fork It CSV round-trips recipe content, privacy and rating', async () => {
   assert.equal(imported.onlyMe, true);
   assert.equal(imported.recipe.totalMinutes, 75);
   assert.deepEqual(imported.recipe.prepReminders, recipe.prepReminders);
+  assert.deepEqual(imported.recipe.categories, recipe.categories);
+  assert.deepEqual(imported.labels, recipe.labels);
   assert.deepEqual(imported.recipe.servings, { numerator: 1_000_001, denominator: 1_000_000 });
 });
 

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ingredientCountLimits, lastPlannedMonthMinimums, manualBatchLimit, planningCountMinimums, recipeSorts } from './model.ts';
 import { mealColors } from './meal-colors.ts';
+import { categoryFields, categoryLengthLimit } from './recipe-categories.ts';
 import { maxPrepDays } from './prep-reminders.ts';
 import { nutrientKeys } from './nutrition.ts';
 import { plannerDisplaySettings } from './planner-display.ts';
@@ -28,11 +29,12 @@ const durationFilter = z.number().int().min(0).max(20_160).optional();
 const nutritionBound = z.number().nonnegative().optional();
 const nutritionRange = z.object({ min: nutritionBound, max: nutritionBound })
   .refine(({ min, max }) => min === undefined || max === undefined || min <= max, 'Choose a maximum at or above the minimum.');
+const recipeCategories = z.partialRecord(z.enum(categoryFields), z.string().trim().min(1).max(categoryLengthLimit)).optional();
 const recipeFilters = z.object({
   query: z.string().max(250), label: z.string().max(250), queued: z.boolean(), includes: z.string().max(250), excludes: z.string().max(250),
   minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), sort: z.enum(recipeSorts).optional(),
   minimumTimesPlanned: z.literal(planningCountMinimums).optional(), lastPlannedMonthsAgo: z.literal(lastPlannedMonthMinimums).optional(),
-  hideRecentlyPlanned: z.boolean().optional(),
+  hideRecentlyPlanned: z.boolean().optional(), categories: recipeCategories,
   minimumMinutes: durationFilter, maximumMinutes: durationFilter, maximumPrepMinutes: durationFilter,
   maximumIngredients: z.literal(ingredientCountLimits).optional(), nutrition: z.partialRecord(z.enum(nutrientKeys), nutritionRange).optional()
 }).refine(({ minimumMinutes, maximumMinutes }) => minimumMinutes === undefined || maximumMinutes === undefined || minimumMinutes <= maximumMinutes,
@@ -48,7 +50,7 @@ export const recipeContent = z.object({
   ingredients: z.array(ingredient).max(250), steps: z.array(text).max(200), prepNotes: text,
   prepReminders: z.array(z.object({ id, text: name, daysBefore: z.number().int().min(0).max(maxPrepDays) }))
     .refine((items) => new Set(items.map(({ id }) => id.toLowerCase())).size === items.length, 'Give each prep reminder a distinct identifier.').optional(),
-  nutrition: nutrients.extend({ source: name }).nullable().optional()
+  nutrition: nutrients.extend({ source: name }).nullable().optional(), categories: recipeCategories
 });
 
 export const commandSchema = z.object({

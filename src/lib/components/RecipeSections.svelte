@@ -2,6 +2,7 @@
   import { displayRecipeAmount } from '$lib/domain/groceries';
   import type { RecipeContent } from '$lib/domain/model';
   import { divide, formatQuantity, multiply, type Quantity } from '$lib/domain/quantities';
+  import { categoryFields, categoryLabels } from '$lib/domain/recipe-categories';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
 
   let { recipe, servings, metric, personalNotes, printed = false }: {
@@ -15,6 +16,11 @@
   {#if recipe.description}<p>{recipe.description}</p>{/if}
   {#if servings}<p>Serves {formatQuantity(servings)}</p>{:else if recipe.yieldText}<p>{recipe.yieldText}</p>{/if}
   {#if totalMinutes !== null}<p>Total time {totalMinutes} min</p>{/if}
+{/if}
+{#if recipe.categories && categoryFields.some((field) => recipe.categories?.[field])}
+  <ul class="tags recipe-category-tags" aria-label="Recipe categories">
+    {#each categoryFields as field (field)}{#if recipe.categories[field]}<li>{categoryLabels[field]} · {recipe.categories[field]}</li>{/if}{/each}
+  </ul>
 {/if}
 <h3>Ingredients</h3>
 <ul>

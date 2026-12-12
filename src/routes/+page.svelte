@@ -41,6 +41,7 @@
   import { plannerNutrientLabels, plannerNutrients, type PlannerDisplaySetting } from '$lib/domain/planner-display';
   import type { ScheduledPrepReminder } from '$lib/domain/prep-reminders';
   import { add as addQuantities, formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { recipeCategoryOptions } from '$lib/domain/recipe-categories';
   import { recipesForPlanning, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
@@ -1089,7 +1090,7 @@
         } finally { savingSharedMenu = false; }
       }}>{savingSharedMenu ? 'Saving menu…' : 'Save menu and recipes'}</button>
     {:else if dialog === 'recipe-editor'}
-      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} recovered={recoveringRecipe} {importNotes} workspace={view.workspaceId} online={isOnline} canSave={canShop && !busy && !syncing} save={async (content, labels, personalNotes) => {
+      <RecipeEditor recipe={editingRecipe} initial={initialRecipe} recovered={recoveringRecipe} {importNotes} categoryOptions={recipeCategoryOptions(view.recipes)} workspace={view.workspaceId} online={isOnline} canSave={canShop && !busy && !syncing} save={async (content, labels, personalNotes) => {
         if (!allowDuplicate && !editingRecipe && content.sourceUrl && view.recipes.some((recipe) => recipe.sourceUrl === content.sourceUrl)) {
           message = 'A recipe with this source link already exists. Select Save recipe again to keep both or close to skip the duplicate.'; allowDuplicate = true; return false;
         }

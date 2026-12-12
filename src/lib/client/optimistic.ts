@@ -47,6 +47,7 @@ function applyRecipeOffline(view: WorkspaceView, change: RecipeSave): WorkspaceV
   const recipe = {
     ...current, ...change.content,
     totalMinutes: change.content.totalMinutes === undefined ? current?.totalMinutes : change.content.totalMinutes,
+    categories: change.content.categories ?? current?.categories,
     id: change.id, revisionId: change.revisionId, labels: [...new Set(change.labels)], queued: current?.queued ?? false,
     personalNotes: change.personalNotes, onlyMe: current?.onlyMe ?? !!change.initiallyPrivate,
     rating: current ? current.rating : change.initialRating ?? null

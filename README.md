@@ -30,7 +30,7 @@ The browser suite targets a disposable PostgreSQL database named `fork_it_test` 
 
 Use **Recipes → Import CSV** for a Plan to Eat export or a Fork It recipe CSV up to 5 MB. Review the selected count and any errors before saving. Duplicate source links start deselected and can be imported as separate recipes. **Settings → Export recipes** downloads a UTF-8 CSV of the recipes visible to your account in the active kitchen. [Exporting from Plan to Eat](https://learn.plantoeat.com/help/export-your-recipe-book)
 
-The export includes the title, description, source and photo URLs, exact servings, display yield, prep, cook and total minutes, ingredient sections, ordered directions, cooking notes, tags, nutrition per serving, your rating, and recipe visibility. Ingredients and directions have one line per entry inside their quoted cells. Ingredient headings start with `# `. Uploaded photo links require access to the original kitchen. Meal plans, revision history, uploaded image files, and personal notes are stored separately.
+The export includes the title, description, source and photo URLs, exact servings, display yield, course, cuisine, main ingredient, prep, cook and total minutes, ingredient sections, ordered directions, cooking notes, tags, nutrition per serving, your rating, and recipe visibility. Ingredients and directions have one line per entry inside their quoted cells. Ingredient headings start with `# `. Uploaded photo links require access to the original kitchen. Meal plans, revision history, uploaded image files, and personal notes are stored separately.
 
 ## Deployment
 

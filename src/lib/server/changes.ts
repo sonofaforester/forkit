@@ -238,8 +238,9 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         if (!result.rowCount) return changed;
       }
       const revision = change.revisionId ?? crypto.randomUUID();
-      const content = change.content.totalMinutes === undefined && existing?.content.totalMinutes != null
-        ? { ...change.content, totalMinutes: existing.content.totalMinutes } : change.content;
+      const content = { ...change.content,
+        totalMinutes: change.content.totalMinutes === undefined ? existing?.content.totalMinutes ?? undefined : change.content.totalMinutes,
+        categories: change.content.categories ?? existing?.content.categories };
       const inserted = await db.query('insert into fork_it.recipe_revisions(workspace_id, recipe_id, id, content) values ($1, $2, $3, $4) on conflict do nothing', [ws, change.id, revision, content]);
       if (!inserted.rowCount) return review('This recipe version has already been used. Open the recipe again and save a new version.');
       await db.query('update fork_it.recipes set current_revision_id = $3, labels = $4 where workspace_id = $1 and id = $2', [ws, change.id, revision, [...new Set(change.labels)]]);

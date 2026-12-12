@@ -6,6 +6,7 @@
   import type { Change } from '$lib/domain/commands';
   import { ingredientCountLimits, lastPlannedMonthMinimums, planningCountMinimums } from '$lib/domain/model';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
+  import { categoryFields, categoryLabels, normalizeCategory, recipeCategoryOptions, type CategoryField } from '$lib/domain/recipe-categories';
   import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
   import { nutrientKeys } from '$lib/domain/nutrition';
@@ -38,11 +39,13 @@
   let queueEnd = $state('');
   const queuedIds = $derived(recipes.filter(({ queued }) => queued).map(({ id }) => id));
   const labels = $derived([...new Set(recipes.flatMap((recipe) => recipe.labels))].sort());
+  const categoryOptions = $derived(recipeCategoryOptions(recipes));
   const visible = $derived(discoverRecipes(recipes, filters, today));
   const active = $derived([
     filters.query.trim() && `Title matches “${filters.query.trim()}”`,
     filters.label && `Label ${filters.label}`,
     filters.queued && 'Queue',
+    ...categoryFields.map((field) => filters.categories?.[field] && `${categoryLabels[field]} ${filters.categories[field]}`),
     filters.includes.trim() && `Includes ${filters.includes.trim()}`,
     filters.excludes.trim() && `Excludes ${filters.excludes.trim()}`,
     filters.minimumRating > 0 && `${filters.minimumRating}+ stars`,
@@ -74,6 +77,13 @@
 
   function setNutritionBound(key: Nutrient, bound: 'min' | 'max', value: number) {
     filters.nutrition = { ...filters.nutrition, [key]: { ...filters.nutrition?.[key], [bound]: Number.isFinite(value) ? value : undefined } };
+  }
+
+  function setCategory(field: CategoryField, value: string) {
+    const categories = { ...filters.categories };
+    if (value) categories[field] = categoryOptions[field].find((item) => normalizeCategory(item) === value) ?? value;
+    else delete categories[field];
+    filters.categories = categories;
   }
 
   function setLastPlanned(value: string) {
@@ -162,6 +172,21 @@
     <label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label>
     <label>Maximum prep minutes<input type="number" min="0" max="20160" bind:value={filters.maximumPrepMinutes} /></label>
   </div>
+  <details class="planning-filters">
+    <summary>Recipe categories</summary>
+    <div class="form-grid">
+      {#each categoryFields as field (field)}
+        {@const selected = normalizeCategory(filters.categories?.[field])}
+        <label>{categoryLabels[field]}<select value={selected} onchange={(event) => setCategory(field, event.currentTarget.value)}>
+          <option value="">Any {categoryLabels[field].toLowerCase()}</option>
+          {#if selected && !categoryOptions[field].some((option) => normalizeCategory(option) === selected)}
+            <option value={selected}>{filters.categories?.[field]}</option>
+          {/if}
+          {#each categoryOptions[field] as option (option)}<option value={normalizeCategory(option)}>{option}</option>{/each}
+        </select></label>
+      {/each}
+    </div>
+  </details>
   <details class="planning-filters">
     <summary>Planning history</summary>
     <div class="form-grid">

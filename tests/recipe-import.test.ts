@@ -4,6 +4,7 @@ import { fetchRecipes, parseRecipeJson, parseRecipePage } from '../src/lib/serve
 
 test('a recipe page exposes distinct drafts and retains the originally pasted URL', () => {
   const soup = { '@type': 'Recipe', name: 'Fennel and bean soup', recipeYield: ['4 servings'], image: '/images/soup.jpg',
+    recipeCategory: ['', '<span>Soup</span>'], recipeCuisine: 'Spanish',
     recipeIngredient: ['Soup:', '1 ½ cups cooked beans', 'Topping:', '¼ tsp fennel seeds'],
     recipeInstructions: [{ '@type': 'HowToSection', itemListElement: [{ text: 'Warm the beans.' }, { text: 'Toast the fennel.' }] }] };
   const toast = { '@type': ['Thing', 'https://schema.org/Recipe'], name: 'Lemon toast', recipeIngredient: ['1 slice bread'],
@@ -18,6 +19,7 @@ test('a recipe page exposes distinct drafts and retains the originally pasted UR
   assert.equal(recipes[0].prepNotes, 'Serve immediately.');
   assert.deepEqual(recipes[1].steps, ['Warm the beans.', 'Toast the fennel.']);
   assert.deepEqual(recipes[1].servings, { numerator: 4, denominator: 1 });
+  assert.deepEqual(recipes[1].categories, { course: 'Soup', cuisine: 'Spanish' });
   assert.equal(recipes[1].imageUrl, 'https://www.example.test/images/soup.jpg');
   assert.deepEqual(recipes[1].ingredients.map(({ original, section }) => [original, section]), [['1 ½ cups cooked beans', 'Soup'], ['¼ tsp fennel seeds', 'Topping']]);
 });

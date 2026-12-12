@@ -71,6 +71,15 @@ test('planning history combines outside dates, fresh entries, and inclusive cale
   assert.deepEqual(names(discoverRecipes(afterRemoval, { ...defaultRecipeFilters, neverPlanned: true })), ['Toast']);
 });
 
+test('recipe categories apply together and match consistently in a saved planner search', () => {
+  const entries = [recipe('Apple salad', { categories: { course: 'Light meal', cuisine: 'French', mainIngredient: 'Apple' } }),
+    recipe('Apple tart', { categories: { course: 'Dessert', cuisine: 'French', mainIngredient: 'Apple' } }),
+    recipe('Apple toast', { categories: { course: 'Light meal', cuisine: 'American', mainIngredient: 'Apple' } }), recipe('Apple bowl')];
+  const filters = { ...defaultRecipeFilters, categories: { course: 'LIGHT  MEAL', cuisine: 'French', mainIngredient: 'apple' } };
+  assert.deepEqual(discoverRecipes(entries, filters).map(({ title }) => title), ['Apple salad']);
+  assert.deepEqual(recipesForPlanning(entries, 'apple', 'saved', [{ id: 'saved', name: 'French apples', filters }]).map(({ title }) => title), ['Apple salad']);
+});
+
 test('recipe discovery sorts missing values last and breaks ties by title', () => {
   const entries = [recipe('Zephyr', { rating: null }), recipe('Delta', { rating: 3, lastPlanned: '2026-12-11' }),
     recipe('Basil', { rating: 5, lastPlanned: '2026-12-12' }), recipe('Anise', { rating: 5, lastPlanned: '2026-12-12' })];

@@ -5,17 +5,19 @@
   import { recipeContent, recipeLabels } from '$lib/domain/commands';
   import { parseIngredients } from '$lib/domain/ingredients';
   import type { Recipe, RecipeContent } from '$lib/domain/model';
+  import { categoryFields, categoryLabels, categoryLengthLimit, recipeCategories, type CategoryOptions } from '$lib/domain/recipe-categories';
   import { maxPrepDays } from '$lib/domain/prep-reminders';
   import { parseQuantity } from '$lib/domain/quantities';
 
-  let { recipe, initial, recovered, importNotes = [], workspace, online, canSave, save, close }: {
+  let { recipe, initial, recovered, importNotes = [], categoryOptions, workspace, online, canSave, save, close }: {
     recipe?: Recipe; initial?: RecipeContent; recovered?: { labels: string[]; personalNotes: string }; importNotes?: string[];
-    workspace: string; online: boolean; canSave: boolean; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void;
+    categoryOptions: CategoryOptions; workspace: string; online: boolean; canSave: boolean; save: (content: RecipeContent, labels: string[], notes: string) => Promise<boolean>; close: () => void;
   } = $props();
   const start = () => initial ?? recipe;
   const originalNotes = () => recovered?.personalNotes ?? recipe?.personalNotes ?? '';
   const originalLabels = () => (recovered?.labels ?? recipe?.labels)?.join(', ') ?? '';
   let title = $state(start()?.title ?? '');
+  let categories = $state({ ...start()?.categories });
   let description = $state(start()?.description ?? '');
   let sourceUrl = $state(start()?.sourceUrl ?? '');
   let imageUrl = $state(start()?.imageUrl ?? '');
@@ -57,6 +59,7 @@
     if (servings.trim() && (!base || base.numerator <= 0)) { issue = 'Enter a positive serving quantity, such as 4 or 1 1/2.'; return; }
     const content = recipeContent.safeParse({ title: title.trim(), description, sourceUrl, imageUrl, servings: base, yieldText, prepMinutes: prepMinutes ?? null, cookMinutes: cookMinutes ?? null, totalMinutes: totalMinutes ?? null,
       ingredients: parseIngredients(ingredients), steps: steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean), prepNotes,
+      categories: recipeCategories(categories) ?? (start()?.categories ? {} : undefined),
       prepReminders: reminders.length ? $state.snapshot(reminders) : undefined,
       nutrition: hasNutrition ? { calories, protein, carbs, fat, source: nutritionSource.trim() } : null });
     if (!content.success) { issue = `Check the recipe ${String(content.error.issues[0]?.path[0] ?? 'fields')}. ${content.error.issues[0]?.message ?? ''}`; return; }
@@ -89,6 +92,17 @@
   <div class="form-grid"><label>Source link<input type="url" bind:value={sourceUrl} /></label><label>Photo address<input type="text" inputmode="url" bind:value={imageUrl} placeholder="https://…" /></label></div>
   <label>Upload photo<input type="file" accept="image/*" disabled={!online || uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{:else if !online}<small>Reconnect to upload a photo.</small>{/if}
   <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
+  <details class="editor-options" open={!!start()?.categories && !compact}>
+    <summary>Recipe categories</summary>
+    <div class="form-grid">
+      {#each categoryFields as field (field)}
+        <label>{categoryLabels[field]}<input bind:value={categories[field]} maxlength={categoryLengthLimit} list={`category-options-${field}`} /></label>
+        <datalist id={`category-options-${field}`}>
+          {#each categoryOptions[field] as option (option)}<option value={option}></option>{/each}
+        </datalist>
+      {/each}
+    </div>
+  </details>
   <details class="editor-options" open={!compact}>
     <summary>Timing and yield</summary>
     <div class="form-grid">
