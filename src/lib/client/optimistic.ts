@@ -3,12 +3,12 @@ import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryRows, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
 
-type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
+type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-add-recipes' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
 type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
 type ManualChange = Extract<Change, { type: 'manual-add' | 'manual-edit' | 'manual-state' | 'manual-restore' }>;
 
 function isPlanChange(change: Change): change is PlanChange {
-  return change.type === 'plan-add' || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
+  return change.type === 'plan-add' || change.type === 'plan-add-recipes' || change.type === 'plan-edit' || change.type === 'plan-remove' || change.type === 'plan-complete';
 }
 
 function isManualChange(change: Change): change is ManualChange {
@@ -21,7 +21,7 @@ export function canPlanOffline(entry: PlanEntry): boolean {
 
 export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
   if (isPlanChange(change)) {
-    if (change.type === 'plan-add') return true;
+    if (change.type === 'plan-add' || change.type === 'plan-add-recipes') return true;
     const entry = view.plan.find(({ id }) => id === change.id);
     return !!entry && canPlanOffline(entry);
   }
@@ -66,6 +66,18 @@ function addEntry(view: WorkspaceView, change: Extract<PlanChange, { type: 'plan
 }
 
 function applyPlanOffline(view: WorkspaceView, change: PlanChange): WorkspaceView {
+  if (change.type === 'plan-add-recipes') {
+    const existing = new Set(view.plan.map(({ id }) => id));
+    const additions: PlanEntry[] = [];
+    for (const item of change.items) {
+      if (existing.has(item.id)) return view;
+      const addition = addEntry(view, { ...item, type: 'plan-add', kind: 'recipe', day: change.day });
+      if (!addition) return view;
+      additions.push(addition);
+      existing.add(item.id);
+    }
+    return { ...view, plan: [...view.plan, ...additions].sort((a, b) => a.day.localeCompare(b.day)) };
+  }
   const current = view.plan.find(({ id }) => id === change.id);
   if (change.type === 'plan-add') {
     const added = !current && addEntry(view, change);
@@ -101,12 +113,18 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
       || (edit.type === 'staple-copy' && edit.listId === change.listId && edit.items.some(({ copyId }) => copyId === change.id)));
     return previous ? [previous.operationId] : [];
   }
+  if (change.type === 'plan-add-recipes') {
+    const revisions = new Set(change.items.map(({ recipeRevisionId }) => recipeRevisionId));
+    return pending.filter(({ change: edit }) => edit.type === 'recipe-save' && !!edit.revisionId && revisions.has(edit.revisionId))
+      .map(({ operationId }) => operationId);
+  }
   const selectedRevision = change.type === 'recipe-save' ? change.expectedRevision
     : change.type === 'plan-add' || (change.type === 'plan-edit' && change.useLatestRecipe) ? change.recipeRevisionId : undefined;
   const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
   if (change.type === 'recipe-save') return recipeChange ? [recipeChange.operationId] : [];
   if (isPlanChange(change)) {
-    const previous = pending.findLast(({ change: edit }) => isPlanChange(edit) && edit.id === change.id);
+    const previous = pending.findLast(({ change: edit }) => isPlanChange(edit)
+      && (edit.type === 'plan-add-recipes' ? edit.items.some(({ id }) => id === change.id) : edit.id === change.id));
     return [recipeChange, previous].flatMap((command) => command ? [command.operationId] : []);
   }
   if (change.type !== 'grocery-intent') return [];

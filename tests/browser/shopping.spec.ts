@@ -243,6 +243,76 @@ test('rescheduling a meal updates offline groceries and keeps its pinned recipe 
   await send({ type: 'list-range', start: initial.groceries.start, end: initial.groceries.end });
 });
 
+test('multiple recipes can be planned offline with separate mealtimes and servings', async ({ page, context }, testInfo) => {
+  await signIn(page, 'offline-planner@example.test');
+  const day = localDay();
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${day}`)).text);
+  const snapshot = await load();
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const titles = [`Pepper soup ${marker}`, `Barley salad ${marker}`];
+  const ingredients = [`peppers ${marker}`, `barley ${marker}`];
+  const ids: string[] = [crypto.randomUUID(), crypto.randomUUID()];
+  const post = (change: Change) => requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change });
+  const apply = async (change: Change) => expect(JSON.parse((await post(change)).text)).toEqual({ status: 'applied' });
+  for (const [index, title] of titles.entries()) {
+    const ingredient = ingredients[index];
+    await apply({ type: 'recipe-save', id: ids[index], expectedRevision: null, labels: [], personalNotes: '', content: {
+      title, sourceUrl: '', imageUrl: '', description: '', servings: { numerator: 2, denominator: 1 }, yieldText: '', prepMinutes: null, cookMinutes: 20,
+      ingredients: [{ id: crypto.randomUUID(), name: ingredient, original: `1 cup ${ingredient}`, amount: { numerator: 1, denominator: 1 }, unit: 'cup', section: '' }],
+      steps: ['Cook until tender.'], prepNotes: ''
+    } });
+  }
+  await apply({ type: 'recipe-queue', id: ids[0], queued: true });
+  await apply({ type: 'list-range', start: day, end: day });
+  const pinned = (await load()).recipes.filter(({ id }) => ids.includes(id));
+  await page.reload();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Plan multiple recipes', exact: true }).click();
+  const batch = page.getByRole('form', { name: 'Plan multiple recipes' });
+  await batch.getByLabel('Date', { exact: true }).fill(day);
+  await batch.getByLabel('Recipe collection').selectOption('queue');
+  await expect(batch.getByRole('checkbox', { name: titles[0], exact: true })).toBeVisible();
+  await context.setOffline(true);
+  await batch.getByRole('checkbox', { name: titles[0], exact: true }).check();
+  await expect(batch.getByRole('checkbox', { name: titles[1], exact: true })).toHaveCount(0);
+  await batch.getByLabel('Recipe collection').selectOption('all');
+  await batch.getByRole('checkbox', { name: titles[1], exact: true }).check();
+  await batch.getByLabel('Mealtime for all').selectOption('Lunch');
+  const soup = batch.getByRole('group', { name: titles[0], exact: true });
+  await soup.getByLabel('Servings').fill('3');
+  await batch.getByRole('group', { name: titles[1], exact: true }).getByLabel('Mealtime').selectOption('Dinner');
+  await batch.getByRole('button', { name: 'Plan recipes', exact: true }).click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await page.getByRole('button', { name: `Check off ${ingredients[0]}`, exact: true }).click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const result = await load();
+  const planned = result.plan.filter((entry) => 'recipeId' in entry && ids.includes(entry.recipeId));
+  expect(planned).toHaveLength(2);
+  for (const [index, title] of titles.entries()) {
+    expect(planned.find((entry) => entry.title === title)).toMatchObject({ day, slot: index ? 'Dinner' : 'Lunch',
+      revisionId: pinned.find(({ id }) => id === ids[index])!.revisionId, servings: { numerator: index ? 2 : 3, denominator: 1 } });
+  }
+  const row = groceryRows(result).find((item) => item.name === ingredients[0])!;
+  expect(row.amount).toEqual({ numerator: 72, denominator: 1 });
+  expect(result.groceries.generatedState[row.key].covered).toEqual(row.amount);
+
+  const goodId = crypto.randomUUID();
+  const command = await post({ type: 'plan-add-recipes', day, items: [
+    { id: goodId, slot: 'Dinner', recipeId: pinned[0].id, recipeRevisionId: pinned[0].revisionId },
+    { id: crypto.randomUUID(), slot: 'Lunch', recipeId: pinned[1].id, recipeRevisionId: crypto.randomUUID() }
+  ] });
+  expect(JSON.parse(command.text)).toMatchObject({ status: 'review' });
+  expect((await load()).plan.some(({ id }) => id === goodId)).toBe(false);
+  await apply({ type: 'recipe-queue', id: ids[0], queued: false });
+  await apply({ type: 'list-range', start: snapshot.groceries.start, end: snapshot.groceries.end });
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

@@ -21,6 +21,7 @@
   import Staples from '$lib/components/Staples.svelte';
   import PlanTools from '$lib/components/PlanTools.svelte';
   import Planner from '$lib/components/Planner.svelte';
+  import PlanRecipeBatch from '$lib/components/PlanRecipeBatch.svelte';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
   import RecipePhoto from '$lib/components/RecipePhoto.svelte';
@@ -79,6 +80,7 @@
   let entryTitle = $state('');
   let chooseRecipe = $state('');
   let plannerQueue = $state(false);
+  let batchPlanning = $state(false);
   let servings = $state('');
   let scaleText = $state('');
   let allowDuplicate = $state(false);
@@ -548,6 +550,7 @@
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
     plannerQueue = false;
+    batchPlanning = false;
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes.find((item) => !item.onlyMe)?.id ?? '';
     servings = recipe ? scaleText : ''; dialog = 'add-plan';
   }
@@ -969,7 +972,7 @@
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -980,8 +983,16 @@
         </div>{/if}
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
           <p>This reminder moves with the scheduled freezer meal.</p>
+        {:else if dialog === 'add-plan' && batchPlanning}
+          <PlanRecipeBatch recipes={view.recipes} initialDay={editDay} initialSlot={editSlot} slots={view.mealSlots ?? slots}
+            disabled={busy || syncing || !canSavePlan} back={() => { batchPlanning = false; void focusDialogHeading(); }}
+            save={async (command) => { const saved = await dispatch(command); if (saved) close(); return saved; }} />
         {:else}
         {#if !isOnline && dialog === 'edit-plan' && editEntry?.kind === 'frozen'}<p>Reconnect to change this freezer meal.</p>{/if}
+        {#if dialog === 'add-plan' && view.recipes.some(({ onlyMe }) => !onlyMe)}
+          <button class="secondary" type="button" disabled={busy || syncing || !canSavePlan}
+            onclick={() => { batchPlanning = true; void focusDialogHeading(); }}>Plan multiple recipes</button>
+        {/if}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
             {#if ['recipe', 'leftover'].includes(editKind)}

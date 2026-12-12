@@ -49,6 +49,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('search-remove'), id }),
     z.object({ type: z.literal('meal-slot-add'), name: slot }),
     z.object({ type: z.literal('plan-add'), id, day, slot, kind: z.enum(['recipe', 'leftover', 'note', 'ingredient']), recipeId: id.optional(), recipeRevisionId: id.optional(), title: name.optional(), servings: amount.nullable().optional() }),
+    z.object({ type: z.literal('plan-add-recipes'), day,
+      items: z.array(z.object({ id, slot, recipeId: id, recipeRevisionId: id, servings: amount.nullable().optional() })).min(1) }),
     z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional(), recipeRevisionId: id.optional() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
     z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day, previewFingerprint }),

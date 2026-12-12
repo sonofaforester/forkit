@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Plan multiple recipes on one date with a mealtime and servings for each recipe. Use the full recipe library or the Queue to build the selection. Save all meals together and support the same workflow offline with cached recipes.
 - In the planner’s week view, drag a meal to another day or mealtime on desktop. The date and mealtime fields support the same move by touch or keyboard. Moving preserves the meal identity, pinned recipe version, and servings.
 - Pick recipes from the personal Queue when adding a meal, including from cached recipes offline. Remove bookmarks for recipes planned in a selected date range or clear the Queue.
 - A scheduled recipe pins its saved revision. Editing the library creates a new revision used for future plans. A user can apply the latest revision to a scheduled meal explicitly, retaining its planned serving count. Copying a week preserves the source revisions. Archiving a recipe hides it from new plans and preserves existing plans.

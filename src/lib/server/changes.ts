@@ -311,6 +311,25 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict do nothing`, [ws, change.id, change.day, change.slot, change.kind, title, recipe ? change.recipeId : null, recipe?.id ?? null, servings, ingredient]);
       return result.rowCount ? applied : changed;
     }
+    case 'plan-add-recipes': {
+      if (new Set(change.items.map(({ id }) => id.toLowerCase())).size !== change.items.length) return changed;
+      const { rows } = await db.query<{ id: string; recipe_id: string; revision_id: string; slot: string; title: string; servings: RecipeContent['servings']; can_scale: boolean; already_exists: boolean }>(`
+        select source.id, r.id as recipe_id, v.id as revision_id, source.slot, v.content->>'title' as title,
+          coalesce(nullif(source.servings, 'null'::jsonb), nullif(v.content->'servings', 'null'::jsonb)) as servings,
+          (nullif(source.servings, 'null'::jsonb) is null or nullif(v.content->'servings', 'null'::jsonb) is not null) as can_scale,
+          exists(select 1 from fork_it.plan_entries p where p.workspace_id=$1 and p.id=source.id) as already_exists
+        from jsonb_to_recordset($2::jsonb) as source(id uuid, slot text, "recipeId" uuid, "recipeRevisionId" uuid, servings jsonb)
+        join fork_it.recipes r on r.workspace_id=$1 and r.id=source."recipeId" and r.archived_at is null and r.private_to is null
+        join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(r.workspace_id,r.id,source."recipeRevisionId")`, [ws, JSON.stringify(change.items)]);
+      if (rows.length !== change.items.length) return review('A recipe is unavailable. Review the selected recipes and try again.');
+      if (rows.some(({ already_exists }) => already_exists)) return changed;
+      if (rows.some(({ can_scale }) => !can_scale)) return review('Save the original servings on each recipe before scaling it.');
+      await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings)
+        select $1,id,$2,slot,'recipe',title,recipe_id,revision_id,nullif(servings,'null'::jsonb)
+        from jsonb_to_recordset($3::jsonb) as plan(id uuid,slot text,title text,recipe_id uuid,revision_id uuid,servings jsonb)`,
+      [ws, change.day, JSON.stringify(rows)]);
+      return applied;
+    }
     case 'plan-edit': {
       const { rows: [entry] } = await db.query<{ recipe_id: string | null; revision_id: string | null; kind: string; title: string; servings: unknown; content: RecipeContent | null; completed: boolean; frozen_day: string | null; linked_reminder: boolean }>(`select p.recipe_id, p.revision_id, p.kind, p.title, p.servings, p.completed, v.content, b.frozen_day::text,
         exists(select 1 from fork_it.freezer_reservations thaw where (thaw.workspace_id,thaw.thaw_note_id)=(p.workspace_id,p.id)) as linked_reminder
