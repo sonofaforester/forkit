@@ -320,6 +320,41 @@ test('simultaneous shopping retries apply only once and reject a reused operatio
   expect(synced.groceries.revision).toBe(snapshot.groceries.revision + 1);
 });
 
+test('iPhone install guide and offline readiness work from a fresh browser', async ({ page, context }) => {
+  await page.goto('/');
+  await page.getByRole('link', { name: 'Install on iPhone', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Install Fork It on iPhone', exact: true })).toBeVisible();
+  await expect(page.getByText('Open as Web App', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Back to Fork It', exact: true }).click();
+  await submitCredentials(page, 'cook@example.test');
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  await settings.click();
+  const dialog = page.getByRole('dialog');
+  const readiness = dialog.getByText('This device is ready for offline shopping.', { exact: true });
+  await expect(readiness).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const cachedFile = '/icon-192.png';
+  const removed = await page.evaluate(async (path) => {
+    for (const name of await caches.keys()) {
+      if (name.startsWith('fork-it-') && await (await caches.open(name)).delete(path)) return true;
+    }
+    return false;
+  }, cachedFile);
+  expect(removed).toBe(true);
+  await settings.click();
+  await expect(readiness).toBeVisible();
+  expect(await page.evaluate(async (path) => !!await caches.match(path), cachedFile)).toBe(true);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await context.setOffline(true);
+  await page.reload();
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Add item', exact: true })).toBeEnabled();
+  await settings.click();
+  await expect(readiness).toBeVisible();
+});
+
 test('offline shopping reconciles with a concurrent plan edit and replays manual adds once', async ({ page, context, browser }, testInfo) => {
   await signIn(page);
   const marker = `${testInfo.project.name}-${Date.now()}`;

@@ -35,6 +35,10 @@ const shell = await request(start_url);
 assert.equal(shell.status, 200, 'App shell status');
 assert.match(await shell.text(), /<title>Fork It/);
 
+const install = await request('/install');
+assert.equal(install.status, 200, 'iPhone installation guide status');
+assert.match(await install.text(), /Install Fork It on iPhone/);
+
 for (const size of ['192x192', '512x512']) {
   const icon = icons.find(({ sizes }) => sizes === size);
   assert.ok(icon, `Missing ${size} PWA icon`);

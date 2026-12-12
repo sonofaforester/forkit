@@ -40,6 +40,6 @@ For password recovery, allow the same site's exact `/auth/recovery` URL in Supab
 
 Instacart delivery links are optional. An approved `INSTACART_API_KEY` Worker secret turns the handoff on. Fork It sends the unchecked grocery items when requested and gives the shopper a link to review. Ordering takes place in Instacart. [Instacart Developer Platform](https://docs.instacart.com/developer_platform_api/get_started/api-keys)
 
-To install the deployed PWA on iPhone, open the app in Safari and choose **Share → Add to Home Screen**. Sign in from the installed app and load a grocery list while online before using it offline. [Apple's installation guide](https://support.apple.com/en-ie/guide/iphone/iphea86e5236/27/ios/27)
+Use the [iPhone installation guide](https://fork-it.sonofaforester.workers.dev/install) to add Fork It to your Home Screen. Open it from the Home Screen, sign in, and load your groceries while online. **Settings → Offline shopping** shows when the app and your kitchen are available offline. [Apple’s Safari guide](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/27/ios/27)
 
 The [product requirements](PRD.md), [roadmap](ROADMAP.md), and [testing plan](TESTING.md) document the target behaviors and release gates.
