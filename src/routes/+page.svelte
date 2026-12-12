@@ -6,6 +6,7 @@
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
+  import { watchSessionTabs } from '$lib/client/session-tabs';
   import Groceries from '$lib/components/Groceries.svelte';
   import CalendarSharing from '$lib/components/CalendarSharing.svelte';
   import CopyWeek from '$lib/components/CopyWeek.svelte';
@@ -46,6 +47,7 @@
   let canStoreOffline = $state(true);
   let googleAvailable = $state(false);
   let authReturning = false;
+  let sessionTabs: ReturnType<typeof watchSessionTabs> | undefined;
   let deliveryAvailable = $state(false);
   let busy = $state(false);
   let syncing = $state(false);
@@ -138,13 +140,27 @@
     } catch (cause) { message = describe(cause); }
   }
 
+  function hidePreviousSession() {
+    account = null; record = null; isOnline = false; requestedWorkspace = undefined; message = '';
+    close();
+  }
+
   async function refresh() {
     if (syncing) return;
     syncing = true;
+    const stamp = sessionTabs?.current() ?? '';
+    const isCurrent = () => stamp === (sessionTabs?.current() ?? '');
+    if (record && (record.sessionStamp ?? '') !== stamp) hidePreviousSession();
     try {
-      try { record = await loadOffline(); canStoreOffline = true; }
+      try {
+        const saved = await loadOffline();
+        if (!isCurrent()) return;
+        record = saved;
+        canStoreOffline = true;
+      }
       catch { canStoreOffline = false; }
       const session = await api<Session>('/api/session');
+      if (!isCurrent()) return;
       configured = session.configured ?? true;
       deliveryAvailable = session.deliveryAvailable ?? false;
       googleAvailable = session.googleAvailable ?? false;
@@ -161,14 +177,17 @@
         }
         close();
         await persist(null);
+        if (!isCurrent()) return;
       }
       account = session.accountId;
       const settled = new Set<string>();
       for (const command of canStoreOffline ? record?.pending.slice() ?? [] : []) {
         try {
           const result = await sendCommand(command, session.accountId);
+          if (!isCurrent()) return;
           if (result.status === 'review') message = result.message ?? 'A pending edit needs review.';
         } catch (cause) {
+          if (!isCurrent()) return;
           if (!(cause instanceof RequestFailure) || cause.status >= 500 || cause.status === 401) throw cause;
           message = describe(cause);
         }
@@ -176,32 +195,43 @@
       }
       const preferred = requestedWorkspace ?? record?.view.workspaceId;
       const loaded = await loadView(focus, preferred).catch(async (cause) => {
-        if (!(cause instanceof RequestFailure) || cause.status !== 403 || !preferred) throw cause;
+        if (!isCurrent() || !(cause instanceof RequestFailure) || cause.status !== 403 || !preferred) throw cause;
         if (record?.view.workspaceId === preferred) await persist(null);
         requestedWorkspace = undefined;
         message = 'That kitchen is no longer available. Your default kitchen is open.';
         return loadView(focus);
       });
+      if (!isCurrent()) return;
       if (loaded.accountId !== session.accountId) throw new RequestFailure(401, 'The signed-in account changed during sync.');
       const nextSnapshot = (draft: OfflineRecord | null) => {
+        if (!isCurrent()) return draft;
         if (draft && draft.view.accountId !== loaded.accountId && draft.pending.length) return draft;
         const sameKitchen = draft?.view.accountId === loaded.accountId && draft.view.workspaceId === loaded.workspaceId;
         // Publish the server view and settle its queued edits together so the old
         // snapshot cannot briefly replace the optimistic shopping state.
-        return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [], syncedAt: Date.now() };
+        return { view: loaded, pending: sameKitchen ? draft.pending.filter((item) => !settled.has(item.operationId)) : [], syncedAt: Date.now(), sessionStamp: stamp };
       };
       if (canStoreOffline) {
-        try { record = await updateOffline(nextSnapshot); }
+        try {
+          const saved = await updateOffline(nextSnapshot);
+          if (!isCurrent()) return;
+          record = saved;
+        }
         catch { canStoreOffline = false; record = nextSnapshot(record); }
       } else record = nextSnapshot(record);
       isOnline = true;
     } catch (cause) {
+      if (!isCurrent()) return;
       isOnline = false;
       if (cause instanceof RequestFailure && cause.status === 401) {
         await lockOfflineAccess('Sign back into the same account to sync this device.');
       } else if (cause instanceof RequestFailure || (!record && browserConnected)) message = describe(cause);
-      else if (!account && record && !record.needsSignIn && !authReturning) account = record.view.accountId;
-    } finally { syncing = false; ready = true; }
+      else if (!account && record && !record.needsSignIn && !authReturning && (record.sessionStamp ?? '') === stamp) account = record.view.accountId;
+    } finally {
+      syncing = false;
+      ready = true;
+      if (!isCurrent() && browserConnected) void refresh();
+    }
   }
 
   onMount(() => {
@@ -211,8 +241,13 @@
     const hasCapture = link.hash.startsWith('#recipe-source=') || link.searchParams.has('import');
     const authResult = link.searchParams.get('auth_result');
     browserConnected = navigator.onLine;
+    sessionTabs = watchSessionTabs(() => {
+      hidePreviousSession();
+      if (browserConnected) void refresh();
+    });
     if (authResult) {
       authReturning = true;
+      if (authResult === 'signed-in') sessionTabs.changed();
       if (authResult === 'canceled') message = 'Google sign-in was canceled. You can try again.';
       if (authResult === 'failed') message = 'Sign-in could not be completed. Try again or use your email and password.';
       link.searchParams.delete('auth_result');
@@ -240,7 +275,7 @@
     window.addEventListener('online', connected);
     window.addEventListener('offline', gone);
     document.addEventListener('visibilitychange', visible);
-    return () => { window.removeEventListener('online', connected); window.removeEventListener('offline', gone); document.removeEventListener('visibilitychange', visible); };
+    return () => { sessionTabs?.close(); window.removeEventListener('online', connected); window.removeEventListener('offline', gone); document.removeEventListener('visibilitychange', visible); };
   });
 
   async function authenticate(event: SubmitEvent) {
@@ -248,7 +283,7 @@
     try {
       const session = await api<Session>('/api/session', 'POST', { action: authMode, email, password });
       password = '';
-      if (session.accountId) await refresh();
+      if (session.accountId) { sessionTabs?.changed(); await refresh(); }
       else message = 'Check your email to confirm the account, then sign in.';
     } catch (cause) { message = describe(cause); }
     finally { busy = false; }
@@ -257,14 +292,23 @@
   async function signOut() {
     if (!isOnline) { message = 'Reconnect to sign out.'; return; }
     if (busy || syncing) return;
-    if (record?.pending.length && !window.confirm('This device has unsynced shopping changes. Clear them and sign out?')) return;
     syncing = true;
     const active = record;
     try {
-      try { await persist(null); }
+      try {
+        const pending = await updateOffline((saved) => saved?.pending.length ? saved : null);
+        if (pending) {
+          if (!window.confirm('This device has unsynced shopping changes. Clear them and sign out?')) return;
+          await persist(null);
+        } else record = null;
+      }
       catch { message = 'Browser storage must be available to clear private data before signing out.'; return; }
       await api('/api/session', 'DELETE');
       account = null; requestedWorkspace = undefined; isOnline = false; close();
+      sessionTabs?.changed();
+      const signedOutStamp = sessionTabs?.current();
+      // Another tab could have refreshed the old session while sign-out was in flight.
+      await updateOffline((saved) => sessionTabs?.current() === signedOutStamp ? null : saved);
       if (active) {
         try { localStorage.removeItem(`fork-it-cooking:${active.view.accountId}:${active.view.workspaceId}`); } catch { /* Cooking progress is unavailable if browser storage is blocked. */ }
       }
@@ -278,6 +322,7 @@
     try {
       await api('/api/session', 'DELETE');
       account = null; isOnline = false; message = 'Sign back into the original account to sync this device.';
+      sessionTabs?.changed();
       await refresh();
     } catch (cause) { message = describe(cause); }
   }
@@ -292,6 +337,8 @@
 
   async function dispatch(change: Change, operationId: string = crypto.randomUUID()): Promise<boolean> {
     if (!record || record.needsSignIn || account !== record.view.accountId || busy || syncing) return false;
+    const sessionStamp = sessionTabs?.current() ?? '';
+    if ((record.sessionStamp ?? '') !== sessionStamp) return false;
     const command: Command = { operationId, workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
     message = '';
     busy = true;
@@ -301,7 +348,8 @@
         const workspace = record.view.workspaceId;
         try {
           const queued = await updateOffline((stored) => {
-            if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace) return stored;
+            if (!stored || stored.needsSignIn || stored.view.accountId !== owner || stored.view.workspaceId !== workspace
+              || (sessionTabs?.current() ?? '') !== sessionStamp || (stored.sessionStamp ?? '') !== sessionStamp) return stored;
             return { ...stored, pending: [...stored.pending, command] };
           });
           if (!queued?.pending.some((item) => item.operationId === command.operationId)) {

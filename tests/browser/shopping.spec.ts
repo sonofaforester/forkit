@@ -696,6 +696,51 @@ test('an expired shopping session keeps the queue locked until the original acco
   await expect(groceries).toHaveCount(0);
 });
 
+test('sign-out warns about another tab’s queued groceries and locks its offline view', async ({ page, context }, testInfo) => {
+  await signIn(page);
+  const marker = `Another tab ${testInfo.project.name}-${Date.now()}`;
+  const secondary = await context.newPage();
+  try {
+    await secondary.goto('/');
+    const groceries = secondary.getByRole('button', { name: 'Groceries', exact: true });
+    await groceries.click();
+    await expect.poll(() => secondary.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+    await secondary.evaluate(() => {
+      const normal = window.fetch.bind(window);
+      window.fetch = (input, options) => typeof input === 'string' && input.startsWith('/api/')
+        ? Promise.reject(new TypeError('Offline test tab'))
+        : normal(input, options);
+      window.dispatchEvent(new Event('offline'));
+    });
+    await secondary.getByLabel('Add grocery item').fill(marker);
+    await secondary.getByRole('button', { name: 'Add item', exact: true }).click();
+    await expect(secondary.getByText(marker, { exact: true })).toBeVisible();
+    await expect(secondary.getByText('1 pending', { exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    const signOut = page.getByRole('button', { name: 'Sign out', exact: true });
+    const cancel = page.waitForEvent('dialog');
+    const requestSignOut = signOut.click();
+    const warning = await cancel;
+    expect(warning.message()).toContain('unsynced shopping changes');
+    await warning.dismiss();
+    await requestSignOut;
+    await expect(secondary.getByText(marker, { exact: true })).toBeVisible();
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await signOut.click();
+    await expect(page.getByRole('button', { name: 'Sign in', exact: true })).toBeVisible();
+    await expect(secondary.getByRole('button', { name: 'Sign in', exact: true })).toBeDisabled();
+    await expect(groceries).toHaveCount(0);
+    await expect(secondary.getByText(marker, { exact: true })).toHaveCount(0);
+
+    await context.setOffline(true);
+    await secondary.reload();
+    await expect(secondary.getByText('Connect to the internet to open your kitchen.')).toBeVisible();
+    await expect(groceries).toHaveCount(0);
+  } finally { await secondary.close(); }
+});
+
 test('workspace content is private to the signed-in account', async ({ page, browser }, testInfo) => {
   await signIn(page);
   const marker = `private ${testInfo.project.name}-${Date.now()}`;
