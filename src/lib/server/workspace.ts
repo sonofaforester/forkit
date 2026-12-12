@@ -1,4 +1,5 @@
 import { addDays, defaultWeekStartsOn, localDay } from '$lib/domain/dates';
+import { maxPrepDays, prepReminderKey } from '$lib/domain/prep-reminders';
 import { error } from '@sveltejs/kit';
 import type { GroceryState } from '$lib/domain/groceries';
 import { slots, type FreezerBatch, type GroceryPlacement, type GroceryView, type Kitchen, type KitchenMember, type ManualItem, type Menu, type PlanEntry, type Preference, type Recipe, type SavedSearch, type Staple, type Store, type WorkspaceView } from '$lib/domain/model';
@@ -50,6 +51,13 @@ const plannerOrder = "p.local_day, array_position(array['Breakfast','Lunch','Din
 
 export function loadPlan(db: Connection, workspaceId: string, start: string, end: string) {
   return queryPlan(db, [workspaceId, start, end], 'p.local_day between $2 and $3', plannerOrder);
+}
+
+export async function loadHiddenPrepReminders(db: Connection, workspaceId: string, mealIds: string[]) {
+  if (!mealIds.length) return [];
+  const { rows } = await db.query<{ meal_id: string; reminder_id: string }>(
+    'select meal_id,reminder_id from fork_it.hidden_prep_reminders where workspace_id=$1 and meal_id=any($2::uuid[])', [workspaceId, mealIds]);
+  return rows.map(({ meal_id, reminder_id }) => prepReminderKey(meal_id, reminder_id));
 }
 
 export function searchPlan(db: Connection, workspaceId: string, title: string) {
@@ -106,8 +114,12 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   // Include the surrounding months and every active grocery date, even when they are outside the planner viewport.
   const start = addDays(focus, -42);
   const end = addDays(focus, 42);
-  const plan = await queryPlan(db, [workspace.id, start, end, list.start, list.end], 'p.local_day between $2 and $3 or p.local_day between $4 and $5',
+  const plan = await queryPlan(db, [workspace.id, start, end, list.start, list.end, addDays(end, maxPrepDays)],
+    `p.local_day between $2 and $3 or p.local_day between $4 and $5 or
+      (p.local_day > $3 and p.local_day <= $6 and p.kind='recipe' and v.content ? 'prepReminders')`,
     plannerOrder);
+  const reminderMealIds = plan.filter((entry) => entry.kind === 'recipe' && entry.recipe.prepReminders?.length).map(({ id }) => id);
+  const hiddenPrepReminders = await loadHiddenPrepReminders(db, workspace.id, reminderMealIds);
   const { rows: recipeRows } = await db.query<{ content: Omit<Recipe, 'id' | 'revisionId' | 'queued' | 'personalNotes' | 'labels'>; id: string; revisionId: string; labels: string[]; queued: boolean; personalNotes: string; rating: number | null; lastPlanned: string | null; onlyMe: boolean }>(`select r.id, r.current_revision_id as "revisionId", r.labels, v.content,
       coalesce(u.queued, false) as queued, coalesce(u.notes, '') as "personalNotes",u.rating,r.private_to is not null as "onlyMe",
       (select max(p.local_day)::text from fork_it.plan_entries p where p.workspace_id=r.workspace_id and p.recipe_id=r.id) as "lastPlanned"
@@ -138,5 +150,5 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
   const accountPreferences = await loadAccountPreferences(db, user);
   return { accountId: user, workspaceId: workspace.id, timeZone: workspace.timeZone, ...accountPreferences,
     recipes: recipeRows.map(({ content, ...metadata }) => ({ ...content, ...metadata })), plan, ...groceryDetails, staples, menus, freezer, foodLog, nutritionGoals: goal?.nutrients ?? null, kitchens, members, savedSearches, mealSlots: [...slots, ...customSlots.map((slot) => slot.name)],
-    mealSlotColors: Object.fromEntries(slotColors.map(({ slot, color }) => [slot, color])) };
+    mealSlotColors: Object.fromEntries(slotColors.map(({ slot, color }) => [slot, color])), hiddenPrepReminders };
 }

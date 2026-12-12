@@ -2,6 +2,7 @@ import type { Change, Command } from '$lib/domain/commands';
 import { applyGroceryIntent, unchecked } from '$lib/domain/groceries';
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryRows, manualItem, sameStaple, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+import { prepReminderKey } from '$lib/domain/prep-reminders';
 
 type PlanChange = Extract<Change, { type: 'plan-add' | 'plan-add-recipes' | 'plan-copy-entry' | 'plan-edit' | 'plan-remove' | 'plan-complete' }>;
 type RecipeSave = Extract<Change, { type: 'recipe-save' }>;
@@ -31,7 +32,7 @@ export function isOfflineChange(view: WorkspaceView, change: Change): boolean {
     return !!entry && canPlanOffline(entry);
   }
   return (change.type === 'recipe-save' && !!change.revisionId) || change.type === 'unit-display' || change.type === 'week-start'
-    || change.type === 'meal-slot-color' || change.type === 'meal-slot-color-reset'
+    || change.type === 'meal-slot-color' || change.type === 'meal-slot-color-reset' || change.type === 'prep-reminder-edit'
     || isManualChange(change) || change.type === 'manual-add-batch' || change.type === 'grocery-intent' || change.type === 'grocery-bulk'
     || change.type === 'staple-copy' || change.type === 'staple-bulk' || change.type === 'list-reset';
 }
@@ -137,10 +138,12 @@ export function pendingDependencies(view: WorkspaceView, pending: Command[], cha
     : change.type === 'plan-add' || (change.type === 'plan-edit' && change.useLatestRecipe) ? change.recipeRevisionId : undefined;
   const recipeChange = selectedRevision ? pending.find(({ change: edit }) => edit.type === 'recipe-save' && edit.revisionId === selectedRevision) : undefined;
   if (change.type === 'recipe-save') return recipeChange ? [recipeChange.operationId] : [];
-  if (isPlanChange(change)) {
-    const relatedId = change.type === 'plan-copy-entry' ? change.sourceId : change.id;
-    const previous = pending.findLast(({ change: edit }) => isPlanChange(edit)
-      && (edit.type === 'plan-add-recipes' ? edit.items.some(({ id }) => id === relatedId) : edit.id === relatedId));
+  if (isPlanChange(change) || change.type === 'prep-reminder-edit') {
+    const relatedId = change.type === 'prep-reminder-edit' ? change.mealId : change.type === 'plan-copy-entry' ? change.sourceId : change.id;
+    const previous = pending.findLast(({ change: edit }) => {
+      if (edit.type === 'prep-reminder-edit') return edit.note?.id === relatedId;
+      return isPlanChange(edit) && (edit.type === 'plan-add-recipes' ? edit.items.some(({ id }) => id === relatedId) : edit.id === relatedId);
+    });
     return [recipeChange, previous].flatMap((command) => command ? [command.operationId] : []);
   }
   if (change.type !== 'grocery-intent') return [];
@@ -201,6 +204,18 @@ export function applyOffline(view: WorkspaceView, change: Change): WorkspaceView
     return { ...view, mealSlotColors: colors };
   }
   if (change.type === 'recipe-save') return applyRecipeOffline(view, change);
+  if (change.type === 'prep-reminder-edit') {
+    const meal = view.plan.find(({ id }) => id === change.mealId);
+    const note = change.note;
+    const key = prepReminderKey(change.mealId, change.reminderId);
+    const hidden = view.hiddenPrepReminders ?? [];
+    if (!meal || meal.kind !== 'recipe' || meal.version !== change.expectedVersion || hidden.includes(key)
+      || !meal.recipe.prepReminders?.some(({ id }) => prepReminderKey(meal.id, id) === key)
+      || (note && view.plan.some(({ id }) => id === note.id))) return view;
+    const plan = note ? [...view.plan, { ...note, kind: 'note' as const, slot: meal.slot, completed: false, version: 0 }]
+      .sort((a, b) => a.day.localeCompare(b.day)) : view.plan;
+    return { ...view, plan, hiddenPrepReminders: [...hidden, key] };
+  }
   if (isPlanChange(change)) return applyPlanOffline(view, change);
   if (isManualChange(change)) return applyManualOffline(view, change);
   const groceries = view.groceries;

@@ -33,6 +33,7 @@
   import { addDays, defaultWeekStartsOn, displayDay, localDay, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent, type Store } from '$lib/domain/model';
   import { mealColors } from '$lib/domain/meal-colors';
+  import type { ScheduledPrepReminder } from '$lib/domain/prep-reminders';
   import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
@@ -42,7 +43,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -88,6 +89,7 @@
   let allowDuplicate = $state(false);
   let useLatest = $state(false);
   let copyAsLeftover = $state(false);
+  let editingPrep = $state<ScheduledPrepReminder>();
   let pasteUrl = $state('');
   let pastedRecipeText = $state('');
   let pasteCandidates: RecipeContent[] = $state([]);
@@ -575,6 +577,25 @@
     void focusDialogHeading();
   }
 
+  function openPrepReminder(reminder: ScheduledPrepReminder) {
+    editingPrep = reminder;
+    editDay = reminder.day;
+    entryTitle = reminder.reminder.text;
+    dialog = 'prep-reminder';
+    void focusDialogHeading();
+  }
+
+  async function updatePrepReminder(remove: boolean) {
+    if (!editingPrep || !canShop) return;
+    const { mealId, reminder, mealVersion } = editingPrep;
+    const day = editDay;
+    const note = remove ? null : { id: crypto.randomUUID(), day, title: entryTitle };
+    if (await dispatch({ type: 'prep-reminder-edit', mealId, reminderId: reminder.id, expectedVersion: mealVersion, note })) {
+      close();
+      if (note) jump(day);
+    }
+  }
+
   async function savePlanCopy(event: SubmitEvent) {
     event.preventDefault();
     if (!canShop || !editEntry || !canCopyPlannedEntry(editEntry, copyAsLeftover)) return;
@@ -902,7 +923,7 @@
       {#if shareToken}<div class="notice app-message"><span>You received a recipe or menu link.</span><button class="primary" disabled={!isOnline} onclick={openShare}>Review shared item</button><button class="icon-button" aria-label="Dismiss shared item" onclick={() => shareToken = ''}><X size={17} /></button></div>{/if}
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
-      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan}
+      {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} editPrep={openPrepReminder}
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}<Recipes recipes={view.recipes} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
@@ -996,7 +1017,7 @@
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', 'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', 'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry', 'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -1041,6 +1062,16 @@
           <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !canSavePlan} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !canSavePlan}>Save</button></div>
         </form>
         {/if}
+      {:else if dialog === 'prep-reminder' && editingPrep}
+        <form class="stack" onsubmit={(event) => { event.preventDefault(); void updatePrepReminder(false); }}>
+          <p>Prep for {editingPrep.mealTitle}. A saved edit becomes a separate calendar note.</p>
+          <label>Prep task<input bind:value={entryTitle} required maxlength="250" /></label>
+          <label>Date<input type="date" bind:value={editDay} required /></label>
+          <div class="dialog-actions">
+            <button class="primary" disabled={!canShop || busy || syncing}>Save as note</button>
+            <button class="quiet" type="button" disabled={!canShop || busy || syncing} onclick={() => updatePrepReminder(true)}>Remove reminder</button>
+          </div>
+        </form>
       {:else if dialog === 'copy-plan-entry' && editEntry}
         <form class="stack" onsubmit={savePlanCopy}>
           <p>{editEntry.title}</p>

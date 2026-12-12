@@ -28,6 +28,10 @@ From **Add to plan**, choose **Plan multiple recipes**. Search the library or ch
 
 Open a planned meal and choose **Duplicate** or **Plan as leftover**. Select the destination date and mealtime. The duplicate starts unchecked with the original servings. Leftovers carry the pinned recipe and add no shopping demand. Both actions work offline on cached meals.
 
+## Prep reminders
+
+In the recipe editor, choose **Add prep reminder** and enter the task and how many days before cooking it is due. Planned recipes show their reminders on the corresponding days. Open a reminder to move or edit it as an independent note, or remove it from that meal.
+
 ## Mealtime colors
 
 Open **Mealtime colors** in **Settings** to choose a color for any built-in or custom mealtime. Week entries, mealtime labels, and menu previews show the selected colors alongside their text. Use **Default** for one mealtime or **Reset mealtime colors** for the kitchen.

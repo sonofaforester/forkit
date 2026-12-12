@@ -23,7 +23,8 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
 
 test('Fork It CSV round-trips recipe content, privacy and rating', async () => {
   const [source] = await importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time,Serves\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00,1.000001');
-  const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '' };
+  const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '',
+    prepReminders: [{ id: crypto.randomUUID(), daysBefore: 2, text: 'Mix honey, oil, and "whole-grain" mustard.' }] };
   const [imported] = await importRecipes(exportRecipes([recipe]));
   assert.equal(imported.recipe.sourceUrl, recipe.sourceUrl);
   assert.equal(imported.recipe.title, '=Toast');
@@ -32,6 +33,7 @@ test('Fork It CSV round-trips recipe content, privacy and rating', async () => {
   assert.equal(imported.rating, 5);
   assert.equal(imported.onlyMe, true);
   assert.equal(imported.recipe.totalMinutes, 75);
+  assert.deepEqual(imported.recipe.prepReminders, recipe.prepReminders);
   assert.deepEqual(imported.recipe.servings, { numerator: 1_000_001, denominator: 1_000_000 });
 });
 

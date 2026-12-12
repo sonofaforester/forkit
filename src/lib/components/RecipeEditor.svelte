@@ -5,6 +5,7 @@
   import { recipeContent, recipeLabels } from '$lib/domain/commands';
   import { parseIngredients } from '$lib/domain/ingredients';
   import type { Recipe, RecipeContent } from '$lib/domain/model';
+  import { maxPrepDays } from '$lib/domain/prep-reminders';
   import { parseQuantity } from '$lib/domain/quantities';
 
   let { recipe, initial, recovered, importNotes = [], workspace, online, canSave, save, close }: {
@@ -26,6 +27,7 @@
   let ingredients = $state(ingredientsText(start()?.ingredients ?? []));
   let steps = $state(start()?.steps.join('\n') ?? '');
   let prepNotes = $state(start()?.prepNotes ?? '');
+  let reminders = $state((start()?.prepReminders ?? []).map((reminder) => ({ ...reminder })));
   let hasNutrition = $state(!!start()?.nutrition);
   let calories = $state(start()?.nutrition?.calories ?? 0);
   let protein = $state(start()?.nutrition?.protein ?? 0);
@@ -46,6 +48,7 @@
     if (servings.trim() && (!base || base.numerator <= 0)) { issue = 'Enter a positive serving quantity, such as 4 or 1 1/2.'; return; }
     const content = recipeContent.safeParse({ title: title.trim(), description, sourceUrl, imageUrl, servings: base, yieldText, prepMinutes: prepMinutes ?? null, cookMinutes: cookMinutes ?? null, totalMinutes: totalMinutes ?? null,
       ingredients: parseIngredients(ingredients), steps: steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean), prepNotes,
+      prepReminders: reminders.length ? $state.snapshot(reminders) : undefined,
       nutrition: hasNutrition ? { calories, protein, carbs, fat, source: nutritionSource.trim() } : null });
     if (!content.success) { issue = `Check the recipe ${String(content.error.issues[0]?.path[0] ?? 'fields')}. ${content.error.issues[0]?.message ?? ''}`; return; }
     const parsedLabels = recipeLabels.safeParse(labels.split(',').map((label) => label.trim()).filter(Boolean));
@@ -85,6 +88,18 @@
   <label>Upload photo<input type="file" accept="image/*" disabled={!online || uploading} onchange={selectPhoto} /></label>{#if uploading}<p role="status">Preparing and uploading the photo…</p>{:else if !online}<small>Reconnect to upload a photo.</small>{/if}
   <label>Labels<input bind:value={labels} placeholder="Weeknight, vegetarian" /></label>
   <label>Prep notes<textarea bind:value={prepNotes} rows="2"></textarea></label>
+  {#if reminders.length}
+    <div class="stack" aria-label="Prep reminders">
+      {#each reminders as reminder, index (reminder.id)}
+        <div class="form-grid">
+          <label>Prep task {index + 1}<input bind:value={reminder.text} maxlength="250" required /></label>
+          <label>Days before cooking<input type="number" bind:value={reminder.daysBefore} min="0" max={maxPrepDays} required /></label>
+          <button class="quiet" type="button" aria-label={`Remove prep task ${index + 1}`} onclick={() => reminders.splice(index, 1)}>Remove</button>
+        </div>
+      {/each}
+    </div>
+  {/if}
+  <button class="secondary" type="button" onclick={() => reminders.push({ id: crypto.randomUUID(), text: '', daysBefore: 1 })}>Add prep reminder</button>
   <label>Personal notes<textarea bind:value={notes} rows="2" maxlength="8000"></textarea></label>
   <label class="check-label"><input type="checkbox" bind:checked={hasNutrition} /> Add nutrition per serving</label>
   {#if hasNutrition}

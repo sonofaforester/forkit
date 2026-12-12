@@ -3,7 +3,7 @@ import { parseQuantity, quantity } from '../domain/quantities.ts';
 import type { Recipe, RecipeContent } from '../domain/model.ts';
 import { csvLine } from './csv.ts';
 
-const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time'];
+const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time', 'Prep Reminders'];
 
 export function ingredientsText(ingredients: RecipeContent['ingredients']) {
   let section = '';
@@ -21,7 +21,8 @@ export function exportRecipes(recipes: Recipe[]): string {
     recipe.prepMinutes?.toString() ?? '', recipe.cookMinutes?.toString() ?? '',
     ingredientsText(recipe.ingredients), recipe.steps.join('\n'), recipe.prepNotes, recipe.labels.join(', '),
     recipe.nutrition?.calories.toString() ?? '', recipe.nutrition?.protein.toString() ?? '', recipe.nutrition?.carbs.toString() ?? '', recipe.nutrition?.fat.toString() ?? '', recipe.nutrition?.source ?? '',
-    recipe.rating?.toString() ?? '', recipe.onlyMe ? 'true' : 'false', recipe.totalMinutes?.toString() ?? ''
+    recipe.rating?.toString() ?? '', recipe.onlyMe ? 'true' : 'false', recipe.totalMinutes?.toString() ?? '',
+    recipe.prepReminders?.length ? JSON.stringify(recipe.prepReminders) : ''
   ]))].join('\r\n');
 }
 
@@ -95,7 +96,12 @@ export async function importRecipes(csv: string, existingSources: string[] = [])
     const rating = /^[1-5](?:\.0+)?$/.test(get('rating')) ? Number(get('rating')) : null;
     const onlyMe = /^(?:1|true|yes)$/i.test(get('private'));
     const labels = [...new Set([...get('tags', 'labels').split(','), get('course'), get('cuisine'), get('mainingredient')].map((label) => label.trim()).filter(Boolean))];
-    const parsed = recipeContent.safeParse(recipe);
+    let prepReminders: unknown;
+    const reminderColumn = get('prepreminders');
+    if (reminderColumn) {
+      try { prepReminders = JSON.parse(reminderColumn); } catch { prepReminders = null; }
+    }
+    const parsed = recipeContent.safeParse({ ...recipe, prepReminders });
     const field = parsed.error?.issues[0]?.path[0];
     let error: string | undefined;
     if (row.length !== columns.length) error = 'Column count differs from the header.';
@@ -104,7 +110,7 @@ export async function importRecipes(csv: string, existingSources: string[] = [])
     else if (field) error = `Check the value in the ${String(field).replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`)} field.`;
     else if (!recipeLabels.safeParse(labels).success) error = 'Use up to 30 tags with at most 250 characters each.';
     if (sourceUrl && !error) used.add(sourceUrl);
-    return [{ index: offset + 2, recipe, labels, rating, onlyMe, duplicate: duplicate && !error,
+    return [{ index: offset + 2, recipe: parsed.success ? parsed.data : recipe, labels, rating, onlyMe, duplicate: duplicate && !error,
       error: error ?? (duplicate ? 'Source URL already appears in the library or this file.' : undefined), selected: !error && !duplicate }];
   });
 }

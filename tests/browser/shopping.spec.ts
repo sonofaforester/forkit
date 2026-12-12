@@ -505,6 +505,78 @@ test('mealtime colors sync across devices and stay personal in a shared kitchen'
   }
 });
 
+test('prep reminders follow a meal, appear in its feed and can be detached offline', async ({ page, context }, testInfo) => {
+  await signIn(page, 'offline-planner@example.test');
+  const snapshot: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const start = weekStart(localDay(), snapshot.weekStartsOn);
+  const cook = addDays(start, 4);
+  const taskDay = addDays(cook, -2);
+  const nextCook = addDays(cook, 1);
+  const marker = `${testInfo.project.name}-${Date.now()}`;
+  const title = `Bean casserole ${marker}`;
+  const task = `Soak beans ${marker}`;
+  const removed = `Set out the pan ${marker}`;
+  const detached = `Start the beans ${marker}`;
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${cook}`)).text);
+  const inDay = (day: string) => page.getByRole('region', { name: displayDay(day, { weekday: 'long', month: 'long', day: 'numeric' }) });
+  const command = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: snapshot.workspaceId, change
+  })).text);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'New recipe', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Recipe name').fill(title);
+  await dialog.getByRole('button', { name: 'Add prep reminder', exact: true }).click();
+  await dialog.getByLabel('Prep task 1', { exact: true }).fill(task);
+  await dialog.getByLabel('Days before cooking', { exact: true }).fill('2');
+  await dialog.getByRole('button', { name: 'Add prep reminder', exact: true }).click();
+  await dialog.getByLabel('Prep task 2', { exact: true }).fill(removed);
+  await dialog.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const recipe = (await load()).recipes.find((item) => item.title === title)!;
+  expect(recipe.prepReminders?.[0]).toMatchObject({ text: task, daysBefore: 2 });
+  const mealId = crypto.randomUUID();
+  expect(await command({ type: 'plan-add', id: mealId, day: cook, slot: 'Dinner', kind: 'recipe', recipeId: recipe.id })).toEqual({ status: 'applied' });
+
+  const feedLink = await requestOn(page, '/api/calendar-feed', 'POST');
+  expect(feedLink.status).toBe(200);
+  const feedPath = new URL(JSON.parse(feedLink.text).url).pathname;
+  const events = async () => (await requestOn(page, feedPath)).text.replace(/\r\n /g, '').split('BEGIN:VEVENT');
+  const baseline = (await events()).find((entry) => entry.includes(`Prep: ${task}`));
+  expect(baseline).toContain(`DTSTART;VALUE=DATE:${taskDay.replaceAll('-', '')}`);
+
+  await page.reload();
+  await expect(inDay(taskDay).getByRole('button', { name: new RegExp(task) })).toBeVisible();
+  await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+  await context.setOffline(true);
+  await inDay(cook).getByRole('button', { name: new RegExp(title) }).click();
+  await dialog.getByLabel('Date', { exact: true }).fill(nextCook);
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const movedReminder = inDay(addDays(nextCook, -2)).getByRole('button', { name: new RegExp(task) });
+  await expect(movedReminder).toBeVisible();
+  await expect(inDay(taskDay).getByRole('button', { name: new RegExp(task) })).toHaveCount(0);
+  await movedReminder.click();
+  await dialog.getByLabel('Prep task', { exact: true }).fill(detached);
+  await dialog.getByLabel('Date', { exact: true }).fill(taskDay);
+  await dialog.getByRole('button', { name: 'Save as note', exact: true }).click();
+  await expect(inDay(taskDay).getByRole('button', { name: new RegExp(detached) })).toBeVisible();
+  const unwanted = inDay(addDays(nextCook, -1)).getByRole('button', { name: new RegExp(removed) });
+  await unwanted.click();
+  await dialog.getByRole('button', { name: 'Remove reminder', exact: true }).click();
+  await expect(unwanted).toHaveCount(0);
+  await expect(page.getByText('3 pending', { exact: true })).toBeVisible();
+
+  await context.setOffline(false);
+  await page.reload();
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  expect((await load()).plan).toEqual(expect.arrayContaining([expect.objectContaining({ title: detached, kind: 'note', day: taskDay })]));
+  const after = await events();
+  expect(after.some((entry) => entry.includes(`Prep: ${task}`))).toBe(false);
+  expect(after.some((entry) => entry.includes(`Prep: ${removed}`))).toBe(false);
+  expect(after.find((entry) => entry.includes(detached))).toContain(`DTSTART;VALUE=DATE:${taskDay.replaceAll('-', '')}`);
+  expect((await requestOn(page, '/api/calendar-feed', 'DELETE')).status).toBe(200);
+});
+
 test('recipe imports offer distinct drafts, duplicate choices, and a source-preserving fallback', async ({ page }, testInfo) => {
   const marker = `Imported ${testInfo.project.name}-${Date.now()}`;
   const first = `${marker} fennel soup`;

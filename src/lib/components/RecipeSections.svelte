@@ -26,6 +26,12 @@
 <h3>Directions</h3>
 <ol>{#each recipe.steps as step}<li>{step}</li>{/each}</ol>
 {#if recipe.prepNotes}<h3>Prep notes</h3><p>{recipe.prepNotes}</p>{/if}
+{#if recipe.prepReminders?.length}
+  <h3>Prep reminders</h3>
+  <ul>{#each recipe.prepReminders as reminder (reminder.id)}
+    <li>{reminder.text} <small>{reminder.daysBefore === 0 ? 'Cooking day' : `${reminder.daysBefore} ${reminder.daysBefore === 1 ? 'day' : 'days'} before cooking`}</small></li>
+  {/each}</ul>
+{/if}
 {#if personalNotes}<h3>Personal notes</h3><p>{personalNotes}</p>{/if}
 {#if recipe.nutrition}<h3>Nutrition per serving</h3><p>{recipe.nutrition.calories} kcal · {recipe.nutrition.protein} g protein · {recipe.nutrition.carbs} g carbs · {recipe.nutrition.fat} g fat</p><small>Source: {recipe.nutrition.source}</small>{/if}
 {#if printed && recipe.sourceUrl}<p>Original recipe <a href={recipe.sourceUrl}>{recipe.sourceUrl}</a></p>{/if}

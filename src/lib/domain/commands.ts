@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { manualBatchLimit, recipeSorts } from './model.ts';
 import { mealColors } from './meal-colors.ts';
+import { maxPrepDays } from './prep-reminders.ts';
 
 const id = z.uuid();
 const text = z.string().trim().max(8_000);
@@ -30,6 +31,8 @@ export const recipeContent = z.object({
   cookMinutes: z.number().int().nonnegative().max(10_080).nullable(),
   totalMinutes: z.number().int().nonnegative().max(20_160).nullable().optional(),
   ingredients: z.array(ingredient).max(250), steps: z.array(text).max(200), prepNotes: text,
+  prepReminders: z.array(z.object({ id, text: name, daysBefore: z.number().int().min(0).max(maxPrepDays) }))
+    .refine((items) => new Set(items.map(({ id }) => id.toLowerCase())).size === items.length, 'Give each prep reminder a distinct identifier.').optional(),
   nutrition: nutrients.extend({ source: name }).nullable().optional()
 });
 
@@ -57,6 +60,8 @@ export const commandSchema = z.object({
       items: z.array(z.object({ id, slot, recipeId: id, recipeRevisionId: id, servings: amount.nullable().optional() })).min(1) }),
     z.object({ type: z.literal('plan-edit'), id, day, slot, expectedVersion: version, servings: amount.nullable().optional(), title: name.optional(), useLatestRecipe: z.boolean().optional(), recipeRevisionId: id.optional() }),
     z.object({ type: z.literal('plan-copy-entry'), id, sourceId: id, expectedVersion: version, day, slot, asLeftover: z.boolean() }),
+    z.object({ type: z.literal('prep-reminder-edit'), mealId: id, reminderId: id, expectedVersion: version,
+      note: z.object({ id, day, title: name }).nullable() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
     z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),

@@ -4,7 +4,7 @@ import type { CopyWeekPreview, MenuPreview, PlanPreviewEntry } from '$lib/domain
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
+type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const copyableEntry = `p.kind <> 'frozen' and not exists (
@@ -45,6 +45,22 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
 
 export async function applyPlanTool(db: Connection, ws: string, change: PlanningTool): Promise<CommandResult> {
   switch (change.type) {
+    case 'prep-reminder-edit': {
+      const note = change.note;
+      const result = await db.query(`insert into fork_it.hidden_prep_reminders(workspace_id,meal_id,reminder_id)
+        select p.workspace_id,p.id,$4 from fork_it.plan_entries p
+        join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(p.workspace_id,p.recipe_id,p.revision_id)
+        where p.workspace_id=$1 and p.id=$2 and p.version=$3 and p.kind='recipe'
+          and exists (select 1 from jsonb_array_elements(v.content->'prepReminders') as source(reminder)
+                      where lower(source.reminder->>'id')=$4::uuid::text)
+          and not exists (select 1 from fork_it.plan_entries n where n.workspace_id=$1 and n.id=$5::uuid)
+        on conflict do nothing`, [ws, change.mealId, change.expectedVersion, change.reminderId, note?.id ?? null]);
+      if (!result.rowCount) return review('The meal or its prep reminder changed. Open the reminder again before editing.');
+      if (note) await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title)
+        select workspace_id,$3,$4,slot,'note',$5 from fork_it.plan_entries where workspace_id=$1 and id=$2`,
+      [ws, change.mealId, note.id, note.day, note.title]);
+      return done;
+    }
     case 'plan-copy-entry': {
       const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select p.workspace_id,$4,$5,$6,case when $7 then 'leftover' else p.kind end,p.title,p.recipe_id,p.revision_id,

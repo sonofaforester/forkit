@@ -5,6 +5,7 @@ import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
 export type MealSlot = string;
+export type PrepReminder = { id: string; text: string; daysBefore: number };
 
 export type RecipeContent = {
   title: string;
@@ -19,6 +20,7 @@ export type RecipeContent = {
   ingredients: Ingredient[];
   steps: string[];
   prepNotes: string;
+  prepReminders?: PrepReminder[];
   nutrition?: RecipeNutrition | null;
 };
 
@@ -103,6 +105,7 @@ export type WorkspaceView = {
   savedSearches: SavedSearch[];
   mealSlots: MealSlot[];
   mealSlotColors?: Record<string, string>;
+  hiddenPrepReminders?: string[];
 };
 
 export function listContributions(entries: PlanEntry[], start: string, end: string, preferences: Preference[] = [], placements: GroceryPlacement[] = [], defaultStoreId = ''): Contribution[] {

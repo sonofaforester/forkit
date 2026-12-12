@@ -8,10 +8,12 @@
   import { addDays, defaultWeekStartsOn, displayDay, weekOffset, weekStart, weekdays } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
   import { formatQuantity } from '$lib/domain/quantities';
+  import { scheduledPrepReminders, type ScheduledPrepReminder } from '$lib/domain/prep-reminders';
 
-  let { view, day, today, changeDay, add, edit, move, copy, tools, nutrition, online, canMove }: {
+  let { view, day, today, changeDay, add, edit, editPrep, move, copy, tools, nutrition, online, canMove }: {
     view: WorkspaceView; day: string; today: string; changeDay: (day: string) => void;
     add: (day: string, slot: MealSlot) => void; edit: (entry: PlanEntry) => void; move: (entry: PlanEntry, day: string, slot: MealSlot) => Promise<void>;
+    editPrep: (reminder: ScheduledPrepReminder) => void;
     copy: () => void; tools: () => void; nutrition: () => void; online: boolean; canMove: boolean;
   } = $props();
   const firstWeekday = $derived(view.weekStartsOn ?? defaultWeekStartsOn);
@@ -32,6 +34,15 @@
   const monthDates = $derived(Array.from({ length: monthEnd }, (_, index) => addDays(monthStart, index)));
   const monthOffset = $derived(weekOffset(monthStart, firstWeekday));
   const monthWeekdays = $derived([...weekdays.slice(firstWeekday), ...weekdays.slice(0, firstWeekday)]);
+  const prepByDay = $derived.by(() => {
+    const groups = new Map<string, ScheduledPrepReminder[]>();
+    for (const item of scheduledPrepReminders(view.plan, view.hiddenPrepReminders)) {
+      const reminders = groups.get(item.day) ?? [];
+      reminders.push(item);
+      groups.set(item.day, reminders);
+    }
+    return groups;
+  });
   const dateHeading = $derived.by(() => {
     if (mode === 'month') return displayDay(day, { month: 'long', year: 'numeric' });
     if (mode === 'history') return 'Planner history';
@@ -41,8 +52,8 @@
     const printDates = mode === 'month' ? monthDates : dates;
     const mealSlots = view.mealSlots ?? slots;
     return printDates.map((date) => ({
-      date, entries: mealSlots.flatMap((slot) => view.plan.filter((entry) => entry.day === date && entry.slot === slot))
-    })).filter(({ entries }) => mode === 'week' || entries.length);
+      date, entries: mealSlots.flatMap((slot) => view.plan.filter((entry) => entry.day === date && entry.slot === slot)), reminders: prepByDay.get(date) ?? []
+    })).filter(({ entries, reminders }) => mode === 'week' || entries.length || reminders.length);
   });
   const plannedRecipes = $derived(printableDays.flatMap(({ entries }) => entries.flatMap((entry) => entry.kind === 'recipe' ? [entry] : [])));
   const recipePages = $derived(printRecipes === 'none' ? [] : printRecipes === 'by-meal' ? plannedRecipes
@@ -151,6 +162,15 @@
   {#each dates as date (date)}
     <section class:today={date === today} class="day-card" aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}>
       <div class="date-heading"><span>{displayDay(date, { weekday: 'short' })}</span><strong>{displayDay(date, { day: 'numeric' })}</strong>{#if date === today}<span class="today-marker">Today</span>{/if}</div>
+      {#if prepByDay.has(date)}
+        <div class="prep-reminder-list" role="group" aria-label="Prep reminders">
+          {#each prepByDay.get(date) ?? [] as prep (prep.key)}
+            <button class="plan-entry note" onclick={() => editPrep(prep)}>
+              <strong>{prep.reminder.text}</strong><small>{prep.mealTitle} · {displayDay(prep.mealDay, { month: 'short', day: 'numeric' })}</small>
+            </button>
+          {/each}
+        </div>
+      {/if}
       {#each view.mealSlots ?? slots as slot}
         <div class="meal-slot" role="group" aria-label={slot} class:drop-target={dropTarget?.day === date && dropTarget.slot === slot}
           ondragover={(event) => considerDrop(event, date, slot)} ondragleave={(event) => leaveDrop(event, date, slot)} ondrop={(event) => dropMeal(event, date, slot)}>
@@ -173,8 +193,10 @@
     {#each Array(monthOffset) as _}<span aria-hidden="true"></span>{/each}
     {#each monthDates as date (date)}
       {@const entries = view.plan.filter((entry) => entry.day === date)}
-      <button class="month-day" class:today={date === today} aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' }) + `, ${entries.length} entries`} onclick={() => { changeDay(date); mode = 'week'; }}>
+      {@const reminders = prepByDay.get(date)?.length ?? 0}
+      <button class="month-day" class:today={date === today} aria-label={displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' }) + `, ${entries.length} entries${reminders ? `, ${reminders} prep` : ''}`} onclick={() => { changeDay(date); mode = 'week'; }}>
         <strong>{Number(date.slice(-2))}</strong>{#if entries.length}<span>{entries.length} <span class="month-caption">planned</span></span>{/if}
+        {#if reminders}<small>{reminders} prep</small>{/if}
       </button>
     {/each}
   </div>
@@ -188,11 +210,12 @@
   <section class="print-document planner-print" aria-label="Printable meal plan" bind:this={printDocument}>
     <h1>Fork It — Meal plan</h1>
     <p>{dateHeading}</p>
-    {#each printableDays as { date, entries } (date)}
+    {#each printableDays as { date, entries, reminders } (date)}
       <section>
         <h2>{displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
-        {#if entries.length}
+        {#if entries.length || reminders.length}
           <ul>
+            {#each reminders as prep (prep.key)}<li><strong>Prep · {prep.reminder.text}</strong> <small>For {prep.mealTitle}</small></li>{/each}
             {#each entries as entry (entry.id)}
               <li><strong><MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</strong> <small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></li>
             {/each}
