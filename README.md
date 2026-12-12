@@ -22,6 +22,12 @@ Recipe photo uploads are compressed on-device and kept in Supabase PostgreSQL wi
 
 The browser suite targets a disposable PostgreSQL database named `fork_it_test` on localhost port `55432` with user `postgres` and password `fork_it_test`. Apply all migrations, install Playwright browsers with `npx playwright install chromium webkit`, then build with `FORK_IT_AUTH_FIXTURE=1` before running the suite. The fixture is a local Supabase Auth stand-in. The deployment workflow builds separately with the hosted Auth configuration.
 
+## Recipe CSV
+
+Use **Recipes → Import CSV** for a Plan to Eat export or a Fork It recipe CSV up to 5 MB. Review the selected count and any errors before saving. Duplicate source links start deselected and can be imported as separate recipes. **Settings → Export recipes** downloads a UTF-8 CSV of the recipes visible to your account in the active kitchen. [Exporting from Plan to Eat](https://learn.plantoeat.com/help/export-your-recipe-book)
+
+The export includes the title, description, source and photo URLs, exact servings, display yield, prep, cook and total minutes, ingredient sections, ordered directions, cooking notes, tags, nutrition per serving, your rating, and recipe visibility. Ingredients and directions have one line per entry inside their quoted cells. Ingredient headings start with `# `. Uploaded photo links require access to the original kitchen. Meal plans, revision history, uploaded image files, and personal notes are stored separately.
+
 ## Deployment
 
 GitHub Actions builds and checks the app before applying Supabase migrations, binding the Worker to PostgreSQL through Hyperdrive, and deploying. Configure `FORKITSUPABASEPASSWORD` and the account-scoped `CLOUDFLARE_API_TOKEN` as GitHub Actions secrets. The Cloudflare token needs Workers Scripts Edit and Hyperdrive Edit. The workflow targets only the Fork It project. [Deployment workflow](.github/workflows/fork-it.yml) · [Architecture](ARCHITECTURE.md)

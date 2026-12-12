@@ -17,6 +17,7 @@ const webUrl = z.union([z.url({ protocol: /^https?$/ }), z.literal('')]);
 const recipeImage = z.union([webUrl, z.string().regex(/^\/api\/recipe-photo\?workspace=[a-f0-9-]{36}&id=[a-f0-9-]{36}$/i)]);
 const ingredient = z.object({ id, original: name, name, section: z.string().max(250), amount: amount.nullable(), unit: z.string().max(60) });
 const nutrients = z.object({ calories: z.number().nonnegative().max(100_000), protein: z.number().nonnegative().max(10_000), carbs: z.number().nonnegative().max(10_000), fat: z.number().nonnegative().max(10_000) });
+export const recipeLabels = z.array(name).max(30);
 
 export const recipeContent = z.object({
   title: name, description: text, sourceUrl: webUrl, imageUrl: recipeImage,
@@ -32,7 +33,7 @@ export const commandSchema = z.object({
   operationId: id,
   workspaceId: id.optional(),
   change: z.discriminatedUnion('type', [
-    z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: z.array(name).max(30), personalNotes: text,
+    z.object({ type: z.literal('recipe-save'), id, expectedRevision: id.nullable(), content: recipeContent, labels: recipeLabels, personalNotes: text,
       initialRating: z.number().int().min(1).max(5).nullable().optional(), initiallyPrivate: z.boolean().optional() }),
     z.object({ type: z.literal('recipe-archive'), id, expectedRevision: id }),
     z.object({ type: z.literal('recipe-queue'), id, queued: z.boolean() }),

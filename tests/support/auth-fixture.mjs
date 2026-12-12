@@ -9,7 +9,9 @@ const users = [
   { id: 'c10d6c40-cffd-4ecf-96d2-f36fe83c105c', email: 'recovery-desktop@example.test' },
   { id: 'cdaf4368-4aa1-43b7-946d-adf4dbe9c94d', email: 'recovery-iphone-webkit@example.test' },
   { id: '6999206b-1b6a-4c64-ab9d-f0b3b9728760', email: 'builtin-desktop@example.test' },
-  { id: 'f8f54a8a-e414-4774-878b-27fdf0be5ad2', email: 'builtin-iphone-webkit@example.test' }
+  { id: 'f8f54a8a-e414-4774-878b-27fdf0be5ad2', email: 'builtin-iphone-webkit@example.test' },
+  { id: '79577dad-d7a4-4dbc-bb71-0bee92f4af25', email: 'csv-source@example.test' },
+  { id: 'e147589c-16fa-4d44-9718-f1544977051e', email: 'csv-target@example.test' }
 ].map((user) => ({ ...user, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }));
 const oauthCodes = new Map();
 const recoveryLinks = new Map();

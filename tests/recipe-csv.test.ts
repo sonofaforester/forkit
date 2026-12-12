@@ -22,7 +22,7 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
 });
 
 test('Fork It CSV round-trips recipe content, privacy and rating', () => {
-  const [source] = importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00');
+  const [source] = importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time,Serves\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00,1.000001');
   const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '' };
   const [imported] = importRecipes(exportRecipes([recipe]));
   assert.equal(imported.recipe.sourceUrl, recipe.sourceUrl);
@@ -32,4 +32,21 @@ test('Fork It CSV round-trips recipe content, privacy and rating', () => {
   assert.equal(imported.rating, 5);
   assert.equal(imported.onlyMe, true);
   assert.equal(imported.recipe.totalMinutes, 75);
+  assert.deepEqual(imported.recipe.servings, { numerator: 1_000_001, denominator: 1_000_000 });
+});
+
+test('the preview rejects unsavable rows without marking later valid sources as duplicates', () => {
+  const rows = importRecipes([
+    'Title,Source URL,Prep Time',
+    'Bad duration,https://example.test/beans,10081',
+    'Bad URL,beans,10',
+    'Beans,https://example.test/beans,10',
+    'Duplicate,https://example.test/beans,10'
+  ].join('\n'));
+  assert.deepEqual(rows.map(({ selected, duplicate, error }) => [selected, duplicate, error]), [
+    [false, false, 'Check the value in the prep minutes field.'],
+    [false, false, 'Enter a valid recipe URL.'],
+    [true, false, undefined],
+    [false, true, 'Source URL already appears in the library or this file.']
+  ]);
 });

@@ -79,7 +79,9 @@
   let scanStatus = $state('');
   let clipper = $state('');
   let recipeClip: RecipeClip | undefined = $state();
-  let csvRows: ImportRow[] = $state([]);
+  let csvRows: (ImportRow & { id: string })[] = $state([]);
+  let csvImporting = $state(false);
+  const csvSelected = $derived(csvRows.filter((row) => row.selected).length);
   let storeName = $state('');
   let aisles = $state('');
   let editedStore: Store | undefined = $state();
@@ -288,9 +290,9 @@
     } catch (cause) { message = describe(cause); busy = false; }
   }
 
-  async function dispatch(change: Change): Promise<boolean> {
+  async function dispatch(change: Change, operationId: string = crypto.randomUUID()): Promise<boolean> {
     if (!record || record.needsSignIn || account !== record.view.accountId || busy || syncing) return false;
-    const command: Command = { operationId: crypto.randomUUID(), workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
+    const command: Command = { operationId, workspaceId: record.view.workspaceId, change: $state.snapshot(change) };
     message = '';
     busy = true;
     try {
@@ -472,12 +474,44 @@
   }
 
   async function selectCsv(event: Event) {
-    const file = (event.currentTarget as HTMLInputElement).files?.[0];
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    message = ''; csvRows = [];
     if (!file) return;
     try {
       if (file.size > 5_000_000) throw new Error('Choose a CSV smaller than 5 MB.');
-      csvRows = importRecipes(await file.text(), view?.recipes.map((row) => row.sourceUrl));
-    } catch (cause) { message = describe(cause); }
+      const data = await file.text();
+      if (!input.isConnected || input.files?.[0] !== file) return;
+      csvRows = importRecipes(data, view?.recipes.map((row) => row.sourceUrl)).map((row) => ({ ...row, id: crypto.randomUUID() }));
+      if (!csvRows.length) message = 'This CSV has no recipe rows.';
+    } catch (cause) {
+      if (input.isConnected && input.files?.[0] === file) message = describe(cause);
+    }
+  }
+
+  async function saveCsv() {
+    if (!view || csvImporting || busy || syncing) return;
+    const { workspaceId, accountId } = view;
+    csvImporting = true;
+    try {
+      let saved = 0;
+      for (const row of csvRows.filter((item) => item.selected)) {
+        if (dialog !== 'csv' || view?.workspaceId !== workspaceId || view.accountId !== accountId) return;
+        const applied = await dispatch({ type: 'recipe-save', id: row.id, expectedRevision: null,
+          content: $state.snapshot(row.recipe), labels: [...row.labels], personalNotes: '',
+          initialRating: row.rating, initiallyPrivate: row.onlyMe }, row.id);
+        if (!applied) {
+          message = `Row ${row.index} couldn’t be imported. ${message || 'Try importing the remaining recipes again.'}`;
+          return;
+        }
+        csvRows = csvRows.filter((item) => item.id !== row.id);
+        saved += 1;
+      }
+      if (saved && dialog === 'csv') {
+        close();
+        message = `Imported ${saved} ${saved === 1 ? 'recipe' : 'recipes'}.`;
+      }
+    } finally { csvImporting = false; }
   }
 
   async function scan(event: Event) {
@@ -582,14 +616,14 @@
       {#if recipeClip}<div class="notice app-message"><span>{recipeClip.data ? 'A clipped recipe is ready.' : 'A recipe link is ready.'}</span><button class="primary" disabled={!isOnline || busy} onclick={reviewClip}>{recipeClip.data ? 'Review recipe' : 'Review link'}</button><button class="icon-button" aria-label="Dismiss recipe clip" onclick={() => recipeClip = undefined}><X size={17} /></button></div>{/if}
       {#if message && !dialog}<div class="notice app-message" role="status">{message}<button class="icon-button" aria-label="Dismiss message" onclick={() => message = ''}><X size={17} /></button></div>{/if}
       {#if panel === 'plan'}<Planner {view} online={isOnline} day={focus} today={currentDate} changeDay={jump} add={(day, slot) => addPlan(day, slot)} edit={updatePlan} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
-      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; dialog = 'csv'; }} online={isOnline} />
+      {:else if panel === 'recipes'}<Recipes recipes={view.recipes} savedSearches={view.savedSearches ?? []} {dispatch} open={openRecipe} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} />
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} manage={() => { editStore(); dialog = 'pantry'; }} />{/if}
     </main>
   </div>
 {/if}
 
 {#if dialog && view && account === view.accountId && !record?.needsSignIn}
-  <dialog bind:this={dialogElement} use:showDialog oncancel={close} aria-label={dialog.replaceAll('-', ' ')}>
+  <dialog bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-label={dialog.replaceAll('-', ' ')}>
     {#if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} {dispatch} {close} {jump} />
     {:else if dialog === 'cook'}
@@ -648,7 +682,7 @@
     {:else if dialog === 'recipe-detail'}
       <div class="dialog-heading"><h2>Recipe unavailable</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
     {:else}
-      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
+      <div class="dialog-heading"><h2 tabindex="-1">{({ 'add-plan': 'Add to plan', 'edit-plan': editEntry?.title ?? 'Edit plan', range: 'Shopping dates', pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', settings: 'Settings' } as Record<string, string>)[dialog]}</h2><button class="icon-button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button></div>
       {#if dialog === 'add-plan' || dialog === 'edit-plan'}
         {#if dialog === 'edit-plan' && editEntry}<div class="controls">
           {#if 'recipe' in editEntry && editEntry.recipe}
@@ -696,11 +730,19 @@
         <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label>{#if pasteUrl && message}<small>You can also upload a saved HTML copy of the recipe page.</small>{/if}<label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => { message = ''; reviewImported(recipeFromText(pastedRecipeText, pasteUrl.trim())); }}>Review recipe draft</button></div>
         {/if}
       {:else if dialog === 'csv'}
-        <label>Recipe CSV<input type="file" accept=".csv,text/csv" onchange={selectCsv} /></label>
-        {#if csvRows.length}<ul class="import-rows">{#each csvRows as item (item.index)}<li><label class="check-label"><input type="checkbox" bind:checked={item.selected} disabled={!!item.error && !item.error.startsWith('Source URL')} /> {item.recipe.title || `Row ${item.index}`}</label>{#if item.error}<small>{item.error}</small>{/if}</li>{/each}</ul><button class="primary" disabled={busy || !csvRows.some((item) => item.selected)} onclick={async () => {
-          for (const row of csvRows.filter((item) => item.selected)) if (await dispatch({ type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, content: $state.snapshot(row.recipe), labels: [...row.labels], personalNotes: '', initialRating: row.rating, initiallyPrivate: row.onlyMe })) row.selected = false;
-          if (!csvRows.some((item) => item.selected)) close();
-        }}>Import selected recipes</button>{/if}
+        <label>Recipe CSV<input type="file" accept=".csv,text/csv" disabled={csvImporting} onchange={selectCsv} /></label>
+        {#if csvRows.length}
+          <p role="status">{csvSelected} of {csvRows.length} selected</p>
+          <ul class="import-rows">
+            {#each csvRows as item (item.id)}
+              <li>
+                <label class="check-label"><input type="checkbox" bind:checked={item.selected} aria-describedby={item.error ? `csv-error-${item.id}` : undefined} disabled={csvImporting || (!!item.error && !item.duplicate)} /> {item.recipe.title || `Row ${item.index}`}</label>
+                {#if item.error}<small id={`csv-error-${item.id}`}>Row {item.index}. {item.error}</small>{/if}
+              </li>
+            {/each}
+          </ul>
+          <button class="primary" disabled={!isOnline || busy || syncing || csvImporting || !csvSelected} onclick={saveCsv}>{csvImporting ? 'Importing recipes…' : 'Import selected recipes'}</button>
+        {/if}
       {:else if dialog === 'range'}
         <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'list-range', start: targetStart, end: targetEnd })) close(); }}><div class="form-grid"><label>From<input type="date" bind:value={targetStart} required /></label><label>To<input type="date" bind:value={targetEnd} min={targetStart} required /></label></div><button class="primary" disabled={busy}>Update dates</button></form>
       {:else if dialog === 'copy'}
