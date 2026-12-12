@@ -52,6 +52,11 @@ test('the importer reads XHTML recipe pages and describes unavailable publisher 
   const stub = context.mock.method(globalThis, 'fetch', async () => new Response(html, { headers: { 'content-type': 'application/xhtml+xml; charset=UTF-8' } }));
   assert.equal((await fetchRecipes(publisher))[0]?.title, 'Lemon couscous');
 
+  stub.mock.mockImplementation(async () => new Response(null, { status: 402 }));
+  await assert.rejects(() => fetchRecipes(publisher), /Payment Required \(HTTP 402\)/);
+  stub.mock.mockImplementation(async () => new Response(null, { status: 406 }));
+  await assert.rejects(() => fetchRecipes(publisher), /declined the request for this page \(HTTP 406\)/);
+
   stub.mock.mockImplementation(async () => new Response(null, { status: 404 }));
   await assert.rejects(() => fetchRecipes(publisher), /could not find this recipe page \(HTTP 404\)/);
   stub.mock.mockImplementation(async () => new Response(null, { status: 429 }));

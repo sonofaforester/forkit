@@ -154,7 +154,7 @@ export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {
   const sourceUrl = raw.trim();
   const signal = AbortSignal.timeout(7_000);
   for (let redirects = 0; redirects < 4; redirects += 1) {
-    const response = await fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html, application/xhtml+xml;q=0.9' } }).catch((cause) => {
+    const response = await fetch(url, { redirect: 'manual', signal, headers: { Accept: 'text/html, application/xhtml+xml;q=0.9, */*;q=0.1' } }).catch((cause) => {
       if (signal.aborted) throw signal.reason;
       throw new Error('Fork It could not connect to the publisher.', { cause });
     });
@@ -168,6 +168,8 @@ export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {
       await response.body?.cancel();
       const status = response.status;
       if (status === 401 || status === 403) throw new Error(`The publisher refused this request (HTTP ${status}). Try pasting the recipe text or adding it by hand.`);
+      if (status === 402) throw new Error('The publisher returned Payment Required (HTTP 402). Try the desktop clipper or paste the recipe text.');
+      if (status === 406) throw new Error('The publisher declined the request for this page (HTTP 406). Try the desktop clipper or paste the recipe text.');
       if (status === 429) throw new Error('The publisher is limiting requests (HTTP 429). Try again later or paste the recipe text.');
       if (status === 404 || status === 410) throw new Error(`The publisher could not find this recipe page (HTTP ${status}). Check the link and try again.`);
       throw new Error(`The publisher could not open this recipe page (HTTP ${status}).`);
