@@ -1,13 +1,14 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import ArchivedRecipes from './ArchivedRecipes.svelte';
+  import RecipeFilterChoices from './RecipeFilterChoices.svelte';
   import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Snowflake, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
   import { ingredientCountLimits, lastPlannedMonthMinimums, planningCountMinimums } from '$lib/domain/model';
   import type { Recipe, RecipeFilters, SavedSearch } from '$lib/domain/model';
-  import { categoryFields, categoryLabels, normalizeCategory, recipeCategoryOptions, type CategoryField } from '$lib/domain/recipe-categories';
-  import { defaultRecipeFilters, discoverRecipes, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
+  import { categoryFields, categoryLabels, recipeCategoryOptions, type CategoryField } from '$lib/domain/recipe-categories';
+  import { categoriesInSearch, defaultRecipeFilters, discoverRecipes, labelsInSearch, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { addDays, localDay, weekStart } from '$lib/domain/dates';
   import { nutrientKeys } from '$lib/domain/nutrition';
 
@@ -43,10 +44,14 @@
   const visible = $derived(discoverRecipes(recipes, filters, today));
   const active = $derived([
     filters.query.trim() && `Title matches “${filters.query.trim()}”`,
-    filters.label && `Label ${filters.label}`,
+    labelsInSearch(filters).length && `Labels ${labelsInSearch(filters).join(' or ')}`,
     filters.queued && 'Queue',
-    ...categoryFields.map((field) => filters.categories?.[field] && `${categoryLabels[field]} ${filters.categories[field]}`),
+    ...categoryFields.map((field) => {
+      const selected = categoriesInSearch(filters, field);
+      return selected.length && `${categoryLabels[field]} ${selected.join(' or ')}`;
+    }),
     filters.includes.trim() && `Includes ${filters.includes.trim()}`,
+    filters.includesAny?.trim() && `Includes any of ${filters.includesAny.trim()}`,
     filters.excludes.trim() && `Excludes ${filters.excludes.trim()}`,
     filters.minimumRating > 0 && `${filters.minimumRating}+ stars`,
     filters.minimumMinutes !== undefined && `Total time ≥ ${filters.minimumMinutes} min`,
@@ -79,11 +84,8 @@
     filters.nutrition = { ...filters.nutrition, [key]: { ...filters.nutrition?.[key], [bound]: Number.isFinite(value) ? value : undefined } };
   }
 
-  function setCategory(field: CategoryField, value: string) {
-    const categories = { ...filters.categories };
-    if (value) categories[field] = categoryOptions[field].find((item) => normalizeCategory(item) === value) ?? value;
-    else delete categories[field];
-    filters.categories = categories;
+  function setCategory(field: CategoryField, values: string[]) {
+    filters.categorySelections = { ...filters.categorySelections, [field]: values };
   }
 
   function setLastPlanned(value: string) {
@@ -143,7 +145,7 @@
 <div class="library-controls">
   <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
   <button class="secondary" class:selected={filters.queued} bind:this={queueFilter} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
-  <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option></select></label>
+  <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option><option value="ingredient-match">Most ingredients matched</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
   <button class="secondary" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>
@@ -166,7 +168,7 @@
   {/if}
 {/if}
 {#if showFilters}<section class="recipe-filters stack" aria-label="Recipe filters">
-  <div class="form-grid"><label>Include ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Recipe label<select aria-label="Recipe label" bind:value={filters.label}><option value="">All labels</option>{#each labels as label (label)}<option>{label}</option>{/each}</select></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum ingredients<select bind:value={filters.maximumIngredients}><option value={undefined}>Any number</option>{#each ingredientCountLimits as count (count)}<option value={count}>{count} or fewer</option>{/each}</select></label></div>
+  <div class="form-grid"><label>Include all ingredients<input bind:value={filters.includes} placeholder="Rice, lemon" maxlength="250" /></label><label>Include any ingredient<input bind:value={filters.includesAny} placeholder="Spinach, kale" maxlength="250" /></label><label>Exclude ingredients<input bind:value={filters.excludes} placeholder="Mushroom, milk" maxlength="250" /></label><label>Minimum rating<select aria-label="Minimum rating" bind:value={filters.minimumRating}><option value={0}>Any rating</option>{#each [1,2,3,4,5] as star}<option value={star}>{star} {star === 1 ? 'star' : 'stars'}</option>{/each}</select></label><label>Maximum ingredients<select bind:value={filters.maximumIngredients}><option value={undefined}>Any number</option>{#each ingredientCountLimits as count (count)}<option value={count}>{count} or fewer</option>{/each}</select></label></div>
   <div class="form-grid">
     <label>Minimum total minutes<input type="number" min="0" max="20160" bind:value={filters.minimumMinutes} /></label>
     <label>Maximum total minutes<input type="number" min="0" max="20160" bind:value={filters.maximumMinutes} /></label>
@@ -176,16 +178,14 @@
     <summary>Recipe categories</summary>
     <div class="form-grid">
       {#each categoryFields as field (field)}
-        {@const selected = normalizeCategory(filters.categories?.[field])}
-        <label>{categoryLabels[field]}<select value={selected} onchange={(event) => setCategory(field, event.currentTarget.value)}>
-          <option value="">Any {categoryLabels[field].toLowerCase()}</option>
-          {#if selected && !categoryOptions[field].some((option) => normalizeCategory(option) === selected)}
-            <option value={selected}>{filters.categories?.[field]}</option>
-          {/if}
-          {#each categoryOptions[field] as option (option)}<option value={normalizeCategory(option)}>{option}</option>{/each}
-        </select></label>
+        <RecipeFilterChoices label={categoryLabels[field]} options={categoryOptions[field]} selected={categoriesInSearch(filters, field)}
+          change={(values) => setCategory(field, values)} />
       {/each}
     </div>
+  </details>
+  <details class="planning-filters">
+    <summary>Recipe labels</summary>
+    <RecipeFilterChoices label="Recipe label" options={labels} selected={labelsInSearch(filters)} change={(values) => filters.labels = values} />
   </details>
   <details class="planning-filters">
     <summary>Planning history</summary>

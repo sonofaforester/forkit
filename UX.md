@@ -60,6 +60,8 @@ Open **Version history** from recipe detail while online. Select a saved version
 
 ## Recipe filter limits
 
+Under **Recipe categories** and **Recipe labels**, select one or more options in each group. Each choice has a remove button. Separate ingredients with commas in **Include all ingredients**, **Include any ingredient**, or **Exclude ingredients**. Choose **Most ingredients matched** to rank recipes by how many of the alternatives they use.
+
 Open **Recipe categories** in the editor to enter a course, cuisine, or main ingredient. The fields suggest values from your library. Under **Filters**, combine those categories with your other criteria and save the result as a named search.
 
 Expand **Planning history** to choose a minimum planning count, a last-planned cutoff, or **Never planned**. You can also hide recipes from the past two weeks and upcoming meals. Sort by **Most planned** to put frequently scheduled recipes first.

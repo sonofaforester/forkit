@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Match any selected value within each course, cuisine, main ingredient, or label filter and require a match in every active group. Let a cook require all listed ingredients, require at least one alternative, and exclude any listed ingredient. Sort by the number of distinct alternatives matched, with ties sorted by title. Save all choices and the sort in a named search that also works offline in the planner.
 - Organize recipes by course, cuisine, and main ingredient. Use named values in library filters and saved planner searches. Keep these fields with the recipe revision and preserve them through CSV import and export. A recipe URL can supply course or cuisine when the publisher includes them.
 - Combine US and metric volumes for the same ingredient, store, and aisle using an exact conversion before applying display units. Carry forward measured purchase coverage from the earlier separate rows. Keep weight separate from volume.
 - Edit a planned grocery item’s name, quantity, or unit for the active shopping list while keeping the pinned recipe intact. Matching compatible rows combine in the same store and aisle. Use plan details to clear an edit. Resetting the list or changing its dates clears shopping overrides.

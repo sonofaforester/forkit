@@ -35,6 +35,8 @@ const recipeFilters = z.object({
   minimumRating: z.number().int().min(0).max(5), neverPlanned: z.boolean(), sort: z.enum(recipeSorts).optional(),
   minimumTimesPlanned: z.literal(planningCountMinimums).optional(), lastPlannedMonthsAgo: z.literal(lastPlannedMonthMinimums).optional(),
   hideRecentlyPlanned: z.boolean().optional(), categories: recipeCategories,
+  categorySelections: z.partialRecord(z.enum(categoryFields), z.array(z.string().trim().min(1).max(categoryLengthLimit)).max(30)).optional(),
+  labels: z.array(name).max(30).optional(), includesAny: z.string().max(250).optional(),
   minimumMinutes: durationFilter, maximumMinutes: durationFilter, maximumPrepMinutes: durationFilter,
   maximumIngredients: z.literal(ingredientCountLimits).optional(), nutrition: z.partialRecord(z.enum(nutrientKeys), nutritionRange).optional()
 }).refine(({ minimumMinutes, maximumMinutes }) => minimumMinutes === undefined || maximumMinutes === undefined || minimumMinutes <= maximumMinutes,

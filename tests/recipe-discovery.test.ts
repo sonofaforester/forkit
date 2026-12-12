@@ -80,6 +80,20 @@ test('recipe categories apply together and match consistently in a saved planner
   assert.deepEqual(recipesForPlanning(entries, 'apple', 'saved', [{ id: 'saved', name: 'French apples', filters }]).map(({ title }) => title), ['Apple salad']);
 });
 
+test('multi-select recipe filters combine alternatives with required and excluded ingredients', () => {
+  const make = (title: string, course: string, labels: string[], names: string[]) => recipe(title, { categories: { course, cuisine: 'Italian' }, labels,
+    ingredients: names.map((name) => ({ id: name, name, original: name, section: '', amount: null, unit: '' })) });
+  const entries = [make('Alpha soup', 'Lunch', ['Fast'], ['Rice', 'Potato']), make('Zucchini soup', 'Dinner', ['Pantry'], ['Rice', 'Potato', 'Kale']),
+    make('Toast', 'Breakfast', ['Fast'], ['Rice', 'Kale']), make('Garlic soup', 'Lunch', ['Fast'], ['Rice', 'Potato', 'Garlic']),
+    make('Rice bowl', 'Lunch', ['Slow'], ['Rice', 'Kale']), make('Potato salad', 'Lunch', ['Fast'], ['Potato'])];
+  const filters = { ...defaultRecipeFilters, label: 'Legacy label', categories: { course: 'Breakfast', cuisine: 'Italian' },
+    categorySelections: { course: ['Lunch', 'Dinner'] }, labels: ['fast', 'Pantry'], includes: 'rice', includesAny: 'potato, kale, potato',
+    excludes: 'garlic', sort: 'ingredient-match' as const };
+  assert.deepEqual(discoverRecipes(entries, filters).map(({ title }) => title), ['Zucchini soup', 'Alpha soup']);
+  assert.deepEqual(discoverRecipes(entries, { ...filters, categorySelections: { course: [] } }).map(({ title }) => title),
+    ['Zucchini soup', 'Alpha soup', 'Toast']);
+});
+
 test('recipe discovery sorts missing values last and breaks ties by title', () => {
   const entries = [recipe('Zephyr', { rating: null }), recipe('Delta', { rating: 3, lastPlanned: '2026-12-11' }),
     recipe('Basil', { rating: 5, lastPlanned: '2026-12-12' }), recipe('Anise', { rating: 5, lastPlanned: '2026-12-12' })];

@@ -1317,6 +1317,75 @@ test('planning history filters account for older meals and pending changes while
   expect(synced.plan.some(({ id }) => id === recentMeal)).toBe(false);
 });
 
+test('saved searches combine multiple recipe categories, labels, and alternative ingredients', async ({ page, context }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const marker = crypto.randomUUID().slice(0, 8);
+  const lunch = `Lunch ${marker}`;
+  const dinner = `Dinner ${marker}`;
+  const fast = `Fast ${marker}`;
+  const pantry = `Pantry ${marker}`;
+  const alpha = `Apple stew ${marker}`;
+  const zeta = `Zucchini soup ${marker}`;
+  const titles = [alpha, zeta, `Garlic rice ${marker}`, `Breakfast toast ${marker}`];
+  const entries = [
+    { course: lunch, labels: [fast], ingredients: ['Rice', 'Potato'] },
+    { course: dinner, labels: [pantry], ingredients: ['Rice', 'Potato', 'Kale'] },
+    { course: lunch, labels: [pantry], ingredients: ['Rice', 'Potato', 'Garlic'] },
+    { course: 'Breakfast', labels: [fast], ingredients: ['Rice', 'Kale'] }
+  ];
+  for (const [index, entry] of entries.entries()) {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change: {
+      type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, labels: entry.labels, personalNotes: '', content: {
+        title: titles[index], description: '', imageUrl: '', sourceUrl: '', servings: null, yieldText: '', prepMinutes: null, cookMinutes: null,
+        ingredients: entry.ingredients.map((name) => ({ id: crypto.randomUUID(), name, original: name, amount: null, unit: '', section: '' })),
+        steps: [], prepNotes: '', categories: { course: entry.course }
+      }
+    } });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  }
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByPlaceholder('Search your recipes').fill(marker);
+  const cards = page.locator('.recipe-card');
+  await expect(cards).toHaveCount(4);
+  await page.getByRole('button', { name: 'Filters', exact: true }).click();
+  await page.getByLabel('Include all ingredients').fill('rice');
+  await page.getByLabel('Include any ingredient').fill('potato, kale');
+  await page.getByLabel('Exclude ingredients').fill('garlic');
+  await page.getByText('Recipe categories', { exact: true }).click();
+  const course = page.getByRole('combobox', { name: 'Course', exact: true });
+  await course.selectOption({ label: lunch });
+  await course.selectOption({ label: dinner });
+  await page.getByText('Recipe labels', { exact: true }).click();
+  const label = page.getByRole('combobox', { name: 'Recipe label', exact: true });
+  await label.selectOption({ label: fast });
+  await label.selectOption({ label: pantry });
+  await page.getByLabel('Sort recipes').selectOption('ingredient-match');
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText(zeta);
+  const search = `Pantry alternatives ${marker}`;
+  await page.getByLabel('New search name').fill(search);
+  await page.getByRole('button', { name: 'Save current search' }).click();
+  await expect(page.getByRole('option', { name: search, exact: true })).toBeAttached();
+  await page.getByRole('button', { name: `Remove course filter ${dinner}`, exact: true }).click();
+  await expect(course).toBeFocused();
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toContainText(alpha);
+  await page.getByRole('combobox', { name: 'Saved search' }).selectOption({ label: search });
+  await expect(cards).toHaveCount(2);
+  await expect(page.getByRole('button', { name: `Remove recipe label filter ${pantry}`, exact: true })).toBeVisible();
+  await context.setOffline(true);
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Recipe collection').selectOption({ label: search });
+  const options = dialog.getByRole('combobox', { name: 'Recipe', exact: true }).locator('option');
+  await expect(options).toHaveCount(3);
+  await expect(options.nth(1)).toHaveText(zeta);
+  await expect(options.nth(2)).toHaveText(alpha);
+});
+
 test('recipe categories survive offline edits, legacy saves, and saved planner searches', async ({ page, context }) => {
   await signIn(page, 'offline-planner@example.test');
   await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);

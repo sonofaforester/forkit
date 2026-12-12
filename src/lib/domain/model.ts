@@ -3,7 +3,7 @@ import { parseIngredient, type Ingredient } from './ingredients.ts';
 import { normalizeIngredient, type Contribution, type GroceryRow, type GroceryState } from './groceries.ts';
 import { divide, formatExactQuantity, multiply, type Quantity } from './quantities.ts';
 import type { FoodLogEntry, Nutrients, RecipeNutrition } from './nutrition.ts';
-import type { RecipeCategories } from './recipe-categories.ts';
+import type { CategoryField, RecipeCategories } from './recipe-categories.ts';
 import type { PlannerDisplay } from './planner-display.ts';
 
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
@@ -72,7 +72,7 @@ export type CopyWeekPreview = PlanPreview & { sourceStart: string; targetStart: 
 export type FreezerBatch = { id: string; recipeId: string; revisionId: string; name: string; frozenDay: string; total: number; available: number };
 export type Kitchen = { id: string; name: string; role: 'owner' | 'member' };
 export type KitchenMember = { id: string; label: string; role: 'owner' | 'member' };
-export const recipeSorts = ['title', 'rating', 'recently-planned', 'most-planned'] as const;
+export const recipeSorts = ['title', 'rating', 'recently-planned', 'most-planned', 'ingredient-match'] as const;
 export type RecipeSort = typeof recipeSorts[number];
 export const planningCountMinimums = [1, 3, 5, 10] as const;
 export const lastPlannedMonthMinimums = [1, 3, 6, 12] as const;
@@ -86,6 +86,9 @@ export type RecipeFilters = {
   lastPlannedMonthsAgo?: typeof lastPlannedMonthMinimums[number];
   hideRecentlyPlanned?: boolean;
   categories?: RecipeCategories;
+  categorySelections?: Partial<Record<CategoryField, string[]>>;
+  labels?: string[];
+  includesAny?: string;
 };
 export type ArchivedRecipeCursor = { id: string; archivedAt: string };
 export type ArchivedRecipe = ArchivedRecipeCursor & { title: string; revisionId: string };
