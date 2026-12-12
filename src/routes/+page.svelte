@@ -4,6 +4,7 @@
   import { applyOffline, isOfflineChange } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
+  import { downloadCsv } from '$lib/client/csv';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
   import { loadOffline, storeOffline, updateOffline, type OfflineRecord } from '$lib/client/storage';
   import { watchSessionTabs } from '$lib/client/session-tabs';
@@ -632,9 +633,7 @@
 
   function download() {
     if (!view) return;
-    const url = URL.createObjectURL(new Blob([exportRecipes(view.recipes)], { type: 'text/csv' }));
-    const link = document.createElement('a'); link.href = url; link.download = 'fork-it-recipes.csv'; link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1_000);
+    downloadCsv('fork-it-recipes.csv', exportRecipes(view.recipes));
   }
 
   function jump(day: string) { focus = day; if (isOnline) void refresh(); }

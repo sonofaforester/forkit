@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { addDays, localDay, weekStart } from '../../src/lib/domain/dates';
 import type { Change } from '../../src/lib/domain/commands';
@@ -635,7 +636,7 @@ test('moving a manual grocery item preserves its exact quantity and check state'
   });
 });
 
-test('grocery sharing and print keep aisles and remaining quantities', async ({ page }, testInfo) => {
+test('grocery sharing, print and offline CSV keep aisles and remaining quantities', async ({ page, context }, testInfo) => {
   await page.addInitScript((shareSheet) => {
     const capture = (text: string) => { document.documentElement.dataset.sharedGroceries = text; };
     Object.defineProperty(navigator, 'share', {
@@ -698,6 +699,33 @@ test('grocery sharing and print keep aisles and remaining quantities', async ({ 
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
   await page.emulateMedia({ media: 'screen' });
   await expect(page.getByRole('button', { name: 'Share list' })).toBeVisible();
+
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+  const pending = `crème, "vanilla" ${marker}`;
+  const input = page.getByLabel('Add grocery item');
+  const button = page.getByRole('button', { name: 'Add item', exact: true });
+  await input.fill(`1/3 tsp ${pending}`);
+  await button.click();
+  await expect(page.getByText('1 pending', { exact: true })).toBeVisible();
+  await expect(input).toHaveValue('');
+  await input.fill(`@shop ${marker}`);
+  await button.click();
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+  const event = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download CSV', exact: true }).click();
+  const download = await event;
+  expect(download.suggestedFilename()).toBe(`fork-it-groceries-${day}-to-${end}.csv`);
+  const csv = await readFile((await download.path())!, 'utf8');
+  expect(csv.startsWith('\uFEFF"Item","Quantity","Unit","Store","Aisle","From","Through"\r\n')).toBe(true);
+  const rows = csv.split('\r\n');
+  expect(rows).toContain(`"${lemons}","2","","${storeName}","Produce","${day}","${end}"`);
+  expect(rows).toContain(`"${rice}","1","cup","${storeName}","Pantry","${day}","${end}"`);
+  expect(rows).toContain(`"crème, ""vanilla"" ${marker}","'1/3","tsp","Unassigned","","${day}","${end}"`);
+  expect(rows).toContain(`"'@shop ${marker}","","","Unassigned","","${day}","${end}"`);
+  expect(csv).not.toContain(`checked ${marker}`);
+  expect(csv).not.toContain(`skipped ${marker}`);
 });
 
 test('shopping stays usable online when private browser storage is unavailable', async ({ page, context }, testInfo) => {

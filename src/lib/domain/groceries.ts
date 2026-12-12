@@ -116,13 +116,18 @@ export function groceryStatus(row: GroceryRow, state: GroceryState = unchecked) 
   return { status: 'needed' as const, remaining: row.amount };
 }
 
+export function groceryMeasurement(amount: Quantity, unit: string) {
+  if (unit === 'tsp') {
+    if (compare(amount, quantity(24)) >= 0) return { amount: multiply(amount, quantity(1, 48)), unit: 'cup' };
+    if (compare(amount, quantity(3)) >= 0) return { amount: multiply(amount, quantity(1, 3)), unit: 'tbsp' };
+  }
+  return { amount, unit };
+}
+
 export function displayGroceryAmount(amount: Quantity | null, unit: string): string {
   if (!amount) return '';
-  if (unit === 'tsp') {
-    if (compare(amount, quantity(24)) >= 0) return `${formatQuantity(multiply(amount, quantity(1, 48)))} cup`;
-    if (compare(amount, quantity(3)) >= 0) return `${formatQuantity(multiply(amount, quantity(1, 3)))} tbsp`;
-  }
-  return `${formatQuantity(amount)}${unit ? ` ${unit}` : ''}`;
+  const measurement = groceryMeasurement(amount, unit);
+  return [formatQuantity(measurement.amount), measurement.unit].filter(Boolean).join(' ');
 }
 
 export function displayRecipeAmount(amount: Quantity, rawUnit: string, metric: boolean): string {

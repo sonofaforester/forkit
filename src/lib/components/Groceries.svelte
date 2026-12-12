@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { Check, ChevronDown, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { Check, ChevronDown, Download, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
   import { flushSync } from 'svelte';
+  import { downloadCsv } from '$lib/client/csv';
+  import { exportGroceries } from '$lib/client/grocery-csv';
   import { api } from '$lib/client/requests';
   import PrintButton from '$lib/components/PrintButton.svelte';
   import { type Change } from '$lib/domain/commands';
@@ -38,9 +40,9 @@
   const shareGroups = $derived(stores.map((store) => {
     const rows = needed.filter((row) => row.storeId === store.id);
     const aisles = [...store.aisles, ''].map((aisle) => ({
-      name: aisle || (store.aisles.length ? 'No aisle assigned' : ''),
+      name: aisle,
+      label: aisle || (store.aisles.length ? 'No aisle assigned' : ''),
       items: rows.filter((row) => (store.aisles.includes(row.aisle) ? row.aisle : '') === aisle)
-        .map((row) => [displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' '))
     })).filter((aisle) => aisle.items.length);
     return { name: store.name, aisles };
   }).filter((store) => store.aisles.length));
@@ -90,8 +92,14 @@
 
   async function add(event: SubmitEvent) {
     event.preventDefault();
-    if (!itemText.trim()) return;
-    if (await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: itemText.trim(), storeId: '', aisle: '' })) itemText = '';
+    const submitted = itemText;
+    if (!submitted.trim()) return;
+    const added = await dispatch({ type: 'manual-add', listId: list.id, id: crypto.randomUUID(), input: submitted.trim(), storeId: '', aisle: '' });
+    if (added && itemText === submitted) itemText = '';
+  }
+
+  function itemLabel(row: Pick<ManualItem, 'amount' | 'unit' | 'name'>) {
+    return [displayGroceryAmount(row.amount, row.unit), row.name].filter(Boolean).join(' ');
   }
 
   async function shareList() {
@@ -99,8 +107,8 @@
     for (const store of shareGroups) {
       lines.push('', store.name);
       for (const aisle of store.aisles) {
-        if (aisle.name) lines.push(aisle.name);
-        lines.push(...aisle.items.map((item) => `- ${item}`));
+        if (aisle.label) lines.push(aisle.label);
+        lines.push(...aisle.items.map((item) => `- ${itemLabel(item)}`));
       }
     }
     if (!shareGroups.length) lines.push('', 'Nothing left to pick up.');
@@ -111,6 +119,10 @@
     } catch (cause) {
       if (!(cause instanceof DOMException) || cause.name !== 'AbortError') shareStatus = 'Sharing is unavailable in this browser. Use Print to save a copy.';
     }
+  }
+
+  function downloadList() {
+    downloadCsv(`fork-it-groceries-${list.start}-to-${list.end}.csv`, exportGroceries(shareGroups, list.start, list.end));
   }
 
   async function delivery() {
@@ -132,7 +144,7 @@
   </div>
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
-<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><PrintButton label="Print" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
+<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
 {#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
@@ -204,9 +216,9 @@
     <section>
       <h2>{store.name}</h2>
       {#each store.aisles as aisle}
-        {#if aisle.name}<h3>{aisle.name}</h3>{/if}
+        {#if aisle.label}<h3>{aisle.label}</h3>{/if}
         <ul>
-          {#each aisle.items as item}<li>{item}</li>{/each}
+          {#each aisle.items as item}<li>{itemLabel(item)}</li>{/each}
         </ul>
       {/each}
     </section>

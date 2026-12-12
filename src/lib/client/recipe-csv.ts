@@ -1,15 +1,9 @@
 import { parseIngredients } from '../domain/ingredients.ts';
 import { parseQuantity, quantity } from '../domain/quantities.ts';
 import type { Recipe, RecipeContent } from '../domain/model.ts';
+import { csvLine } from './csv.ts';
 
 const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time'];
-
-function csvLine(cells: string[]): string {
-  return cells.map((value) => {
-    const safe = /^[\t\r\n ]*[=+\-@]/.test(value) ? `'${value}` : value;
-    return `"${safe.replaceAll('"', '""')}"`;
-  }).join(',');
-}
 
 export function ingredientsText(ingredients: RecipeContent['ingredients']) {
   let section = '';
