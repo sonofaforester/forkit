@@ -7,18 +7,21 @@
   import { recipesForPlanning } from '$lib/domain/recipe-discovery';
   import PlannerRecipeFilters from './PlannerRecipeFilters.svelte';
 
-  let { view, day, today, online, disabled, dispatch, scheduled }: {
+  let { view, day, today, online, disabled, dispatch, scheduled, planning }: {
     view: WorkspaceView; day: string; today: string; online: boolean; disabled: boolean;
     dispatch: (change: Change) => Promise<boolean>; scheduled: (day: string) => void;
+    planning?: { slot: MealSlot; back: () => void };
   } = $props();
   let mode = $state<'inventory' | 'add' | 'plan' | 'adjust'>('inventory');
   let query = $state('');
   let showUnavailable = $state(false);
   let batchId = $state('');
   let observedAvailable = $state(0);
-  let date = $state('');
+  const initialDate = () => planning ? day : '';
+  let date = $state(initialDate());
   let portions = $state<number>();
-  let slot = $state<MealSlot>('Dinner');
+  const initialSlot = () => planning?.slot ?? 'Dinner';
+  let slot = $state<MealSlot>(initialSlot());
   let recipeId = $state('');
   let addPrep = $state(false);
   let recipeQuery = $state('');
@@ -31,7 +34,8 @@
   const recipe = $derived(recipeOptions.find(({ id }) => id === recipeId));
   const groups = $derived.by(() => {
     const byRecipe = new Map<string, FreezerBatch[]>();
-    const newestFirst = [...view.freezer].sort((a, b) => b.frozenDay.localeCompare(a.frozenDay) || a.id.localeCompare(b.id));
+    const candidates = planning ? view.freezer.filter((item) => item.available > 0 && date && item.frozenDay <= date) : view.freezer;
+    const newestFirst = [...candidates].sort((a, b) => b.frozenDay.localeCompare(a.frozenDay) || a.id.localeCompare(b.id));
     for (const item of newestFirst) {
       const group = byRecipe.get(item.recipeId);
       if (group) group.push(item);
@@ -69,9 +73,9 @@
     status = '';
     batchId = item.id;
     observedAvailable = item.available;
-    date = day < item.frozenDay ? item.frozenDay : day;
+    if (!planning) date = day < item.frozenDay ? item.frozenDay : day;
     portions = next === 'adjust' ? item.available : 1;
-    slot = 'Dinner';
+    if (!planning) slot = 'Dinner';
     void show(next);
   }
 
@@ -102,13 +106,15 @@
 {#if status}<p class="notice" role="status">{status}</p>{/if}
 {#if mode === 'inventory'}
   <div class="controls freezer-inventory-header">
-    <h3 tabindex="-1" bind:this={heading}><Snowflake size={21} aria-hidden="true" /> Freezer inventory</h3>
-    <button class="primary" type="button" disabled={readOnly || !view.recipes.some(({ onlyMe }) => !onlyMe)} onclick={startAdd}>New freezer batch</button>
+    <h3 tabindex="-1" bind:this={heading}><Snowflake size={21} aria-hidden="true" /> {planning ? 'Choose a freezer batch' : 'Freezer inventory'}</h3>
+    {#if planning}<button class="quiet" type="button" onclick={planning.back}>Back to add to plan</button>
+    {:else}<button class="primary" type="button" disabled={readOnly || !view.recipes.some(({ onlyMe }) => !onlyMe)} onclick={startAdd}>New freezer batch</button>{/if}
   </div>
   {#if view.freezer.length}
     <div class="form-grid">
       <label>Find frozen recipes<input type="search" bind:value={query} maxlength="250" /></label>
-      <label class="check-label touch-check"><input type="checkbox" bind:checked={showUnavailable} /> Include batches with no portions left</label>
+      {#if planning}<label>Meal date<input type="date" bind:value={date} required /></label>
+      {:else}<label class="check-label touch-check"><input type="checkbox" bind:checked={showUnavailable} /> Include batches with no portions left</label>{/if}
     </div>
     {#each groups as group (group.id)}
       <section class="freezer-recipe">
@@ -124,17 +130,17 @@
               <div class="controls">
                 <button class="secondary" type="button" aria-label={`Plan meal from ${item.name} frozen on ${item.frozenDay}`} disabled={readOnly || item.available < 1}
                   onclick={() => startBatch(item, 'plan')}>Plan meal</button>
-                <button class="quiet" type="button" aria-label={`Adjust stock for ${item.name} frozen on ${item.frozenDay}`} disabled={readOnly}
-                  onclick={() => startBatch(item, 'adjust')}>Adjust stock</button>
+                {#if !planning}<button class="quiet" type="button" aria-label={`Adjust stock for ${item.name} frozen on ${item.frozenDay}`} disabled={readOnly}
+                  onclick={() => startBatch(item, 'adjust')}>Adjust stock</button>{/if}
               </div>
             </li>
           {/each}
         </ul>
       </section>
-    {:else}<p>No matching freezer batches.</p>{/each}
+    {:else}<p>{planning ? 'No matching batches available on this date.' : 'No matching freezer batches.'}</p>{/each}
   {:else}<p>No freezer batches yet.</p>{/if}
 {:else}
-  <button class="quiet" type="button" onclick={() => show('inventory')}>Back to freezer inventory</button>
+  <button class="quiet" type="button" onclick={() => show('inventory')}>{planning ? 'Back to freezer batches' : 'Back to freezer inventory'}</button>
   <h3 tabindex="-1" bind:this={heading}>{mode === 'add' ? 'New freezer batch' : mode === 'plan' ? 'Plan frozen meal' : 'Adjust freezer stock'}</h3>
   {#if batch && mode !== 'add'}
     <p>{batch.name}</p>

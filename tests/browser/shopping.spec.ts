@@ -3666,7 +3666,7 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
     ingredients: [{ id: crypto.randomUUID(), section: '', original: '2 cups broth', name: 'broth', amount: { numerator: 2, denominator: 1 }, unit: 'cup' }], steps: ['Warm the broth.'], prepNotes: ''
   } })).status).toBe('applied');
   expect((await apply({ type: 'freezer-prep', id: batchId, recipeId, day, slot: 'Dinner', portions: 3, addPrepMeal: false })).status).toBe('applied');
-  const newerDay = addDays(day, 1);
+  const newerDay = addDays(mealDay, 1);
   await page.reload();
   await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -3684,15 +3684,34 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
   const planActions = dialog.getByRole('button', { name: new RegExp(`^Plan meal from ${marker} frozen on`) });
   await expect(planActions).toHaveCount(2);
   await expect(planActions.first()).toHaveAccessibleName(`Plan meal from ${marker} frozen on ${day}`);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await page.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  await dialog.getByLabel('Date', { exact: true }).fill(mealDay);
+  await dialog.getByRole('combobox', { name: 'Mealtime', exact: true }).selectOption('Lunch');
+  const freezerShortcut = dialog.getByRole('button', { name: 'Plan frozen meal', exact: true });
+  await freezerShortcut.click();
+  await dialog.getByRole('button', { name: 'Back to add to plan' }).click();
+  await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(mealDay);
+  await expect(dialog.getByRole('combobox', { name: 'Mealtime', exact: true })).toHaveValue('Lunch');
+  await freezerShortcut.click();
+  await dialog.getByLabel('Find frozen recipes').fill(marker);
+  await expect(planActions).toHaveCount(1);
+  const datePicker = dialog.getByLabel('Meal date', { exact: true });
+  await datePicker.fill(newerDay);
+  await expect(planActions).toHaveCount(2);
+  await datePicker.fill(mealDay);
+  await expect(planActions).toHaveCount(1);
   await planActions.first().click();
   await expect(dialog.getByText(`Frozen on ${day}. 3 available, 0 reserved or used.`)).toBeVisible();
-  await dialog.getByLabel('Meal date', { exact: true }).fill(mealDay);
+  await expect(datePicker).toHaveValue(mealDay);
+  await expect(dialog.getByRole('combobox', { name: 'Mealtime', exact: true })).toHaveValue('Lunch');
   await dialog.getByLabel('Portions', { exact: true }).fill('2');
   await dialog.getByRole('button', { name: 'Plan frozen meal' }).click();
   await expect(dialog).toHaveCount(0);
 
   const placed = await readKitchen();
   const frozen = placed.plan.find((entry) => entry.kind === 'frozen' && entry.title === marker)!;
+  expect(frozen).toMatchObject({ day: mealDay, slot: 'Lunch' });
   const reminder = placed.plan.find((entry) => entry.kind === 'note' && entry.thawFor === frozen.id)!;
   expect(reminder.day).toBe(addDays(mealDay, -1));
   expect(groceryRows({ ...placed, plan: [frozen, reminder], groceries: { ...placed.groceries, start: reminder.day, end: mealDay } })).toEqual([]);

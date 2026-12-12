@@ -48,7 +48,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -139,6 +139,7 @@
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
   const planRecipes = $derived(recipesForPlanning(view?.recipes ?? [], plannerRecipeQuery, plannerRecipeCollection, view?.savedSearches ?? [], currentDate));
+  const hasAvailableFrozen = $derived(view?.freezer.some(({ available }) => available > 0) ?? false);
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
   const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
@@ -148,6 +149,7 @@
     'recipe-editor': editingRecipe ? 'Edit recipe' : initialRecipe ? 'Review recipe' : 'New recipe',
     'recipe-detail': selected?.title ?? 'Recipe unavailable',
     'recipe-history': 'Recipe version history',
+    'add-frozen-plan': 'Plan frozen meal',
     'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan',
     'edit-plan': editEntry?.title ?? 'Edit plan',
     'freezer-prep-meal': 'Prep for freezer',
@@ -1058,8 +1060,10 @@
       {:else}<p>Recipe versions are unavailable.</p>{/if}
     {:else if dialog === 'plan-tools'}
       <PlanTools {view} day={focus} today={currentDate} online={isOnline} disabled={!canShop || busy || syncing} {dispatch} {close} {jump} />
-    {:else if dialog === 'freezer'}
-      <FreezerInventory {view} day={focus} today={currentDate} online={isOnline} disabled={!canShop || busy || syncing} {dispatch}
+    {:else if dialog === 'add-frozen-plan' || dialog === 'freezer'}
+      {@const fromPlanner = dialog === 'add-frozen-plan'}
+      <FreezerInventory {view} day={fromPlanner ? editDay : focus} today={currentDate} online={isOnline} disabled={!canShop || busy || syncing} {dispatch}
+        planning={fromPlanner ? { slot: editSlot, back: () => { dialog = 'add-plan'; void focusDialogHeading(); } } : undefined}
         scheduled={(date) => { panel = 'plan'; jump(date); close(); }} />
     {:else if dialog === 'cook'}
       <CookMode recipes={cooking} bind:activeKey={cookingKey} storageKey={`fork-it-cooking:${view.accountId}:${view.workspaceId}`} metric={metricUnits} setMetric={setMetricUnits} unitControlDisabled={!canShop || busy || syncing} />
@@ -1152,9 +1156,17 @@
             save={async (command) => { const saved = await dispatch(command); if (saved) close(); return saved; }} />
         {:else}
         {#if !isOnline && dialog === 'edit-plan' && editEntry?.kind === 'frozen'}<p>Reconnect to change this freezer meal.</p>{/if}
-        {#if dialog === 'add-plan' && view.recipes.some(({ onlyMe }) => !onlyMe)}
-          <button class="secondary" type="button" disabled={busy || syncing || !canSavePlan}
-            onclick={() => { batchPlanning = true; void focusDialogHeading(); }}>Plan multiple recipes</button>
+        {#if dialog === 'add-plan' && (view.recipes.some(({ onlyMe }) => !onlyMe) || hasAvailableFrozen)}
+          <div class="controls">
+            {#if view.recipes.some(({ onlyMe }) => !onlyMe)}
+              <button class="secondary" type="button" disabled={busy || syncing || !canSavePlan}
+                onclick={() => { batchPlanning = true; void focusDialogHeading(); }}>Plan multiple recipes</button>
+            {/if}
+            {#if hasAvailableFrozen}
+              <button class="secondary" type="button" disabled={!isOnline || !canShop || busy || syncing || !editDay}
+                onclick={() => { message = ''; dialog = 'add-frozen-plan'; void focusDialogHeading(); }}><Snowflake size={17} /> Plan frozen meal</button>
+            {/if}
+          </div>
         {/if}
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
