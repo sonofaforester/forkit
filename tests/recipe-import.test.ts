@@ -60,6 +60,21 @@ test('the importer recognizes structured data when HTML omits quotes around the 
   assert.deepEqual(parseRecipePage(`<script data-type=application/ld+json>${data}</script>`, ''), []);
 });
 
+test('a single recipe uses a confirmed visible title when its metadata repeats the branded page title', () => {
+  const article = 'A Weeknight Dinner with Lemon Beans | Garden Cookb';
+  const beans = { '@type': 'Recipe', name: article, recipeIngredient: ['1 cup white beans'], recipeInstructions: ['Stir in the lemon.'] };
+  const toast = { '@type': 'Recipe', name: 'Garlic toast', recipeIngredient: ['2 slices bread'] };
+  const header = `<title>${article}</title><meta property="og:site_name" content="Garden Cookbook">
+    <meta property="og:title" content="Lemon Beans - Garden Cookbook"><h1>Lemon <span>Beans</span></h1>`;
+  const build = (heading: string, data: unknown) => `${heading}<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+  const [draft] = parseRecipePage(build(header, beans), 'https://example.test/dinner');
+  assert.equal(draft.title, 'Lemon Beans');
+  assert.equal(draft.ingredients[0].original, '1 cup white beans');
+  assert.deepEqual(parseRecipePage(build(header, [beans, toast]), '').map(({ title }) => title), [article, 'Garlic toast']);
+  assert.equal(parseRecipePage(build(header.replace('Lemon <span>Beans</span>', 'Garden notes'), beans), '')[0]?.title, article);
+  assert.equal(parseRecipePage(build(header, { ...beans, name: 'Lemon and garlic beans' }), '')[0]?.title, 'Lemon and garlic beans');
+});
+
 test('a refused publisher request preserves the fallback and unsafe redirects stop before fetching', async (context) => {
   const publisher = 'https://www.delish.com/recipe';
   const stub = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));

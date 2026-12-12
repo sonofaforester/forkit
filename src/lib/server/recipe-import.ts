@@ -102,6 +102,36 @@ function nutrition(value: unknown, url: string): RecipeNutrition | null {
   return calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: url ? new URL(url).hostname : 'Imported recipe' };
 }
 
+function pageMetadata(html: string) {
+  const metadata = new Map<string, string>();
+  for (const [tag] of html.matchAll(/<meta\s+[^>]*>/gi)) {
+    const property = /(?:\sproperty|\sname)=["'](og:title|og:site_name|og:description|description)["']/i.exec(tag)?.[1].toLowerCase();
+    const value = /\scontent=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
+    if (property && value) metadata.set(property, clean(value[1] ?? value[2]));
+  }
+  return metadata;
+}
+
+function plainTitle(value: string) { return value.toLowerCase().replace(/\s+/g, ' ').trim(); }
+
+function withoutPublisher(title: string, publisher: string) {
+  const parts = /^(.*)\s+[|–—-]\s+(.+)$/.exec(title);
+  if (!parts) return title;
+  const suffix = plainTitle(parts[2]);
+  return suffix === publisher || (suffix.length >= 6 && publisher.startsWith(suffix)) ? parts[1].trim() : title;
+}
+
+function visibleRecipeTitle(html: string, title: string) {
+  const documentTitle = clean(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(html)?.[1]);
+  if (plainTitle(documentTitle) !== plainTitle(title)) return title;
+  const metadata = pageMetadata(html);
+  const publisher = plainTitle(metadata.get('og:site_name') ?? '');
+  if (!publisher || withoutPublisher(documentTitle, publisher) === documentTitle) return title;
+  const headings = [...html.matchAll(/<h1\b[^>]*>([\s\S]*?)<\/h1\s*>/gi)].map(([, value]) => clean(value));
+  const socialTitle = withoutPublisher(metadata.get('og:title') ?? '', publisher);
+  return headings.length === 1 && headings[0] && headings[0].length <= 250 && plainTitle(headings[0]) === plainTitle(socialTitle) ? headings[0] : title;
+}
+
 export function parseRecipePage(html: string, url: string, sourceUrl = url): RecipeContent[] {
   const byContent = new Map<string, RecipeContent>();
   const scripts = html.matchAll(/<script\b[^>]*\s+type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?=[\s>]))[^>]*>([\s\S]*?)<\/script\s*>/gi);
@@ -112,14 +142,13 @@ export function parseRecipePage(html: string, url: string, sourceUrl = url): Rec
       if (byContent.size === candidateLimit) return [...byContent.values()];
     }
   }
-  if (byContent.size) return [...byContent.values()];
+  if (byContent.size) {
+    const recipes = [...byContent.values()];
+    if (recipes.length === 1) recipes[0].title = visibleRecipeTitle(html, recipes[0].title);
+    return recipes;
+  }
   if (url && matchesHost(new URL(url).hostname, social)) {
-    const metadata = new Map<string, string>();
-    for (const [tag] of html.matchAll(/<meta\s+[^>]*>/gi)) {
-      const property = /(?:\sproperty|\sname)=["'](og:title|og:description|description)["']/i.exec(tag)?.[1].toLowerCase();
-      const value = /\scontent=(?:"([^"]*)"|'([^']*)')/i.exec(tag);
-      if (property && value) metadata.set(property, clean(value[1] ?? value[2]));
-    }
+    const metadata = pageMetadata(html);
     const caption = metadata.get('og:description') || metadata.get('description');
     if (caption) {
       const title = metadata.get('og:title');
