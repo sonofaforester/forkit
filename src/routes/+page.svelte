@@ -587,13 +587,17 @@
   }
 
   async function scan(event: Event) {
-    const files = Array.from((event.currentTarget as HTMLInputElement).files ?? []);
+    const input = event.currentTarget as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
     if (!files.length) return;
+    input.value = '';
+    const epoch = pasteEpoch;
     busy = true; message = '';
     try {
       const { recognizePhotos } = await import('$lib/client/recipe-ocr');
-      pastedRecipeText = await recognizePhotos(files, (status) => scanStatus = status);
-    } catch (cause) { message = describe(cause); }
+      const text = await recognizePhotos(files, (status) => { if (epoch === pasteEpoch) scanStatus = status; });
+      if (epoch === pasteEpoch) pastedRecipeText = text;
+    } catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }
     finally { busy = false; scanStatus = ''; }
   }
 

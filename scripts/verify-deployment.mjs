@@ -54,6 +54,11 @@ assert.equal(worker.status, 200, 'Service worker status');
 assert.match(worker.headers.get('content-type') ?? '', /javascript/);
 await worker.body.cancel();
 
+for (const file of ['worker.min.js', 'eng.traineddata.gz', 'tesseract-core-lstm.wasm.js', 'tesseract-core-simd-lstm.wasm.js', 'tesseract-core-relaxedsimd-lstm.wasm.js']) {
+  const response = await fetch(new URL(`/ocr/${file}`, origin), { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  assert.equal(response.status, 200, `Photo scanner asset ${file}`);
+}
+
 const workspace = await request('/api/workspace');
 assert.equal(workspace.status, 401, 'Anonymous workspace status');
 assert.match(workspace.headers.get('cache-control') ?? '', /\bno-store\b/);
@@ -69,4 +74,4 @@ assert.equal(recovery.status, 200, 'Password recovery status');
 assert.match(recovery.headers.get('cache-control') ?? '', /\bno-store\b/);
 assert.match(await recovery.text(), /Reset your password/);
 
-console.log('Verified database readiness, workspace and food log protection, password recovery, and installable app assets.');
+console.log('Verified database readiness, workspace and food log protection, password recovery, and installable app and photo scanner assets.');

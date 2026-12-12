@@ -10,3 +10,4 @@ playwright-report/
 test-results/
 supabase/.temp/
 coverage/
+static/ocr/

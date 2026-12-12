@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/prepare-ocr-assets.mjs",
     "dev": "vite dev",
+    "prebuild": "node scripts/prepare-ocr-assets.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
@@ -21,6 +23,7 @@
     "@sveltejs/adapter-cloudflare": "^10.0.0",
     "@sveltejs/kit": "^3.5.2",
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tesseract.js-data/eng": "1.0.0",
     "@types/node": "^22.20.8",
     "@types/pg": "^8.23.1",
     "cf": "^1.1.0",

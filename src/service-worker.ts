@@ -7,7 +7,7 @@ declare const self: ServiceWorkerGlobalScope;
 const prefix = 'fork-it-';
 const cacheName = `${prefix}${version}`;
 const offlinePages = new Set(['/', '/install']);
-const publicAssets = new Set([...immutable, ...assets].map(({ path }) => `/${path.replace(/^\//, '')}`));
+const publicAssets = new Set([...immutable, ...assets].map(({ path }) => `/${path.replace(/^\//, '')}`).filter((path) => !path.startsWith('/ocr/')));
 const offlineFiles = [...new Set([...offlinePages, ...publicAssets])];
 let preparing: Promise<void> | undefined;
 

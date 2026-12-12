@@ -20,7 +20,10 @@ export async function recognizePhotos(files: File[], update: (status: string) =>
   }
   const { createWorker } = await import('tesseract.js');
   update('Loading the text scanner…');
-  const worker = await createWorker('eng');
+  const worker = await createWorker('eng', 1, {
+    workerPath: '/ocr/worker.min.js', corePath: '/ocr', langPath: '/ocr', workerBlobURL: false,
+    errorHandler: () => { /* The failed operation rejects its own promise. */ }
+  });
   try {
     const pages: string[] = [];
     for (const [index, file] of files.entries()) {

@@ -14,6 +14,8 @@ Recipe photo uploads are compressed on-device and kept in Supabase PostgreSQL wi
 
 Open a recipe with an uploaded photo while online to save the photo for offline viewing on that device. The app keeps saved photos with the private kitchen snapshot and clears them when you sign out.
 
+Recipe photo scanning runs in the browser. The build packages the Tesseract worker, engine, and English language model with Fork It. These files load when you start scanning. [Tesseract.js](https://github.com/naptha/tesseract.js) · [Language data](https://github.com/naptha/tessdata)
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev` | Run the development app |

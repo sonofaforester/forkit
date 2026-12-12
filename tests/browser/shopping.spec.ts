@@ -168,6 +168,52 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('button', { name: new RegExp(`${first}.*80 min`) })).toBeVisible();
 });
 
+test('recipe photos scan on-device and preserve the editable recipe across two pages', async ({ page }, testInfo) => {
+  await signIn(page);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Paste link', exact: true }).click();
+
+  const title = 'Lemon Lentil Bowls';
+  const pages = [
+    [title, 'Serves 3', 'Ingredients:', '1 1/2 cups lentils', '2 tsp cumin'],
+    ['Directions:', '1. Rinse the lentils.', '2. Stir in the cumin.', 'Notes:', 'Serve warm.']
+  ];
+  const images = await page.evaluate((scans) => scans.map((lines) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 960;
+    canvas.height = 440;
+    const drawing = canvas.getContext('2d');
+    if (!drawing) throw new Error('Could not prepare the test scan');
+    drawing.fillStyle = '#fff';
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
+    drawing.fillStyle = '#000';
+    drawing.font = '44px Arial';
+    lines.forEach((line, index) => drawing.fillText(line, 55, 70 + index * 73));
+    return canvas.toDataURL('image/png').split(',')[1];
+  }), pages);
+  const appOrigin = new URL(page.url()).origin;
+  const scannerRequests: string[] = [];
+  page.on('request', (request) => { if (/tesseract|\/ocr\//i.test(request.url())) scannerRequests.push(request.url()); });
+  await page.getByLabel('Recipe photos', { exact: true }).setInputFiles(images.map((image, index) => ({
+    name: `page-${index + 1}.png`, mimeType: 'image/png', buffer: Buffer.from(image, 'base64')
+  })));
+
+  const scanned = page.getByLabel('Paste or review scanned text', { exact: true });
+  await expect(scanned).toHaveValue(/Rinse the lentils\.[\s\S]*Stir in the cumin\./, { timeout: 25_000 });
+  expect(scannerRequests.some((url) => new URL(url).pathname === '/ocr/worker.min.js')).toBe(true);
+  expect(scannerRequests.every((url) => new URL(url).origin === appOrigin)).toBe(true);
+  await page.getByRole('button', { name: 'Review recipe draft' }).click();
+  const draft = page.getByRole('dialog');
+  await expect(draft.getByLabel('Recipe name', { exact: true })).toHaveValue(title);
+  await expect(draft.getByLabel('Ingredients', { exact: true })).toHaveValue(/1 1\/2 cups lentils\s+2 tsp cumin/);
+  const savedTitle = `${title} ${testInfo.project.name}-${Date.now()}`;
+  await draft.getByLabel('Recipe name', { exact: true }).fill(savedTitle);
+  await draft.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(savedTitle) }).click();
+  await expect(draft.getByRole('heading', { name: savedTitle, exact: true })).toBeVisible();
+  await expect(draft.getByText('Stir in the cumin.', { exact: true })).toBeVisible();
+});
+
 test('the desktop clipper reviews markup from an open page without fetching the publisher', async ({ page, context }) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
