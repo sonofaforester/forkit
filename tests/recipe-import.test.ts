@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseRecipeJson, parseRecipePage } from '../src/lib/server/recipe-import.ts';
+import { fetchRecipes, parseRecipeJson, parseRecipePage } from '../src/lib/server/recipe-import.ts';
 
 test('a recipe page exposes distinct drafts and retains the originally pasted URL', () => {
   const soup = { '@type': 'Recipe', name: 'Fennel and bean soup', recipeYield: ['4 servings'], image: '/images/soup.jpg',
@@ -29,4 +29,19 @@ test('incomplete dishes remain editable and the picker has a bounded size', () =
   assert.equal(recipes[0].prepMinutes, null);
   assert.deepEqual(recipes[0].ingredients, []);
   assert.deepEqual(recipes[0].steps, []);
+});
+
+test('the importer recognizes structured data when HTML omits quotes around the type', () => {
+  const data = JSON.stringify({ '@type': 'Recipe', name: 'Sesame carrots' });
+  assert.equal(parseRecipePage(`<script type=application/ld+json class=publisher>${data}</script>`, '')[0]?.title, 'Sesame carrots');
+  assert.deepEqual(parseRecipePage(`<script data-type=application/ld+json>${data}</script>`, ''), []);
+});
+
+test('a refused publisher request preserves the fallback and unsafe redirects stop before fetching', async (context) => {
+  const publisher = 'https://www.delish.com/recipe';
+  const stub = context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 403 }));
+  await assert.rejects(() => fetchRecipes(publisher), /publisher refused this request/);
+  stub.mock.mockImplementation(async () => new Response(null, { status: 302, headers: { location: 'https://example.test/recipe' } }));
+  await assert.rejects(() => fetchRecipes(publisher), /site is not supported/);
+  assert.equal(stub.mock.callCount(), 2);
 });

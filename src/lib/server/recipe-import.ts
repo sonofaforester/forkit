@@ -4,7 +4,13 @@ import type { RecipeNutrition } from '../domain/nutrition.ts';
 import { parseQuantity } from '../domain/quantities.ts';
 import { recipeFromText } from '../domain/recipe-text.ts';
 
-const publishers = ['sallysbakingaddiction.com', 'allrecipes.com', 'seriouseats.com', 'budgetbytes.com', 'simplyrecipes.com', 'skinnytaste.com', 'recipetineats.com', 'cookieandkate.com', 'minimalistbaker.com', 'loveandlemons.com', 'bbcgoodfood.com', 'foodnetwork.com', 'kingarthurbaking.com', 'thekitchn.com'];
+const publishers = [
+  'allrecipes.com', 'bbcgoodfood.com', 'bonappetit.com', 'budgetbytes.com', 'cookieandkate.com', 'delish.com',
+  'food.com', 'foodandwine.com', 'foodnetwork.com', 'goodhousekeeping.com', 'kingarthurbaking.com',
+  'loveandlemons.com', 'minimalistbaker.com', 'natashaskitchen.com', 'recipetineats.com', 'sallysbakingaddiction.com',
+  'seriouseats.com', 'simplyrecipes.com', 'skinnytaste.com', 'southernliving.com', 'spendwithpennies.com',
+  'sugarspunrun.com', 'tasteofhome.com', 'tastesbetterfromscratch.com', 'tastingtable.com', 'thekitchn.com', 'thepioneerwoman.com'
+];
 const social = ['instagram.com', 'tiktok.com', 'youtube.com', 'youtu.be'];
 
 function matchesHost(hostname: string, candidates: string[]) {
@@ -88,10 +94,11 @@ function nutrition(value: unknown, url: string): RecipeNutrition | null {
 
 export function parseRecipePage(html: string, url: string, sourceUrl = url): RecipeContent[] {
   const byContent = new Map<string, RecipeContent>();
-  const scripts = html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi);
+  const scripts = html.matchAll(/<script\b[^>]*\s+type\s*=\s*(?:"application\/ld\+json"|'application\/ld\+json'|application\/ld\+json(?=[\s>]))[^>]*>([\s\S]*?)<\/script\s*>/gi);
   for (const [, data] of scripts) {
     for (const recipe of parseRecipeJson(data, url, sourceUrl)) {
-      byContent.set(candidateKey(recipe), recipe);
+      const key = candidateKey(recipe);
+      if (!byContent.has(key)) byContent.set(key, recipe);
       if (byContent.size === candidateLimit) return [...byContent.values()];
     }
   }
@@ -125,7 +132,8 @@ export function parseRecipeJson(data: string, url = '', sourceUrl = url): Recipe
     const title = clean(node.name);
     if (!title) continue;
     const recipe = recipeContent(node, title, url, sourceUrl);
-    byContent.set(candidateKey(recipe), recipe);
+    const key = candidateKey(recipe);
+    if (!byContent.has(key)) byContent.set(key, recipe);
     if (byContent.size === candidateLimit) break;
   }
   return [...byContent.values()];
@@ -153,7 +161,14 @@ export async function fetchRecipes(raw: string): Promise<RecipeContent[]> {
       url = urlForImport(location, url.href);
       continue;
     }
-    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) throw new Error('The recipe page could not be opened.');
+    if (response.status === 403 || response.status === 429) {
+      await response.body?.cancel();
+      throw new Error('The publisher refused this request. Try pasting the recipe text or adding it by hand.');
+    }
+    if (!response.ok || !response.body || !response.headers.get('content-type')?.includes('text/html')) {
+      await response.body?.cancel();
+      throw new Error('The recipe page could not be opened.');
+    }
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     let size = 0;
