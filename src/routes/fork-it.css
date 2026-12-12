@@ -219,20 +219,25 @@ dialog li { line-height: 1.65; }
   .manual-tools { grid-column: 2 / -1; }
 }
 
-.grocery-print { display: none; }
+.print-document { display: none; }
 
 @media print {
-  body, .workspace { color: black; background: white; }
-  .app-shell { display: block; }
+  :root, body, .workspace { color: black; background: white; }
+  .app-shell { display: block; min-height: 0; }
   .workspace { width: 100%; padding: 0; }
-  .navigation, .app-bar, .grocery-screen:has(+ .grocery-print), .page-heading button, .workspace:has(> .grocery-print) > .app-message { display: none; }
-  .grocery-print { display: block; color: black; }
-  .grocery-print h1 { font-size: 24pt; }
-  .grocery-print h2 { font-size: 16pt; margin-top: 1em; }
-  .grocery-print h3 { font-size: 12pt; margin-top: .5em; }
-  .grocery-print h1, .grocery-print h2, .grocery-print h3 { break-after: avoid; }
-  .grocery-print p { color: inherit; }
-  .grocery-print ul { list-style: none; padding-inline-start: 0; margin-block: .35em .75em; }
-  .grocery-print li { break-inside: avoid; margin-block: .2em; overflow-wrap: anywhere; }
+  .navigation, .app-bar, .grocery-screen:has(+ .grocery-print), .page-heading button,
+  .workspace:has(> .grocery-print) > .app-message,
+  body:not(:has(dialog[open])) .workspace:has(> .planner-print) > :not(.planner-print),
+  body:has(.recipe-print) :is(.app-shell, dialog),
+  body:has(.recipe-print) dialog::backdrop { display: none; }
+  .grocery-print, .recipe-print, body:not(:has(dialog[open])) .planner-print { display: block; }
+  .print-document { color: black; overflow-wrap: anywhere; }
+  .print-document h1 { font-size: 24pt; margin-bottom: .35em; }
+  .print-document h2 { font-size: 16pt; margin-top: 1em; }
+  .print-document h3 { font-size: 12pt; margin-top: .5em; }
+  .print-document h1, .print-document h2, .print-document h3, .print-document .ingredient-section { break-after: avoid; }
+  .print-document :is(a, p, small) { color: inherit; }
+  .print-document li { break-inside: avoid; margin-block: .2em; }
+  :is(.grocery-print, .planner-print) ul { list-style: none; padding-inline-start: 0; margin-block: .35em .75em; }
   .grocery-print li::before { content: '☐'; margin-inline-end: .5em; }
 }

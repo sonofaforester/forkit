@@ -293,7 +293,7 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
     await expect(rating).toBeEnabled();
     await resume();
     await expect(mirroredRating).toHaveValue('0');
-    await expect(mirror.getByText('Serve warm with yogurt.')).toBeVisible();
+    await expect(mirror.getByRole('dialog').getByText('Serve warm with yogurt.')).toBeVisible();
   } finally { await mirror.close(); }
 });
 
@@ -922,6 +922,84 @@ test('editing a library recipe keeps planned ingredients pinned until explicitly
     await row.getByRole('button', { name: `Sources for ${ingredientName}`, exact: true }).click();
     await expect.poll(horizontalOverflow).toEqual([]);
   }
+});
+
+test('recipe and planner printouts preserve the active servings, recipe version and calendar range', async ({ page }) => {
+  await signIn(page, 'planner@example.test');
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const day = localDay();
+  const id = crypto.randomUUID();
+  const title = `Picnic potatoes ${id.slice(0, 8)}`;
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: 'https://example.test/picnic-potatoes', imageUrl: '',
+    servings: { numerator: 4, denominator: 1 }, yieldText: '', prepMinutes: 10, cookMinutes: 30, prepNotes: 'Rinse first.',
+    steps: ['Roast the potatoes.', 'Add the dressing.'],
+    ingredients: [{ id: crypto.randomUUID(), section: 'Vegetables', original: '2 kg potatoes', name: 'potatoes', amount: { numerator: 2, denominator: 1 }, unit: 'kg' }]
+  };
+  const save = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId: initial.workspaceId, operationId: crypto.randomUUID(), change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await save({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: '' });
+  await save({ type: 'plan-add', id: crypto.randomUUID(), day, slot: 'Dinner', kind: 'recipe', recipeId: id, servings: { numerator: 6, denominator: 1 } });
+  const current: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const original = current.recipes.find((recipe) => recipe.id === id)!;
+  await save({ type: 'recipe-save', id, expectedRevision: original.revisionId, content: { ...content, steps: ['Use an updated method.'] }, labels: [], personalNotes: '' });
+  const optionalNote = `Outside the selected range ${id.slice(0, 8)}`;
+  await save({ type: 'plan-add', id: crypto.randomUUID(), day: addDays(day, 35), slot: 'Lunch', kind: 'note', title: optionalNote });
+
+  await page.reload();
+  await page.evaluate(() => { window.print = () => document.body.setAttribute('data-print-requested', 'true'); });
+  const planPrint = page.locator('.planner-print');
+  await expect(planPrint).toBeHidden();
+  await page.getByRole('button', { name: 'Print plan', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-print-requested', 'true');
+  await page.emulateMedia({ media: 'print' });
+  await expect(planPrint).toBeVisible();
+  await expect(planPrint).toContainText(`Dinner · ${title} Serves 6`);
+  await expect(planPrint).not.toContainText(optionalNote);
+  await expect(page.getByRole('button', { name: 'Planning tools' })).toHaveCount(0);
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByRole('button', { name: 'Month', exact: true }).click();
+  await page.emulateMedia({ media: 'print' });
+  await expect(planPrint.locator('p').first()).toHaveText(new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(day)));
+  await expect(planPrint).toContainText(title);
+  await expect(planPrint).not.toContainText(optionalNote);
+  await page.emulateMedia({ media: 'screen' });
+  await page.getByRole('button', { name: 'Week', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(title) }).click();
+  await page.getByRole('button', { name: 'View recipe', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Preview servings')).toHaveValue('6');
+  const recipePrint = page.locator('.recipe-print');
+  await expect(recipePrint).toBeHidden();
+  await page.evaluate(() => { document.body.removeAttribute('data-print-requested'); });
+  await dialog.getByRole('button', { name: 'Print recipe', exact: true }).click();
+  await expect(page.locator('body')).toHaveAttribute('data-print-requested', 'true');
+  await page.emulateMedia({ media: 'print' });
+  await expect(recipePrint.getByRole('heading', { name: title, exact: true })).toBeVisible();
+  await expect(recipePrint).toContainText('3 kg potatoes');
+  await expect(recipePrint.locator('ol > li')).toHaveText(content.steps);
+  await expect(recipePrint).toContainText('Rinse first.');
+  await expect(recipePrint.getByRole('link')).toHaveAttribute('href', content.sourceUrl);
+  await expect(planPrint).toBeHidden();
+  await expect(dialog).toHaveCount(0);
+  await page.emulateMedia({ media: 'screen' });
+  await dialog.getByLabel('Preview servings').fill('2');
+  await dialog.getByLabel('Show metric amounts').check();
+  await page.emulateMedia({ media: 'print' });
+  await expect(recipePrint).toContainText('Serves 2');
+  await expect(recipePrint).toContainText('1000 g potatoes');
+  await page.emulateMedia({ media: 'screen' });
+  await page.evaluate(() => {
+    const original = window.matchMedia.bind(window);
+    window.matchMedia = (query) => {
+      const result = original(query);
+      return query === '(display-mode: standalone)' ? Object.defineProperty(result, 'matches', { value: true }) : result;
+    };
+  });
+  await dialog.getByRole('button', { name: 'Print recipe', exact: true }).click();
+  await expect(dialog.getByText('If the print sheet did not open, open Fork It in your browser to print.')).toBeVisible();
 });
 
 test('menus and copied weeks preserve the order of independent planner entries', async ({ page }, testInfo) => {

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { ChevronLeft, ChevronRight, Plus, Copy, CalendarDays } from '@lucide/svelte';
   import { api } from '$lib/client/requests';
+  import PrintButton from '$lib/components/PrintButton.svelte';
   import { addDays, displayDay, weekStart } from '$lib/domain/dates';
   import { slots, type MealSlot, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
+  import { formatQuantity } from '$lib/domain/quantities';
 
   let { view, day, today, changeDay, add, edit, copy, tools, nutrition, online }: {
     view: WorkspaceView; day: string; today: string; changeDay: (day: string) => void;
@@ -19,6 +21,18 @@
   const monthEnd = $derived(new Date(Date.UTC(Number(day.slice(0, 4)), Number(day.slice(5, 7)), 0)).getUTCDate());
   const monthDates = $derived(Array.from({ length: monthEnd }, (_, index) => addDays(monthStart, index)));
   const monthOffset = $derived((new Date(`${monthStart}T00:00:00Z`).getUTCDay() + 6) % 7);
+  const dateHeading = $derived.by(() => {
+    if (mode === 'month') return displayDay(day, { month: 'long', year: 'numeric' });
+    if (mode === 'history') return 'Planner history';
+    return `${displayDay(start, { month: 'long', day: 'numeric' })} – ${displayDay(dates[6], { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  });
+  const printableDays = $derived.by(() => {
+    const printDates = mode === 'month' ? monthDates : dates;
+    const mealSlots = view.mealSlots ?? slots;
+    return printDates.map((date) => ({
+      date, entries: mealSlots.flatMap((slot) => view.plan.filter((entry) => entry.day === date && entry.slot === slot))
+    })).filter(({ entries }) => mode === 'week' || entries.length);
+  });
   const historyRows = $derived(remoteRows ?? (query.trim() ? view.plan.filter((entry) => entry.title.toLowerCase().includes(query.trim().toLowerCase())).slice().reverse() : []));
 
   $effect(() => {
@@ -48,14 +62,14 @@
       case 'frozen': return 'From the freezer';
       case 'ingredient': return 'Ingredient';
       case 'note': return 'Note';
-      case 'recipe': return entry.servings ? `Serves ${entry.servings.numerator / entry.servings.denominator}` : 'Recipe';
+      case 'recipe': return entry.servings ? `Serves ${formatQuantity(entry.servings)}` : 'Recipe';
     }
   }
 </script>
 
 <header class="page-heading"><div><h1>Meal plan</h1><p>{count ? `${count} planned ${count === 1 ? 'recipe' : 'recipes'} this week` : 'Choose what to cook this week.'}</p></div><button class="primary" onclick={() => add(day, 'Dinner')}><Plus size={19} /> Add to plan</button></header>
 <div class="planner-bar">
-  <div class="planner-date"><CalendarDays size={22} /><h2>{mode === 'month' ? displayDay(day, { month: 'long', year: 'numeric' }) : mode === 'history' ? 'Planner history' : `${displayDay(start, { month: 'long', day: 'numeric' })} – ${displayDay(dates[6], { month: 'short', day: 'numeric', year: 'numeric' })}`}</h2></div>
+  <div class="planner-date"><CalendarDays size={22} /><h2>{dateHeading}</h2></div>
   <div class="controls"><button class="icon-button" aria-label={`Previous ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(-1)}><ChevronLeft size={19} /></button><button class="secondary small" onclick={() => changeDay(today)}>Today</button><button class="icon-button" aria-label={`Next ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(1)}><ChevronRight size={19} /></button><button class="secondary small copy-week" onclick={copy}><Copy size={16} /> Copy week</button><button class="secondary small" onclick={tools}>Planning tools</button></div>
 </div>
 
@@ -64,6 +78,7 @@
   <button class="secondary small" aria-pressed={mode === 'month'} onclick={() => mode = 'month'}>Month</button>
   <button class="secondary small" aria-pressed={mode === 'history'} onclick={() => mode = 'history'}>History</button>
   <button class="secondary small" onclick={nutrition}>Food log</button>
+  {#if mode !== 'history'}<PrintButton label="Print plan" />{/if}
 </div>
 
 {#if mode === 'week'}
@@ -96,4 +111,23 @@
   <label>Search planned recipes, notes and ingredients<input bind:value={query} maxlength="250" placeholder="Search the meal plan" /></label>
   {#if searchStatus}<p role="status">{searchStatus}</p>{:else if !online}<p>Showing cached calendar entries while offline.</p>{/if}
   <div class="history-list">{#each historyRows as entry (entry.id)}<button class="secondary" onclick={() => { changeDay(entry.day); edit(entry); }}><strong>{entry.title}</strong><span>{displayDay(entry.day, { month: 'short', day: 'numeric', year: 'numeric' })} · {entry.slot}</span></button>{:else}<p>{query.trim() && remoteRows ? 'No matching plan entries.' : 'Enter a name or phrase to find a planned entry.'}</p>{/each}</div>
+{/if}
+
+{#if mode !== 'history'}
+  <section class="print-document planner-print" aria-label="Printable meal plan">
+    <h1>Fork It — Meal plan</h1>
+    <p>{dateHeading}</p>
+    {#each printableDays as { date, entries } (date)}
+      <section>
+        <h2>{displayDay(date, { weekday: 'long', month: 'long', day: 'numeric' })}</h2>
+        {#if entries.length}
+          <ul>
+            {#each entries as entry (entry.id)}
+              <li><strong>{entry.slot} · {entry.title}</strong> <small>{entry.completed ? 'Done · ' : ''}{itemText(entry)}</small></li>
+            {/each}
+          </ul>
+        {:else}<p>No meals planned.</p>{/if}
+      </section>
+    {:else}<p>No meals planned.</p>{/each}
+  </section>
 {/if}

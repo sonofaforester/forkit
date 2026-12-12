@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { Check, ChevronDown, ListPlus, Plus, Printer, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
+  import { Check, ChevronDown, ListPlus, Plus, Share2, ShoppingBasket, Undo2 } from '@lucide/svelte';
   import { flushSync } from 'svelte';
   import { api } from '$lib/client/requests';
+  import PrintButton from '$lib/components/PrintButton.svelte';
   import { type Change } from '$lib/domain/commands';
   import { displayGroceryAmount, groceryStatus, unchecked, type GroceryRow } from '$lib/domain/groceries';
   import { groceryRows, type ManualItem, type PlanEntry, type WorkspaceView } from '$lib/domain/model';
@@ -131,7 +132,7 @@
   </div>
   <button class="secondary small" onclick={editRange} disabled={!online}>Change dates</button>
 </section>
-<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" onclick={() => window.print()}><Printer size={16} /> Print</button>{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
+<div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><PrintButton label="Print" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
 <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
 {#if lastRemoved}<div class="notice app-message"><span>Removed {lastRemoved.name}.</span><button class="secondary small" disabled={!online} onclick={async () => { if (lastRemoved && await dispatch({ type: 'manual-restore', listId: list.id, id: lastRemoved.id, expectedVersion: lastRemoved.version + 1 })) lastRemoved = undefined; }}>Undo removal</button></div>{/if}
@@ -196,7 +197,7 @@
 </div>
 
 {#if printing}
-<section class="grocery-print" aria-label="Printable groceries">
+<section class="print-document grocery-print" aria-label="Printable groceries">
   <h1>Fork It — Groceries</h1>
   <p>{list.start} to {list.end}</p>
   {#each shareGroups as store}
