@@ -1,10 +1,10 @@
 import { createServerClient } from '@supabase/ssr';
+import { building } from '$app/env';
 import type { Handle } from '@sveltejs/kit/hooks';
 import { env } from 'cloudflare:workers';
 
 export const handle: Handle = async ({ event, resolve }) => {
-  const url = env.SUPABASE_URL;
-  const key = env.SUPABASE_PUBLISHABLE_KEY;
+  const { SUPABASE_URL: url, SUPABASE_PUBLISHABLE_KEY: key } = building ? {} : env;
   const client = url && key ? createServerClient(url, key, {
     cookies: {
       getAll: () => event.cookies.getAll(),
