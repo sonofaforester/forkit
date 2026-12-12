@@ -1,10 +1,10 @@
 import type { Change, CommandResult } from '$lib/domain/commands';
 import { addDays } from '$lib/domain/dates';
-import type { CopyWeekPreview, MenuPreview, PlanPreviewEntry } from '$lib/domain/model';
+import type { CopyWeekPreview, MealSlot, MenuPreview, PlanPreviewEntry } from '$lib/domain/model';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-plan' | 'freezer-adjust' }>;
+type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-prep-from-plan' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const copyableEntry = `p.kind <> 'frozen' and not exists (
@@ -41,6 +41,18 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
         and p.local_day=$3::date + m.day_offset and p.slot=m.slot
     ) order by p.local_day,p.display_order`, [ws, id, start]);
   return { id, name: menu.name, start, additions, overlaps: occupied.map(({ version, ...entry }) => entry), fingerprint: await previewFingerprint([id, start, additions, occupied]) };
+}
+
+async function saveFreezerBatch(db: Connection, ws: string, batch: {
+  id: string; recipeId: string; revision: string; title: string; day: string; slot: MealSlot; portions: number; addPrepMeal: boolean;
+}): Promise<CommandResult> {
+  const { id, recipeId, revision, title, day, slot, portions, addPrepMeal } = batch;
+  const result = await db.query(`insert into fork_it.freezer_batches(workspace_id,id,recipe_id,revision_id,frozen_day,portions)
+    values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [ws, id, recipeId, revision, day, portions]);
+  if (!result.rowCount) return review('That batch already exists.');
+  if (addPrepMeal) await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings)
+    values($1,gen_random_uuid(),$2,$3,'recipe',$4,$5,$6,$7)`, [ws, day, slot, `Prep for freezer: ${title}`, recipeId, revision, quantity(portions)]);
+  return done;
 }
 
 export async function applyPlanTool(db: Connection, ws: string, change: PlanningTool): Promise<CommandResult> {
@@ -138,11 +150,20 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
         where r.workspace_id=$1 and r.id=$2 and archived_at is null and r.private_to is null`, [ws, change.recipeId]);
       if (!recipe) return review('Choose an available recipe for this batch.');
       if (change.addPrepMeal && !recipe.servings) return review('Set the recipe yield before creating a scaled prep meal.');
-      const result = await db.query(`insert into fork_it.freezer_batches(workspace_id,id,recipe_id,revision_id,frozen_day,portions) values($1,$2,$3,$4,$5,$6) on conflict do nothing`, [ws, change.id, change.recipeId, recipe.revision, change.day, change.portions]);
-      if (!result.rowCount) return review('That batch already exists.');
-      if (change.addPrepMeal) await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings)
-        values($1,gen_random_uuid(),$2,$3,'recipe',$4,$5,$6,$7)`, [ws, change.day, change.slot, `Prep for freezer: ${recipe.title}`, change.recipeId, recipe.revision, quantity(change.portions)]);
-      return done;
+      return saveFreezerBatch(db, ws, { ...change, revision: recipe.revision, title: recipe.title });
+    }
+    case 'freezer-prep-from-plan': {
+      const { rows: [source] } = await db.query<{ recipeId: string; revision: string; title: string; hasYield: boolean; day: string; slot: MealSlot }>(
+        `select p.recipe_id as "recipeId",p.revision_id as revision,v.content->>'title' as title,
+          (v.content->>'servings') is not null as "hasYield",p.local_day::text as day,p.slot
+        from fork_it.plan_entries p
+        join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(p.workspace_id,p.recipe_id,p.revision_id)
+        join fork_it.recipes r on (r.workspace_id,r.id)=(p.workspace_id,p.recipe_id)
+        where p.workspace_id=$1 and p.id=$2 and p.version=$3 and p.kind='recipe' and r.private_to is null`,
+      [ws, change.sourceId, change.expectedVersion]);
+      if (!source) return review('The planned meal changed or is unavailable. Open it again before adding freezer portions.');
+      if (!source.hasYield) return review('Set the recipe yield and update the planned recipe version before adding freezer portions.');
+      return saveFreezerBatch(db, ws, { ...source, id: change.id, portions: change.portions, addPrepMeal: true });
     }
     case 'freezer-plan': {
       const { rows: [batch] } = await db.query<{ recipe_id: string; revision_id: string; title: string; frozen_day: string; available: number }>(`select b.recipe_id,b.revision_id,b.frozen_day::text,v.content->>'title' as title,

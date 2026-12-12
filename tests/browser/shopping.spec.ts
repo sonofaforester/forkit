@@ -3592,6 +3592,60 @@ test('cook mode restores recipe progress and timer deadlines and releases a late
   await expect(timer.getByRole('status')).toHaveText('Done');
 });
 
+test('prep from a planned meal adds only the extra grocery demand and keeps its pinned recipe', async ({ page }) => {
+  await signIn(page, 'offline-planner@example.test');
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const { workspaceId, timeZone } = await load();
+  const day = localDay(new Date(), timeZone);
+  const recipeId = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const sourceId = crypto.randomUUID();
+  const marker = recipeId.slice(0, 8);
+  const title = `Roasted squash ${marker}`;
+  const prepTitle = `Prep for freezer: ${title}`;
+  const ingredient = `winter squash ${marker}`;
+  const content: RecipeContent = { title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '',
+    prepMinutes: 10, cookMinutes: 30, steps: ['Roast until soft.'], prepNotes: '', ingredients: [{
+      id: crypto.randomUUID(), section: '', original: `4 ${ingredient}`, name: ingredient, amount: { numerator: 4, denominator: 1 }, unit: ''
+    }] };
+  const send = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { workspaceId, operationId: crypto.randomUUID(), change });
+    expect(response.status).toBe(200);
+    return JSON.parse(response.text);
+  };
+  const apply = async (change: Change) => expect(await send(change)).toEqual({ status: 'applied' });
+  await apply({ type: 'recipe-save', id: recipeId, revisionId, expectedRevision: null, content, labels: [], personalNotes: '' });
+  await apply({ type: 'plan-add', id: sourceId, day, slot: 'Dinner', kind: 'recipe', recipeId, recipeRevisionId: revisionId, servings: { numerator: 3, denominator: 2 } });
+  await apply({ type: 'recipe-save', id: recipeId, expectedRevision: revisionId, content: { ...content, ingredients: [] }, labels: [], personalNotes: '' });
+  await apply({ type: 'list-range', start: day, end: day });
+  const stale = { type: 'freezer-prep-from-plan', id: crypto.randomUUID(), sourceId, expectedVersion: 1, portions: 2 } as const;
+  expect(await send(stale)).toMatchObject({ status: 'review' });
+  const initial = await load();
+  expect(initial.freezer.some((batch) => batch.recipeId === recipeId)).toBe(false);
+  expect(groceryRows(initial).find((row) => row.name === ingredient)?.amount).toEqual({ numerator: 3, denominator: 2 });
+
+  await page.reload();
+  await page.getByRole('button', { name: new RegExp(`^${title}`) }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Prep for freezer', exact: true }).click();
+  await dialog.getByLabel('Extra portions to freeze').fill('2');
+  await expect(dialog.getByText(/Cook .* servings total/)).toContainText('The grocery list includes');
+  await dialog.getByRole('button', { name: 'Add freezer prep' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('Freezer batch and prep meal added.')).toBeVisible();
+  const prepared = await load();
+  expect(prepared.plan.find(({ id }) => id === sourceId)).toMatchObject({ revisionId, servings: { numerator: 3, denominator: 2 }, version: 0 });
+  const prep = prepared.plan.filter(({ title }) => title === prepTitle);
+  expect(prep).toHaveLength(1);
+  expect(prep[0]).toMatchObject({ day, slot: 'Dinner', revisionId, servings: { numerator: 2, denominator: 1 } });
+  const batches = prepared.freezer.filter((batch) => batch.recipeId === recipeId);
+  expect(batches).toHaveLength(1);
+  expect(batches[0]).toMatchObject({ revisionId, frozenDay: day, available: 2 });
+  expect(groceryRows(prepared).find((row) => row.name === ingredient)?.amount).toEqual({ numerator: 7, denominator: 2 });
+  await apply({ type: 'freezer-plan', id: crypto.randomUUID(), batchId: batches[0].id, day, slot: 'Lunch', portions: 1 });
+  expect(groceryRows(await load()).find((row) => row.name === ingredient)?.amount).toEqual({ numerator: 7, denominator: 2 });
+});
+
 test('frozen meals keep their linked thaw reminders and release portions on cancellation', async ({ page, context }, testInfo) => {
   await signIn(page);
   const marker = `Freezer soup ${testInfo.project.name}-${Date.now()}`;

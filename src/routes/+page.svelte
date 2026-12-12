@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { ArrowDown, ArrowUp, BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Wifi, X } from '@lucide/svelte';
+  import { ArrowDown, ArrowUp, BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Snowflake, Wifi, X } from '@lucide/svelte';
   import { applyOffline, canCopyPlannedEntry, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
@@ -39,7 +39,7 @@
   import { mealColors } from '$lib/domain/meal-colors';
   import { plannerNutrientLabels, plannerNutrients, type PlannerDisplaySetting } from '$lib/domain/planner-display';
   import type { ScheduledPrepReminder } from '$lib/domain/prep-reminders';
-  import { formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { add as addQuantities, formatExactQuantity, formatQuantity, parseQuantity, type Quantity } from '$lib/domain/quantities';
   import { recipesForPlanning, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
@@ -48,7 +48,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -95,6 +95,7 @@
   let allowDuplicate = $state(false);
   let useLatest = $state(false);
   let copyAsLeftover = $state(false);
+  let freezerExtraPortions = $state<number | undefined>();
   let editingPrep = $state<ScheduledPrepReminder>();
   let pasteUrl = $state('');
   let pastedRecipeText = $state('');
@@ -149,6 +150,7 @@
     'recipe-history': 'Recipe version history',
     'add-plan': batchPlanning ? 'Plan multiple recipes' : 'Add to plan',
     'edit-plan': editEntry?.title ?? 'Edit plan',
+    'freezer-prep-meal': 'Prep for freezer',
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
     'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
     pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV',
@@ -467,7 +469,7 @@
       const result = await sendCommand(command, record.view.accountId);
       if (result.status === 'review') {
         message = result.message ?? 'This edit needs review.';
-        if (change.type === 'freezer-adjust' || change.type === 'freezer-plan') await refresh();
+        if (change.type === 'freezer-adjust' || change.type === 'freezer-plan' || change.type === 'freezer-prep-from-plan') await refresh();
         return false;
       }
       if (recoveredBatchId) await discardGroceryBatch(recoveredBatchId);
@@ -638,6 +640,32 @@
     entryTitle = entry.title;
     servings = entry.kind === 'recipe' && entry.servings ? formatExactQuantity(entry.servings) : '';
     dialog = 'edit-plan';
+  }
+
+  function openFreezerPrep() {
+    freezerExtraPortions = 4;
+    message = '';
+    dialog = 'freezer-prep-meal';
+    void focusDialogHeading();
+  }
+
+  function backToPrepMeal() {
+    const entry = view?.plan.find(({ id }) => id === editEntry?.id);
+    if (!entry) { close(); return; }
+    updatePlan(entry);
+    void focusDialogHeading();
+  }
+
+  async function saveFreezerPrep(event: SubmitEvent) {
+    event.preventDefault();
+    const entry = editEntry;
+    const portions = freezerExtraPortions;
+    if (!entry || entry.kind !== 'recipe' || !entry.recipe.servings || portions === undefined || !isOnline) return;
+    if (await dispatch({ type: 'freezer-prep-from-plan', id: crypto.randomUUID(), sourceId: entry.id, expectedVersion: entry.version, portions })) {
+      close();
+      jump(entry.day);
+      message = 'Freezer batch and prep meal added.';
+    }
   }
 
   function openPlanCopy(entry: PlanEntry, asLeftover: boolean) {
@@ -1108,6 +1136,7 @@
           {#if 'recipe' in editEntry && editEntry.recipe}
             <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openPlannedRecipe(editEntry); }}>View recipe</button>
             <button class="secondary" onclick={() => { if (editEntry && 'recipe' in editEntry && editEntry.recipe) openCooking(editEntry.recipe, editEntry.id, editEntry); }}><ChefHat size={17} /> Start cooking</button>
+            {#if editEntry.kind === 'recipe'}<button class="secondary" type="button" disabled={!isOnline || !canShop || busy || syncing} onclick={openFreezerPrep}><Snowflake size={17} /> Prep for freezer</button>{/if}
           {/if}
           <button class="secondary" disabled={busy || syncing || !canSavePlan} onclick={async () => { if (editEntry && await dispatch({ type: 'plan-complete', id: editEntry.id, expectedVersion: editEntry.version, completed: !editEntry.completed })) close(); }}>{editEntry.completed ? 'Undo completion' : 'Mark as done'}</button>
           {#if canCopyPlannedEntry(editEntry, false)}<button class="secondary" disabled={busy || syncing || !canShop}
@@ -1145,6 +1174,22 @@
           <div class="dialog-actions">{#if dialog === 'edit-plan' && editEntry}<button type="button" class="quiet" disabled={busy || syncing || !canSavePlan} onclick={() => { if (editEntry) void removePlan(editEntry); }}>Remove meal</button>{/if}<button class="primary" disabled={busy || syncing || !canSavePlan}>Save</button></div>
         </form>
         {/if}
+      {:else if dialog === 'freezer-prep-meal' && editEntry?.kind === 'recipe'}
+        {@const recipeYield = editEntry.recipe.servings}
+        {@const mealServings = editEntry.servings ?? recipeYield}
+        <form class="stack" onsubmit={saveFreezerPrep}>
+          <p><strong>{editEntry.title}</strong> · {displayDay(editEntry.day, { dateStyle: 'medium' })} · {editEntry.slot}</p>
+          {#if recipeYield && mealServings}
+            <label>Extra portions to freeze<input type="number" min="1" max="1000" bind:value={freezerExtraPortions} required /></label>
+            {#if freezerExtraPortions && Number.isInteger(freezerExtraPortions) && freezerExtraPortions >= 1 && freezerExtraPortions <= 1000}
+              <p>Cook {formatQuantity(addQuantities(mealServings, { numerator: freezerExtraPortions, denominator: 1 }))} servings total. The grocery list includes {formatQuantity(mealServings)} for this meal and {freezerExtraPortions} for freezer prep.</p>
+            {/if}
+          {:else}<p>Set a yield on the recipe and update this meal to that version before adding freezer portions.</p>{/if}
+          <div class="dialog-actions">
+            <button type="button" class="quiet" disabled={busy || syncing} onclick={backToPrepMeal}>Back to meal</button>
+            <button class="primary" disabled={!recipeYield || !isOnline || !canShop || busy || syncing}>Add freezer prep</button>
+          </div>
+        </form>
       {:else if dialog === 'prep-reminder' && editingPrep}
         <form class="stack" onsubmit={(event) => { event.preventDefault(); void updatePrepReminder(false); }}>
           <p>Prep for {editingPrep.mealTitle}. A saved edit becomes a separate calendar note.</p>

@@ -88,6 +88,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint }),
     z.object({ type: z.literal('menu-remove'), id }),
     z.object({ type: z.literal('freezer-prep'), id, recipeId: id, day, slot, portions: z.number().int().min(1).max(1000), addPrepMeal: z.boolean() }),
+    z.object({ type: z.literal('freezer-prep-from-plan'), id, sourceId: id, expectedVersion: version, portions: z.number().int().min(1).max(1000) }),
     z.object({ type: z.literal('freezer-plan'), id, batchId: id, day, slot, portions: z.number().int().min(1).max(1000) }),
     z.object({ type: z.literal('freezer-adjust'), batchId: id, available: z.number().int().min(0).max(1000), expectedAvailable: z.number().int().min(0).max(10_000).optional() }),
     z.object({ type: z.literal('food-log-add'), id, day, slot, label: name, nutrients }),
