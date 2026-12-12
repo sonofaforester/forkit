@@ -21,7 +21,7 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
   if (!lineItems.length) error(400, 'There are no unchecked items to send.');
   if (lineItems.length > 100) error(400, 'Choose a shorter shopping date range before sending more than 100 items.');
   const response = await fetch('https://connect.instacart.com/idp/v1/products/products_link', {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(7_000),
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(7_000),
     headers: { Accept: 'application/json', Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ title: 'Fork It groceries', link_type: 'shopping_list', expires_in: 1, line_items: lineItems })
   }).catch(() => null);

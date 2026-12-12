@@ -1,12 +1,30 @@
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 
 const users = [
   { id: 'a34cbbb5-ad7c-4240-83d8-7f10ccedc5ac', email: 'cook@example.test' },
   { id: '5fb077c8-2c61-4605-8db7-2c6e34328afd', email: 'other@example.test' },
-  { id: '8573cc68-d18e-46ad-abe5-5e78f82c6314', email: 'planner@example.test' }
+  { id: '8573cc68-d18e-46ad-abe5-5e78f82c6314', email: 'planner@example.test' },
+  { id: 'c10d6c40-cffd-4ecf-96d2-f36fe83c105c', email: 'recovery-desktop@example.test' },
+  { id: 'cdaf4368-4aa1-43b7-946d-adf4dbe9c94d', email: 'recovery-iphone-webkit@example.test' },
+  { id: '6999206b-1b6a-4c64-ab9d-f0b3b9728760', email: 'builtin-desktop@example.test' },
+  { id: 'f8f54a8a-e414-4774-878b-27fdf0be5ad2', email: 'builtin-iphone-webkit@example.test' }
 ].map((user) => ({ ...user, aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {} }));
 const oauthCodes = new Map();
+const recoveryLinks = new Map();
+const recoveryCodes = new Map();
+const updatedPasswords = new Map();
+const recoveryTemplate = readFileSync(new URL('../../supabase/templates/recovery.html', import.meta.url), 'utf8');
+const recoveryHref = recoveryTemplate.match(/href="([^"]+)"/)?.[1];
+if (!recoveryHref) throw new Error('Recovery email template is missing its link.');
+
+/** @param {import('node:http').IncomingMessage} request */
+async function readJson(request) {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  return JSON.parse(body);
+}
 
 /** @param {(typeof users)[number]} user */
 function issue(user) {
@@ -23,6 +41,42 @@ createServer(async (request, response) => {
   const url = new URL(request.url ?? '/', 'http://127.0.0.1');
   const path = url.pathname;
   if (path === '/auth/v1/settings') return response.end(JSON.stringify({ external: { google: true } }));
+  if (path === '/test-mailbox') {
+    const email = url.searchParams.get('email');
+    const link = email?.startsWith('builtin-') ? recoveryCodes.get(email)?.link : recoveryLinks.get(email);
+    return response.end(JSON.stringify(link ?? null));
+  }
+  if (path === '/auth/v1/recover' && request.method === 'POST') {
+    const { email, code_challenge: challenge, code_challenge_method: method } = await readJson(request);
+    const redirect = url.searchParams.get('redirect_to');
+    if (redirect !== 'http://127.0.0.1:4173/auth/recovery' || method !== 's256' || !challenge || !users.some((user) => user.email === email)) {
+      response.statusCode = 403;
+      return response.end(JSON.stringify({ message: 'Email delivery failed' }));
+    }
+    if (recoveryLinks.has(email) || recoveryCodes.has(email)) {
+      response.statusCode = 429;
+      return response.end(JSON.stringify({ message: 'Try again later' }));
+    }
+    if (email.startsWith('builtin-')) {
+      const code = randomUUID();
+      recoveryCodes.set(email, { code, challenge, link: `${redirect}?code=${code}` });
+    } else {
+      recoveryLinks.set(email, recoveryHref.replace('{{ .SiteURL }}', new URL(redirect).origin).replace('{{ .TokenHash }}', randomUUID()));
+    }
+    return response.end('{}');
+  }
+  if (path === '/auth/v1/verify' && request.method === 'POST') {
+    const { token_hash, type } = await readJson(request);
+    for (const [email, link] of recoveryLinks) {
+      if (type !== 'recovery' || new URLSearchParams(new URL(link).hash.slice(1)).get('token_hash') !== token_hash) continue;
+      const user = users.find((entry) => entry.email === email);
+      if (!user) break;
+      recoveryLinks.delete(email);
+      return response.end(JSON.stringify(issue(user)));
+    }
+    response.statusCode = 403;
+    return response.end(JSON.stringify({ message: 'Expired or invalid link', code: 'otp_expired' }));
+  }
   if (path === '/auth/v1/authorize' && url.searchParams.get('provider') === 'google') {
     const callback = url.searchParams.get('redirect_to');
     const challenge = url.searchParams.get('code_challenge');
@@ -38,25 +92,37 @@ createServer(async (request, response) => {
     }
   }
   if (path === '/auth/v1/token' && request.method === 'POST') {
-    let body = '';
-    for await (const chunk of request) body += chunk;
-    const { email, password, auth_code: code, code_verifier: verifier } = JSON.parse(body);
+    const { email, password, auth_code: code, code_verifier: verifier } = await readJson(request);
     if (url.searchParams.get('grant_type') === 'pkce' && typeof code === 'string' && typeof verifier === 'string') {
+      const digest = createHash('sha256').update(verifier).digest('base64url');
+      for (const [email, recovery] of recoveryCodes) {
+        if (recovery.code !== code || recovery.challenge !== digest) continue;
+        const user = users.find((entry) => entry.email === email);
+        if (!user) break;
+        recoveryCodes.delete(email);
+        return response.end(JSON.stringify(issue(user)));
+      }
       const challenge = oauthCodes.get(code);
       oauthCodes.delete(code);
-      if (challenge === createHash('sha256').update(verifier).digest('base64url')) {
+      if (challenge === digest) {
         return response.end(JSON.stringify({ ...issue(users[0]), provider_token: 'fixture-google-access', provider_refresh_token: 'fixture-google-refresh' }));
       }
     }
     const user = users.find((entry) => entry.email === email);
-    if (user && password === 'test-password') return response.end(JSON.stringify(issue(user)));
+    if (user && password === (updatedPasswords.get(user.id) ?? 'test-password')) return response.end(JSON.stringify(issue(user)));
   } else if (path === '/auth/v1/user') {
     const token = request.headers.authorization?.split(' ')[1];
     const content = token?.split('.').slice(0, 2).join('.');
     if (content && token?.split('.')[2] === createHmac('sha256', 'fork-it-local-test-only').update(content).digest('base64url')) {
       const { sub } = JSON.parse(Buffer.from(content.split('.')[1], 'base64url').toString());
       const user = users.find((entry) => entry.id === sub);
-      if (user) return response.end(JSON.stringify(user));
+      if (user) {
+        if (request.method === 'PUT') {
+          const { password } = await readJson(request);
+          updatedPasswords.set(user.id, password);
+        }
+        return response.end(JSON.stringify(user));
+      }
     }
   } else if (path === '/auth/v1/logout') { response.statusCode = 204; return response.end(); }
   response.statusCode = 401;

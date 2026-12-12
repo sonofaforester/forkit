@@ -55,4 +55,9 @@ assert.equal(workspace.status, 401, 'Anonymous workspace status');
 assert.match(workspace.headers.get('cache-control') ?? '', /\bno-store\b/);
 await workspace.body.cancel();
 
-console.log('Verified database readiness, anonymous workspace protection, and installable app assets.');
+const recovery = await request('/auth/recovery');
+assert.equal(recovery.status, 200, 'Password recovery status');
+assert.match(recovery.headers.get('cache-control') ?? '', /\bno-store\b/);
+assert.match(await recovery.text(), /Reset your password/);
+
+console.log('Verified database readiness, anonymous workspace protection, password recovery, and installable app assets.');

@@ -562,6 +562,7 @@
         <button class="secondary" disabled={!browserConnected} onclick={switchSignedInAccount}>Sign out and switch accounts</button>
       {:else}
         <form class="stack" onsubmit={authenticate}><label>Email<input type="email" autocomplete="email" bind:value={email} required /></label><label>Password<input type="password" autocomplete={authMode === 'signin' ? 'current-password' : 'new-password'} minlength="8" bind:value={password} required /></label><button class="primary" disabled={busy || syncing || !configured || !browserConnected}>{authMode === 'signup' ? 'Create account' : 'Sign in'}</button></form>
+        {#if authMode === 'signin'}<a class="quiet" href="/auth/recovery">Forgot password?</a>{/if}
         {#if googleAvailable}<button class="secondary google-sign-in" disabled={busy || syncing || !browserConnected} onclick={signInWithGoogle}>Continue with Google</button>{/if}
         {#if !browserConnected && !message}<p class="notice" role="status">{record ? 'Connect to the internet to sign in.' : 'Connect to the internet to open your kitchen.'}</p>{/if}
         <button class="quiet auth-toggle" onclick={() => authMode = authMode === 'signin' ? 'signup' : 'signin'}>{authMode === 'signin' ? 'Create an account' : 'Already have an account? Sign in'}</button>
