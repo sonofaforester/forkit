@@ -28,6 +28,8 @@
   import RecipePhoto from '$lib/components/RecipePhoto.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
+  import PlannerRecipeFilters from '$lib/components/PlannerRecipeFilters.svelte';
+  import { recipesForPlanning } from '$lib/domain/recipe-discovery';
   import RecipeHistory from '$lib/components/RecipeHistory.svelte';
   import Recipes from '$lib/components/Recipes.svelte';
   import type { Change, Command } from '$lib/domain/commands';
@@ -84,7 +86,8 @@
   let editKind: 'recipe' | 'leftover' | 'ingredient' | 'note' = $state('recipe');
   let entryTitle = $state('');
   let chooseRecipe = $state('');
-  let plannerQueue = $state(false);
+  let plannerRecipeCollection = $state('all');
+  let plannerRecipeQuery = $state('');
   let batchPlanning = $state(false);
   let servings = $state('');
   let scaleText = $state('');
@@ -128,7 +131,7 @@
   const weekStartsOn = $derived(view?.weekStartsOn ?? defaultWeekStartsOn);
   const canShop = $derived.by(() => canStoreOffline || (isOnline && !record?.pending.length));
   const canSavePlan = $derived(canShop && (isOnline || dialog === 'add-plan' || (!!editEntry && canPlanOffline(editEntry))));
-  const planRecipes = $derived((view?.recipes ?? []).filter((recipe) => !recipe.onlyMe && (!plannerQueue || recipe.queued)));
+  const planRecipes = $derived(recipesForPlanning(view?.recipes ?? [], plannerRecipeQuery, plannerRecipeCollection, view?.savedSearches ?? []));
   const libraryRecipe = $derived(view?.recipes.find((recipe) => recipe.id === selectedRecipeId));
   const recipeMeal = $derived(view?.plan.find((entry): entry is PlannedRecipe => entry.id === recipeMealId && 'recipe' in entry && !!entry.recipe));
   const editRecipeId = $derived.by(() => editEntry && 'recipeId' in editEntry ? editEntry.recipeId : undefined);
@@ -608,10 +611,17 @@
   }
 
   function addPlan(day: string, slot: MealSlot, recipe?: Recipe) {
-    plannerQueue = false;
+    plannerRecipeCollection = 'all';
+    plannerRecipeQuery = '';
     batchPlanning = false;
     editDay = day; editSlot = slot; editKind = 'recipe'; entryTitle = ''; chooseRecipe = recipe?.id ?? view?.recipes.find((item) => !item.onlyMe)?.id ?? '';
     servings = recipe ? scaleText : ''; dialog = 'add-plan';
+  }
+
+  function changePlanRecipeFilters(query: string, collection: string) {
+    plannerRecipeQuery = query;
+    plannerRecipeCollection = collection;
+    if (!planRecipes.some(({ id }) => id === chooseRecipe)) { chooseRecipe = ''; servings = ''; }
   }
 
   function updatePlan(entry: PlanEntry) {
@@ -1096,7 +1106,7 @@
         {#if dialog === 'edit-plan' && editEntry?.kind === 'note' && editEntry.thawFor}
           <p>This reminder moves with the scheduled freezer meal.</p>
         {:else if dialog === 'add-plan' && batchPlanning}
-          <PlanRecipeBatch recipes={view.recipes} initialDay={editDay} initialSlot={editSlot} slots={view.mealSlots ?? slots}
+          <PlanRecipeBatch recipes={view.recipes} searches={view.savedSearches ?? []} initialDay={editDay} initialSlot={editSlot} slots={view.mealSlots ?? slots}
             disabled={busy || syncing || !canSavePlan} back={() => { batchPlanning = false; void focusDialogHeading(); }}
             save={async (command) => { const saved = await dispatch(command); if (saved) close(); return saved; }} />
         {:else}
@@ -1108,12 +1118,10 @@
         <form class="stack" onsubmit={savePlan}>
           {#if dialog === 'add-plan'}<label>Type<select bind:value={editKind}><option value="recipe">Recipe</option><option value="leftover">Leftover</option><option value="ingredient">Ingredient</option><option value="note">Note</option></select></label>
             {#if ['recipe', 'leftover'].includes(editKind)}
-              <label>Recipe collection<select value={plannerQueue ? 'queue' : 'all'} onchange={(event) => {
-                plannerQueue = event.currentTarget.value === 'queue';
-                if (!planRecipes.some(({ id }) => id === chooseRecipe)) { chooseRecipe = ''; servings = ''; }
-              }}><option value="all">All recipes</option><option value="queue">Queue</option></select></label>
+              <PlannerRecipeFilters query={plannerRecipeQuery} collection={plannerRecipeCollection}
+                searches={view.savedSearches ?? []} change={changePlanRecipeFilters} />
               <label>Recipe<select bind:value={chooseRecipe} onchange={() => servings = ''} required>
-                <option value="">{plannerQueue && !planRecipes.length ? 'No queued recipes available' : 'Choose a recipe'}</option>
+                <option value="">{planRecipes.length ? 'Choose a recipe' : 'No matching recipes available'}</option>
                 {#each planRecipes as recipe (recipe.id)}<option value={recipe.id}>{recipe.title}</option>{/each}
               </select></label>
             {:else}<label>{editKind === 'note' ? 'Note' : 'Ingredient'}<input bind:value={entryTitle} required maxlength="250" /></label>{/if}

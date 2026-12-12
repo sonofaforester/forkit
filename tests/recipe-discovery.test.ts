@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { Recipe } from '../src/lib/domain/model.ts';
-import { defaultRecipeFilters, discoverRecipes } from '../src/lib/domain/recipe-discovery.ts';
+import { defaultRecipeFilters, discoverRecipes, recipesForPlanning } from '../src/lib/domain/recipe-discovery.ts';
 
 function recipe(title: string, overrides: Partial<Recipe> = {}): Recipe {
   return {
@@ -38,6 +38,17 @@ test('advanced filters combine timing, ingredient count, and inclusive nutrition
     maximumIngredients: 5, nutrition: { calories: { max: 400 }, protein: { min: 25.5 }, fat: { max: 0 } } });
   assert.deepEqual(matches.map(({ title }) => title), ['Match']);
   assert.equal(discoverRecipes(entries, { ...defaultRecipeFilters, nutrition: { fat: {} } }).length, entries.length);
+});
+
+test('planner searches combine saved criteria and title terms and always exclude private recipes', () => {
+  const entries = [recipe('Green rice'), recipe('Ginger rice', { rating: 5 }), recipe('Brown rice', { rating: 5, onlyMe: true }),
+    recipe('Brown bread', { queued: false, rating: 5 })];
+  const searches = [{ id: 'favorites', name: 'Favorite rice', filters: { ...defaultRecipeFilters, query: 'rice', minimumRating: 4, sort: 'rating' as const } }];
+  assert.deepEqual(recipesForPlanning(entries, 'rIce ', 'favorites', searches).map(({ title }) => title), ['Ginger rice', 'Green rice']);
+  assert.deepEqual(recipesForPlanning(entries, 'green', 'favorites', searches).map(({ title }) => title), ['Green rice']);
+  assert.equal(recipesForPlanning(entries, 'bread', 'favorites', searches).length, 0);
+  assert.deepEqual(recipesForPlanning(entries, 'brown', 'all', searches).map(({ title }) => title), ['Brown bread']);
+  assert.equal(recipesForPlanning(entries, 'brown', 'queue', searches).length, 0);
 });
 
 test('recipe discovery sorts missing values last and breaks ties by title', () => {

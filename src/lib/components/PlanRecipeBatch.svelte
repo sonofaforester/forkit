@@ -1,25 +1,44 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import type { Change } from '$lib/domain/commands';
-  import type { MealSlot, Recipe } from '$lib/domain/model';
+  import PlannerRecipeFilters from './PlannerRecipeFilters.svelte';
+  import { recipesForPlanning } from '$lib/domain/recipe-discovery';
+  import type { MealSlot, Recipe, SavedSearch } from '$lib/domain/model';
   import { formatQuantity, parseQuantity } from '$lib/domain/quantities';
 
   type Batch = Extract<Change, { type: 'plan-add-recipes' }>;
   type Selection = { id: string; recipe: Recipe; slot: MealSlot; servings: string };
 
-  let { recipes, initialDay, initialSlot, slots, disabled, save, back }: {
-    recipes: Recipe[]; initialDay: string; initialSlot: MealSlot; slots: readonly MealSlot[]; disabled: boolean;
+  let { recipes, searches, initialDay, initialSlot, slots, disabled, save, back }: {
+    recipes: Recipe[]; searches: SavedSearch[]; initialDay: string; initialSlot: MealSlot; slots: readonly MealSlot[]; disabled: boolean;
     save: (command: Batch) => Promise<boolean>; back: () => void;
   } = $props();
   let day = $state(untrack(() => initialDay));
   let defaultSlot = $state(untrack(() => initialSlot));
   let query = $state('');
-  let queue = $state(false);
+  let collection = $state('all');
+  const pageSize = 12;
+  let visibleCount = $state(pageSize);
+  let recipePicker: HTMLFieldSetElement;
   let selected = $state<Selection[]>([]);
   let error = $state('');
-  const visible = $derived(recipes.filter((recipe) => !recipe.onlyMe && (!queue || recipe.queued)
-    && recipe.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())));
+  const visible = $derived(recipesForPlanning(recipes, query, collection, searches));
   const selectedIds = $derived(new Set(selected.map(({ recipe }) => recipe.id)));
+
+  function changeFilters(search: string, selectedCollection: string) {
+    query = search;
+    collection = selectedCollection;
+    visibleCount = pageSize;
+  }
+
+  async function showMore(event: MouseEvent) {
+    const firstNew = visibleCount;
+    visibleCount += pageSize;
+    if (event.detail === 0) {
+      await tick();
+      recipePicker.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')[firstNew]?.focus();
+    }
+  }
 
   function toggle(recipe: Recipe, checked: boolean) {
     if (checked) selected = [...selected, { id: crypto.randomUUID(), recipe, slot: defaultSlot, servings: '' }];
@@ -53,19 +72,19 @@
     <label>Mealtime for all<select value={defaultSlot} onchange={(event) => useSlot(event.currentTarget.value)} disabled={disabled}>
       {#each slots as slot}<option>{slot}</option>{/each}
     </select></label>
-    <label>Find recipes<input type="search" bind:value={query} maxlength="250" /></label>
-    <label>Recipe collection<select onchange={(event) => queue = event.currentTarget.value === 'queue'}>
-      <option value="all">All recipes</option><option value="queue">Queue</option>
-    </select></label>
   </div>
-  <fieldset class="stack recipe-batch-picker" disabled={disabled}>
+  <PlannerRecipeFilters {query} {collection} {searches} change={changeFilters} />
+  <fieldset class="stack recipe-batch-picker" bind:this={recipePicker} disabled={disabled}>
     <legend>Choose recipes</legend>
-    {#each visible as recipe (recipe.id)}
+    {#each visible.slice(0, visibleCount) as recipe (recipe.id)}
       <label class="check-label touch-check">
         <input type="checkbox" checked={selectedIds.has(recipe.id)} onchange={(event) => toggle(recipe, event.currentTarget.checked)} />
         {recipe.title}
       </label>
     {:else}<p>No matching recipes available to plan.</p>{/each}
+    {#if visibleCount < visible.length}
+      <button type="button" class="secondary" onclick={showMore}>Show more matching recipes</button>
+    {/if}
   </fieldset>
   {#if selected.length}
     <section class="stack" aria-label="Selected meals">
@@ -89,6 +108,5 @@
 <style>
   fieldset { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: .55rem; padding: .6rem .8rem; }
   legend { padding: 0 .25rem; font-weight: 600; overflow-wrap: anywhere; }
-  .recipe-batch-picker { max-height: 15rem; overflow: auto; gap: .15rem; }
-  @media (max-width: 700px) { .recipe-batch-picker { max-height: none; overflow: visible; } }
+  .recipe-batch-picker { gap: .15rem; }
 </style>

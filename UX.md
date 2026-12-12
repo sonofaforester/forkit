@@ -22,6 +22,8 @@ Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Deskto
 
 ## Plan multiple recipes
 
+Use **Find recipes** and **Recipe collection** for a single meal or a batch. Choose the library, Queue, or a saved search. In a batch, selected meals stay available below the matches as you refine the search.
+
 From **Add to plan**, choose **Plan multiple recipes**. Search the library or choose the Queue, then select recipes. Set one date and choose a mealtime for all selected recipes or a separate mealtime for each. Use the original yield or set servings for each recipe. Select **Plan recipes** to save the selection together.
 
 ## Repeat a meal or plan leftovers

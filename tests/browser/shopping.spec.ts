@@ -170,13 +170,14 @@ test('the planner uses the Queue offline and clears only scheduled bookmarks in 
   const todayRecipe = `Ginger rice ${suffix}`;
   const laterRecipe = `Lime beans ${suffix}`;
   const libraryRecipe = `Roast peppers ${suffix}`;
-  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const privateRecipe = `Private ginger rice ${suffix}`;
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
   const command = async (change: Change) => {
     const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
     expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
   };
-  for (const [index, title] of [todayRecipe, laterRecipe, libraryRecipe].entries()) {
-    await command({ type: 'recipe-save', id: ids[index], expectedRevision: null, personalNotes: '', labels: [], content: {
+  for (const [index, title] of [todayRecipe, laterRecipe, libraryRecipe, privateRecipe].entries()) {
+    await command({ type: 'recipe-save', id: ids[index], expectedRevision: null, initiallyPrivate: index === 3, personalNotes: '', labels: [], content: {
       title, description: '', imageUrl: '', sourceUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '',
       prepMinutes: null, cookMinutes: 20, ingredients: [], steps: ['Cook until tender.'], prepNotes: ''
     } });
@@ -184,6 +185,11 @@ test('the planner uses the Queue offline and clears only scheduled bookmarks in 
   await command({ type: 'recipe-queue', id: ids[0], queued: true });
   await command({ type: 'recipe-queue', id: ids[1], queued: true });
   await command({ type: 'recipe-rate', id: ids[0], rating: 4 });
+  await command({ type: 'recipe-rate', id: ids[3], rating: 5 });
+  const savedSearch = { id: crypto.randomUUID(), name: `Favorites ${suffix}` };
+  await command({ type: 'search-save', ...savedSearch, filters: {
+    query: suffix, label: '', queued: false, includes: '', excludes: '', minimumRating: 4, neverPlanned: false
+  } });
   await command({ type: 'plan-add', id: crypto.randomUUID(), day: addDays(date, 14), slot: 'Dinner', kind: 'recipe', recipeId: ids[1] });
   const revision = (await load()).recipes.find(({ id }) => id === ids[0])!.revisionId;
 
@@ -198,6 +204,20 @@ test('the planner uses the Queue offline and clears only scheduled bookmarks in 
   await expect(picker.locator(`option[value="${ids[0]}"]`)).toHaveText(todayRecipe);
   await expect(picker.locator(`option[value="${ids[1]}"]`)).toHaveText(laterRecipe);
   await expect(picker.locator(`option[value="${ids[2]}"]`)).toHaveCount(0);
+  const search = dialog.getByRole('searchbox', { name: 'Find recipes' });
+  await picker.selectOption(ids[1]);
+  await dialog.getByLabel('Servings').fill('2');
+  await search.press('Enter');
+  await expect(dialog).toBeVisible();
+  await search.fill('ginger');
+  await expect(picker).toHaveValue('');
+  await expect(dialog.getByLabel('Servings')).toHaveValue('');
+  await expect(picker.locator(`option[value="${ids[1]}"]`)).toHaveCount(0);
+  await search.fill('');
+  await dialog.getByLabel('Recipe collection').selectOption(savedSearch.id);
+  await expect(picker.locator(`option[value="${ids[0]}"]`)).toHaveText(todayRecipe);
+  await expect(picker.locator(`option[value="${ids[1]}"]`)).toHaveCount(0);
+  await expect(picker.locator(`option[value="${ids[3]}"]`)).toHaveCount(0);
   await picker.selectOption(ids[0]);
   await dialog.getByLabel('Date', { exact: true }).fill(date);
   await dialog.getByLabel('Mealtime').selectOption('Lunch');
@@ -329,6 +349,9 @@ test('multiple recipes can be planned offline with separate mealtimes and servin
   await batch.getByRole('checkbox', { name: titles[0], exact: true }).check();
   await expect(batch.getByRole('checkbox', { name: titles[1], exact: true })).toHaveCount(0);
   await batch.getByLabel('Recipe collection').selectOption('all');
+  await batch.getByRole('searchbox', { name: 'Find recipes' }).fill(titles[1]);
+  await expect(batch.getByRole('checkbox', { name: titles[0], exact: true })).toHaveCount(0);
+  await expect(batch.getByRole('group', { name: titles[0], exact: true })).toBeVisible();
   await batch.getByRole('checkbox', { name: titles[1], exact: true }).check();
   await batch.getByLabel('Mealtime for all').selectOption('Lunch');
   const soup = batch.getByRole('group', { name: titles[0], exact: true });

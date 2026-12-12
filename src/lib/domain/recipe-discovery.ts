@@ -1,4 +1,4 @@
-import type { Recipe, RecipeContent, RecipeFilters } from './model.ts';
+import type { Recipe, RecipeContent, RecipeFilters, SavedSearch } from './model.ts';
 import { nutrientKeys } from './nutrition.ts';
 
 export const defaultRecipeFilters = {
@@ -14,6 +14,14 @@ function terms(value: string): string[] {
 export function totalRecipeMinutes(recipe: RecipeContent): number | null {
   const { prepMinutes, cookMinutes, totalMinutes } = recipe;
   return totalMinutes ?? (prepMinutes === null || cookMinutes === null ? null : prepMinutes + cookMinutes);
+}
+
+export function recipesForPlanning(recipes: Recipe[], query: string, collection: string, searches: SavedSearch[]): Recipe[] {
+  const eligible = recipes.filter(({ onlyMe }) => !onlyMe);
+  const search = searches.find(({ id }) => id === collection);
+  if (!search) return discoverRecipes(eligible, { ...defaultRecipeFilters, query, queued: collection === 'queue' });
+  const title = query.trim().toLowerCase();
+  return discoverRecipes(eligible, search.filters).filter((recipe) => recipe.title.toLowerCase().includes(title));
 }
 
 function within(value: number | null | undefined, min?: number, max?: number): boolean {

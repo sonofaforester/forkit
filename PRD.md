@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- In the planner, search recipes by title within the library, Queue, or a saved search. Apply saved criteria and sorting to cached recipes offline. Keep recipes marked Only me out of the shared planner. Preserve the selected meals in a batch when the search changes.
 - Archive a recipe from the library and restore it while online. Archiving hides it from new plans and revokes existing recipe share links. Restoring returns the same recipe, with its versions and personal details. Existing meals keep their pinned versions, and revoked recipe links stay revoked.
 - Open a recipe’s version history while online to see saved versions and preview their original contents. Restore an earlier version as a new current version. Keep labels, personal notes, bookmarks, ratings, and existing meal pins intact. Ask the user to reload if a newer revision was saved after their preview.
 - Filter the recipe library by total time range, maximum prep time, maximum ingredient count, and per-serving calories, protein, carbs, or fat. Limits are inclusive and combine with active filters. Exclude recipes with missing values for an active time or nutrition filter. Save and restore these limits with a named search.
