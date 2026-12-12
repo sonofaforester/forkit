@@ -22,6 +22,7 @@
   import { displayRecipeAmount } from '$lib/domain/groceries';
   import { slots, type MealSlot, type PlanEntry, type Recipe, type RecipeContent } from '$lib/domain/model';
   import { divide, formatQuantity, multiply, parseQuantity, type Quantity } from '$lib/domain/quantities';
+  import { totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
   import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
@@ -553,9 +554,11 @@
         return dispatch({ type: 'recipe-save', id: editingRecipe?.id ?? crypto.randomUUID(), expectedRevision: editingRecipe?.revisionId ?? null, content, labels, personalNotes });
       }} {close} />
     {:else if dialog === 'recipe-detail' && selected}
+      {@const totalMinutes = totalRecipeMinutes(selected)}
       <div class="dialog-heading"><h2>{selected.title}</h2><button class="icon-button" aria-label="Close" onclick={close}><X size={20} /></button></div>
       {#if selected.imageUrl}<img class="detail-image" src={selected.imageUrl} alt="" referrerpolicy="no-referrer" />{/if}
       {#if selected.description}<p>{selected.description}</p>{/if}
+      {#if totalMinutes !== null}<p>Total time {totalMinutes} min</p>{/if}
       {#if selected.sourceUrl}<a href={selected.sourceUrl} target="_blank" rel="noreferrer">Original recipe <ExternalLink size={14} /></a>{/if}
       <div class="form-grid"><label>My rating<select value={selected.rating ?? 0} disabled={!isOnline || busy || syncing} onchange={async (event) => {
         const input = event.currentTarget;

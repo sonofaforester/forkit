@@ -18,6 +18,7 @@
   let yieldText = $state(start()?.yieldText ?? '');
   let prepMinutes: number | undefined = $state(start()?.prepMinutes ?? undefined);
   let cookMinutes: number | undefined = $state(start()?.cookMinutes ?? undefined);
+  let totalMinutes: number | undefined = $state(start()?.totalMinutes ?? undefined);
   let ingredients = $state(ingredientsText(start()?.ingredients ?? []));
   let steps = $state(start()?.steps.join('\n') ?? '');
   let prepNotes = $state(start()?.prepNotes ?? '');
@@ -39,7 +40,7 @@
     const base = servings.trim() ? parseQuantity(servings) : null;
     if (servings.trim() && (!base || base.numerator <= 0)) { issue = 'Enter a positive serving quantity, such as 4 or 1 1/2.'; return; }
     busy = true;
-    const content = { title: title.trim(), description, sourceUrl, imageUrl, servings: base, yieldText, prepMinutes: prepMinutes ?? null, cookMinutes: cookMinutes ?? null,
+    const content = { title: title.trim(), description, sourceUrl, imageUrl, servings: base, yieldText, prepMinutes: prepMinutes ?? null, cookMinutes: cookMinutes ?? null, totalMinutes: totalMinutes ?? null,
       ingredients: parseIngredients(ingredients), steps: steps.split(/\r?\n/).map((step) => step.trim()).filter(Boolean), prepNotes,
       nutrition: hasNutrition ? { calories, protein, carbs, fat, source: nutritionSource.trim() } : null };
     try { if (await save(content, labels.split(',').map((label) => label.trim()).filter(Boolean), notes)) close(); }
@@ -68,6 +69,7 @@
     <label>Yield notes<input bind:value={yieldText} placeholder="One 9-inch pie" maxlength="250" /></label>
     <label>Prep minutes<input type="number" bind:value={prepMinutes} min="0" max="10080" /></label>
     <label>Cook minutes<input type="number" bind:value={cookMinutes} min="0" max="10080" /></label>
+    <div><label>Total minutes<input type="number" bind:value={totalMinutes} min="0" max="20160" aria-describedby="elapsed-time-note" /></label><small id="elapsed-time-note">Include chilling or resting time.</small></div>
   </div>
   <div><label>Ingredients<textarea bind:value={ingredients} rows="5" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
   <label>Directions<textarea bind:value={steps} rows="5" placeholder="One step per line"></textarea></label>

@@ -21,6 +21,7 @@ export const recipeContent = z.object({
   servings: amount.nullable(), yieldText: z.string().max(250),
   prepMinutes: z.number().int().nonnegative().max(10_080).nullable(),
   cookMinutes: z.number().int().nonnegative().max(10_080).nullable(),
+  totalMinutes: z.number().int().nonnegative().max(20_160).nullable().optional(),
   ingredients: z.array(ingredient).max(250), steps: z.array(text).max(200), prepNotes: text,
   nutrition: nutrients.extend({ source: name }).nullable().optional()
 });

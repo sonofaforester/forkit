@@ -1,4 +1,4 @@
-import type { Recipe, RecipeFilters } from './model.ts';
+import type { Recipe, RecipeContent, RecipeFilters } from './model.ts';
 
 export const defaultRecipeFilters = {
   query: '', label: '', queued: false, includes: '', excludes: '', minimumRating: 0, neverPlanned: false, sort: 'title'
@@ -10,9 +10,9 @@ function terms(value: string): string[] {
   return value.toLowerCase().split(',').map((term) => term.trim()).filter(Boolean);
 }
 
-export function totalRecipeMinutes(recipe: Recipe): number | null {
-  const { prepMinutes, cookMinutes } = recipe;
-  return prepMinutes === null || cookMinutes === null ? null : prepMinutes + cookMinutes;
+export function totalRecipeMinutes(recipe: RecipeContent): number | null {
+  const { prepMinutes, cookMinutes, totalMinutes } = recipe;
+  return totalMinutes ?? (prepMinutes === null || cookMinutes === null ? null : prepMinutes + cookMinutes);
 }
 
 export function discoverRecipes(recipes: Recipe[], filters: RecipeFilters): Recipe[] {

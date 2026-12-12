@@ -17,11 +17,12 @@ test('Plan to Eat CSV preview retains multiline contents, discovers duplicates a
   assert.equal(rows[0].onlyMe, true);
   assert.equal(rows[0].recipe.prepMinutes, 10);
   assert.equal(rows[0].recipe.cookMinutes, 65);
+  assert.equal(rows[0].recipe.totalMinutes, null);
   assert.equal(rows[0].recipe.nutrition?.carbs, 30);
 });
 
 test('Fork It CSV round-trips recipe content, privacy and rating', () => {
-  const [source] = importRecipes('Title,Url,Ingredients,Directions,Rating,Private\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes');
+  const [source] = importRecipes('Title,Url,Ingredients,Directions,Rating,Private,Total Time\n"=Toast",https://example.com/toast,"Topping:\n1 tbsp jam\n#\n2 slices bread","Serve.\nEnjoy.",5,yes,01:15:00');
   const recipe: Recipe = { ...source.recipe, labels: source.labels, rating: source.rating, onlyMe: source.onlyMe, id: 'recipe', revisionId: 'revision', queued: false, personalNotes: '' };
   const [imported] = importRecipes(exportRecipes([recipe]));
   assert.equal(imported.recipe.sourceUrl, recipe.sourceUrl);
@@ -30,4 +31,5 @@ test('Fork It CSV round-trips recipe content, privacy and rating', () => {
   assert.deepEqual(imported.recipe.ingredients.map(({ section, original }) => [section, original]), [['Topping', '1 tbsp jam'], ['', '2 slices bread']]);
   assert.equal(imported.rating, 5);
   assert.equal(imported.onlyMe, true);
+  assert.equal(imported.recipe.totalMinutes, 75);
 });

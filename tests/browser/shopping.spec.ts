@@ -129,12 +129,13 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
 
   await startImport(unsupported);
   await expect(page.getByText('You can also upload a saved HTML copy of the recipe page.')).toBeVisible();
-  const savedPage = { '@type': 'Recipe', name: first, image: '/photos/soup.png', recipeIngredient: ['1 cup white beans'], recipeInstructions: ['Warm the beans.'] };
+  const savedPage = { '@type': 'Recipe', name: first, image: '/photos/soup.png', recipeIngredient: ['1 cup white beans'], recipeInstructions: ['Warm the beans.'], totalTime: 'PT1H15M' };
   await page.getByLabel('Recipe file').setInputFiles({ name: 'saved-recipe.html', mimeType: 'text/html',
     buffer: Buffer.from(`<script type="application/ld+json">${JSON.stringify(savedPage)}</script>`) });
   await expect(page.getByLabel('Recipe name')).toHaveValue(first);
   await expect(page.getByLabel('Source link')).toHaveValue(unsupported);
   await expect(page.getByLabel('Photo address')).toHaveValue('https://example.test/photos/soup.png');
+  await expect(page.getByLabel('Total minutes', { exact: true })).toHaveValue('75');
   await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
   await expect(page.getByRole('heading', { name: first, exact: true })).toBeVisible();
 
@@ -143,6 +144,12 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await page.getByRole('button', { name: 'Review recipe draft', exact: true }).click();
   await page.getByRole('button', { name: 'Open existing', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('heading', { name: first, exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByText('Total time 75 min', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await expect(page.getByLabel('Total minutes', { exact: true })).toHaveValue('75');
+  await page.getByLabel('Total minutes', { exact: true }).fill('80');
+  await page.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await expect(page.getByRole('button', { name: new RegExp(`${first}.*80 min`) })).toBeVisible();
 });
 
 test('the desktop clipper reviews markup from an open page without fetching the publisher', async ({ page, context }) => {
@@ -153,7 +160,7 @@ test('the desktop clipper reviews markup from an open page without fetching the 
   const publisher = await context.newPage();
   await publisher.route(sourceUrl, (route) => route.fulfill({ contentType: 'text/html', body: `<!doctype html><title>Spring lunch</title>
     <script type="application/ld+json">${JSON.stringify({ '@graph': [
-      { '@type': 'Recipe', name: 'Lemon chickpeas', recipeIngredient: ['1 cup chickpeas'], recipeInstructions: ['Toss with lemon.'], image: '/chickpeas.jpg' },
+      { '@type': 'Recipe', name: 'Lemon chickpeas', recipeIngredient: ['1 cup chickpeas'], recipeInstructions: ['Toss with lemon.'], image: '/chickpeas.jpg', totalTime: 'PT45M' },
       { '@type': 'Recipe', name: 'Cucumber salad', recipeIngredient: ['1 cucumber'], recipeInstructions: ['Slice the cucumber.'] }
     ] })}</script><a id="bookmark" href="#">Clip this page</a>` }));
   await publisher.goto(sourceUrl);
@@ -172,6 +179,7 @@ test('the desktop clipper reviews markup from an open page without fetching the 
     await expect(clipped.getByLabel('Source link')).toHaveValue(sourceUrl);
     await expect(clipped.getByLabel('Photo address')).toHaveValue('https://example.test/chickpeas.jpg');
     await expect(clipped.getByLabel('Ingredients', { exact: true })).toHaveValue('1 cup chickpeas');
+    await expect(clipped.getByLabel('Total minutes', { exact: true })).toHaveValue('45');
     await clipped.getByRole('button', { name: 'Cancel', exact: true }).click();
     const outlook: WorkspaceView = JSON.parse((await requestOn(clipped, '/api/workspace')).text);
     expect(outlook.recipes.some((recipe) => recipe.sourceUrl === sourceUrl)).toBe(false);
@@ -230,21 +238,30 @@ test('personal ratings follow a recipe revision and refresh an open detail on an
 test('a saved recipe search restores time filters and sorting after reload', async ({ page }, testInfo) => {
   await signIn(page);
   const marker = `Discovery ${testInfo.project.name}-${Date.now()}`;
-  for (const [suffix, rating, cookMinutes] of [['A', 3, 15], ['B', 5, 15], ['C', 4, null]] as const) {
+  for (const [suffix, rating, cookMinutes, totalMinutes] of [['A', 3, 15], ['B', 5, 15], ['C', 4, null], ['D', 5, 15, 90]] as const) {
     const change: Change = {
       type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null, initialRating: rating, labels: [], personalNotes: '',
       content: { title: `${marker} ${suffix}`, description: '', sourceUrl: '', imageUrl: '', servings: null, yieldText: '',
-        prepMinutes: 5, cookMinutes, ingredients: [], steps: [], prepNotes: '' }
+        prepMinutes: 5, cookMinutes, totalMinutes, ingredients: [], steps: [], prepNotes: '' }
     };
     const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change });
     expect(response.status).toBe(200);
     expect(JSON.parse(response.text).status).toBe('applied');
   }
+  const kitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const longer = kitchen.recipes.find(({ title }) => title === `${marker} D`)!;
+  const legacyContent: RecipeContent = { ...longer, description: 'Needs time to rest.' };
+  delete legacyContent.totalMinutes;
+  const legacySave = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), change: {
+    type: 'recipe-save', id: longer.id, expectedRevision: longer.revisionId, content: legacyContent, labels: [], personalNotes: ''
+  } });
+  expect(JSON.parse(legacySave.text)).toEqual({ status: 'applied' });
   await page.reload();
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   await page.getByPlaceholder('Search your recipes').fill(marker);
   const cards = page.locator('.recipe-card').filter({ hasText: marker });
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(4);
+  await expect(cards.filter({ hasText: `${marker} D` })).toContainText('90 min');
   await page.getByRole('combobox', { name: 'Sort recipes' }).selectOption('rating');
   await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByLabel('Maximum total minutes').fill('20');
@@ -255,7 +272,7 @@ test('a saved recipe search restores time filters and sorting after reload', asy
   await page.getByRole('button', { name: 'Save current search' }).click();
   await expect(page.getByRole('option', { name: marker, exact: true })).toBeAttached();
   await page.getByRole('button', { name: 'Clear filters' }).click();
-  await expect(cards).toHaveCount(3);
+  await expect(cards).toHaveCount(4);
   await page.reload();
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   await page.getByRole('button', { name: 'Filters', exact: true }).click();

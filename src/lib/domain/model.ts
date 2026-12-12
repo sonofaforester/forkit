@@ -15,6 +15,7 @@ export type RecipeContent = {
   yieldText: string;
   prepMinutes: number | null;
   cookMinutes: number | null;
+  totalMinutes?: number | null;
   ingredients: Ingredient[];
   steps: string[];
   prepNotes: string;

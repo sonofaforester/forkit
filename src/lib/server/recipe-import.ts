@@ -155,7 +155,7 @@ function recipeContent(recipe: RecordValue, title: string, url: string, sourceUr
   const yieldText = yields.find((value) => !/^\d+(?:\.\d+)?$/.test(value)) ?? yields[0] ?? '';
   const servings = yields.map(yieldCount).find((count) => count !== null) ?? null;
   return { title, description: clean(recipe.description), sourceUrl, imageUrl: image(recipe.image, url),
-    servings, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime),
+    servings, yieldText, prepMinutes: duration(recipe.prepTime), cookMinutes: duration(recipe.cookTime), totalMinutes: duration(recipe.totalTime),
     ingredients: parseIngredients(Array.isArray(recipe.recipeIngredient) ? recipe.recipeIngredient.map(clean).join('\n') : clean(recipe.recipeIngredient)),
     steps: instructions(recipe.recipeInstructions), prepNotes: instructions(recipe.recipeNotes).join('\n'), nutrition: nutrition(recipe.nutrition, url) };
 }

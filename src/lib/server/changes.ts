@@ -55,7 +55,9 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
         if (!result.rowCount) return changed;
       }
       const revision = crypto.randomUUID();
-      await db.query('insert into fork_it.recipe_revisions(workspace_id, recipe_id, id, content) values ($1, $2, $3, $4)', [ws, change.id, revision, change.content]);
+      const content = change.content.totalMinutes === undefined && existing?.content.totalMinutes != null
+        ? { ...change.content, totalMinutes: existing.content.totalMinutes } : change.content;
+      await db.query('insert into fork_it.recipe_revisions(workspace_id, recipe_id, id, content) values ($1, $2, $3, $4)', [ws, change.id, revision, content]);
       await db.query('update fork_it.recipes set current_revision_id = $3, labels = $4 where workspace_id = $1 and id = $2', [ws, change.id, revision, [...new Set(change.labels)]]);
       await db.query(`insert into fork_it.recipe_user_details(workspace_id, recipe_id, user_id, notes, rating) values ($1, $2, $3, $4, $5)
         on conflict (workspace_id, recipe_id, user_id) do update set notes = excluded.notes`, [ws, change.id, actor, change.personalNotes, existing ? null : change.initialRating ?? null]);

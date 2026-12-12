@@ -3,7 +3,7 @@ function clipRecipe(origin) {
   if (!/^https?:$/.test(location.protocol) || location.href.length > 2000) return;
   /** @type {Record<string, unknown>[]} */
   const recipes = [];
-  const fields = ['name', 'description', 'recipeYield', 'image', 'prepTime', 'cookTime', 'recipeIngredient', 'recipeInstructions', 'recipeNotes', 'nutrition'];
+  const fields = ['name', 'description', 'recipeYield', 'image', 'prepTime', 'cookTime', 'totalTime', 'recipeIngredient', 'recipeInstructions', 'recipeNotes', 'nutrition'];
   const clip = new URLSearchParams({ 'recipe-source': location.href });
   let full = false;
 

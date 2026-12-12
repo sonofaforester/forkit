@@ -2,7 +2,7 @@ import { parseIngredients } from '../domain/ingredients.ts';
 import { parseQuantity } from '../domain/quantities.ts';
 import type { Recipe, RecipeContent } from '../domain/model.ts';
 
-const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private'];
+const headers = ['Title', 'Description', 'Source URL', 'Photo URL', 'Serves', 'Yield', 'Prep Time', 'Cook Time', 'Ingredients', 'Directions', 'Notes', 'Tags', 'Calories Per Serving', 'Protein G', 'Carbs G', 'Fat G', 'Nutrition Source', 'Rating', 'Private', 'Total Time'];
 
 function csvLine(cells: string[]): string {
   return cells.map((value) => {
@@ -27,7 +27,7 @@ export function exportRecipes(recipes: Recipe[]): string {
     recipe.prepMinutes?.toString() ?? '', recipe.cookMinutes?.toString() ?? '',
     ingredientsText(recipe.ingredients), recipe.steps.join('\n'), recipe.prepNotes, recipe.labels.join(', '),
     recipe.nutrition?.calories.toString() ?? '', recipe.nutrition?.protein.toString() ?? '', recipe.nutrition?.carbs.toString() ?? '', recipe.nutrition?.fat.toString() ?? '', recipe.nutrition?.source ?? '',
-    recipe.rating?.toString() ?? '', recipe.onlyMe ? 'true' : 'false'
+    recipe.rating?.toString() ?? '', recipe.onlyMe ? 'true' : 'false', recipe.totalMinutes?.toString() ?? ''
   ]))].join('\r\n');
 }
 
@@ -90,7 +90,8 @@ export function importRecipes(csv: string, existingSources: string[] = []): Impo
       title, sourceUrl, description: get('description', 'summary'), imageUrl: get('photourl', 'imageurl', 'photo'),
       servings: parseQuantity(get('serves', 'servings')), yieldText: get('yield'),
       ingredients: parseIngredients(get('ingredients')), steps: get('directions', 'instructions', 'steps').split(/\r?\n/).filter(Boolean),
-      prepMinutes: minutes(get('preptime', 'prepminutes')), cookMinutes: minutes(get('cooktime', 'cookminutes')), prepNotes: get('notes', 'prepnotes'),
+      prepMinutes: minutes(get('preptime', 'prepminutes')), cookMinutes: minutes(get('cooktime', 'cookminutes')),
+      totalMinutes: minutes(get('totaltime', 'totalminutes')), prepNotes: get('notes', 'prepnotes'),
       nutrition: calories === null || protein === null || carbs === null || fat === null ? null : { calories, protein, carbs, fat, source: get('nutritionsource') || 'Imported recipe' }
     };
     const rating = /^[1-5](?:\.0+)?$/.test(get('rating')) ? Number(get('rating')) : null;

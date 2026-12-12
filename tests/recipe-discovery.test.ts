@@ -14,13 +14,14 @@ function recipe(title: string, overrides: Partial<Recipe> = {}): Recipe {
 test('recipe discovery combines filters and excludes unknown durations and missing ratings', () => {
   const mushroom = { id: 'mushroom', name: 'Mushroom', original: 'Mushroom', section: '', amount: null, unit: '' };
   const entries = [recipe('Rice bowl'), recipe('Rice pilaf', { cookMinutes: null }), recipe('Rice salad', { rating: null }),
+    recipe('Rice with overnight rest', { totalMinutes: 120 }), recipe('Rice with published total only', { prepMinutes: null, cookMinutes: null, totalMinutes: 18 }),
     recipe('Rice and mushrooms', { ingredients: [...recipe('base').ingredients, mushroom] }), recipe('Rice and beans', { lastPlanned: '2026-12-12' }),
     recipe('Rice pudding', { ingredients: [recipe('base').ingredients[0]] }), recipe('Rice rolls', { queued: false }), recipe('Rice plate', { labels: [] })];
   const filtered = discoverRecipes(entries, {
     ...defaultRecipeFilters, query: ' rICE ', label: 'Fast', queued: true, includes: 'rice, lemon', excludes: 'mushroom',
     minimumRating: 4, maximumMinutes: 20, neverPlanned: true
   });
-  assert.deepEqual(filtered.map(({ title }) => title), ['Rice bowl']);
+  assert.deepEqual(filtered.map(({ title }) => title), ['Rice bowl', 'Rice with published total only']);
 });
 
 test('recipe discovery sorts missing values last and breaks ties by title', () => {
