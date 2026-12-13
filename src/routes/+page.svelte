@@ -10,6 +10,7 @@
   import { watchSessionTabs } from '$lib/client/session-tabs';
   import { visibleRecipePhotos } from '$lib/client/recipe-photo-cache';
   import Groceries from '$lib/components/Groceries.svelte';
+  import BatchRecipeLinks from '$lib/components/BatchRecipeLinks.svelte';
   import AppUpdate from '$lib/components/AppUpdate.svelte';
   import MetricToggle from '$lib/components/MetricToggle.svelte';
   import MealSlotLabel from '$lib/components/MealSlotLabel.svelte';
@@ -51,7 +52,7 @@
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'samples' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'batch-links' | 'csv' | 'samples' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -111,6 +112,8 @@
   let recipeClip: RecipeClip | undefined = $state();
   let csvRows: (ImportRow & { id: string })[] = $state([]);
   let csvImporting = $state(false);
+  let batchLinkSaving = $state(false);
+  const importSaving = $derived(dialog === 'csv' ? csvImporting : dialog === 'batch-links' && batchLinkSaving);
   const csvSelected = $derived(csvRows.filter((row) => row.selected).length);
   let storeName = $state('');
   let aisles = $state('');
@@ -160,7 +163,7 @@
     'freezer-prep-meal': 'Prep for freezer',
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
     'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
-    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', samples: 'Sample recipes',
+    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', 'batch-links': 'Import multiple links', csv: 'Import recipes from CSV', samples: 'Sample recipes',
     settings: 'Settings', 'plan-tools': 'Planning tools', freezer: 'Freezer', 'food-log': 'Food log',
     cook: (cooking.find(({ key }) => key === cookingKey) ?? cooking[0])?.recipe.title ?? 'Cook mode',
     'shared-menu': incomingMenu?.title ?? 'Shared menu'
@@ -1049,10 +1052,10 @@
 {/if}
 
 {#if dialog && view && account === view.accountId && !record?.needsSignIn}
-  <dialog class:quick-dialog={dialog === 'range' || dialog === 'reset-list'} bind:this={dialogElement} use:showDialog oncancel={(event) => { if (dialog === 'csv' && csvImporting) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
+  <dialog class:quick-dialog={dialog === 'range' || dialog === 'reset-list'} bind:this={dialogElement} use:showDialog oncancel={(event) => { if (importSaving) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
     <header class="dialog-heading">
       <h2 id="active-dialog-title" tabindex="-1">{dialogTitle}</h2>
-      <button class="icon-button" type="button" aria-label="Close" disabled={dialog === 'csv' && csvImporting} onclick={close}><X size={20} /></button>
+      <button class="icon-button" type="button" aria-label="Close" disabled={importSaving} onclick={close}><X size={20} /></button>
     </header>
     {#key dialog}
     {#if dialog === 'recipe-editor'}
@@ -1251,8 +1254,18 @@
           </section>
         {:else}
         <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><div class="dialog-actions"><button type="button" class="secondary" disabled={busy} onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>{busy ? 'Importing…' : 'Import link'}</button></div></form>
+        <button class="quiet" type="button" disabled={!isOnline || busy || syncing} onclick={() => {
+          message = ''; dialog = 'batch-links'; void focusDialogHeading();
+        }}>Import multiple links</button>
         <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label>{#if pasteUrl && message}<small>You can also upload a saved HTML copy of the recipe page.</small>{/if}<label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => { message = ''; reviewImported(recipeFromText(pastedRecipeText, pasteUrl.trim())); }}>Review recipe draft</button></div>
         {/if}
+      {:else if dialog === 'batch-links'}
+        {#key `${view.accountId}:${view.workspaceId}`}
+          <BatchRecipeLinks initialLink={pasteUrl} recipes={view.recipes} online={isOnline} disabled={!canShop || busy || syncing} bind:saving={batchLinkSaving}
+            save={(id, content) => dispatch({ type: 'recipe-save', id, expectedRevision: null, content, labels: [], personalNotes: '' }, id)}
+            finished={(count) => { close(); message = `Imported ${count} ${count === 1 ? 'recipe' : 'recipes'}.`; }}
+            back={() => { message = ''; dialog = 'paste'; void focusDialogHeading(); }} />
+        {/key}
       {:else if dialog === 'samples'}
         <p>Open a recipe to make it your own. It joins your library when you save it.</p>
         <ul class="sample-recipe-list">

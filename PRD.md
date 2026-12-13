@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Review up to 100 recipe links together. Keep the submitted order, group repeated links, show failures per link, and let the cook retry failed pages. Require a choice when a page contains multiple recipes, and leave existing source links deselected. Save the selected drafts as independent recipes.
 - Filter entries by mealtime and type when copying dates, moving or swapping dates, or saving a menu. Match any selected option within each group and require a match in each group with choices. A swap uses the same filters on both ranges. Copy previews apply to the selected inputs.
 - Preview planned entries in a date range before removing a selection. Filter by mealtime or entry type and confirm the removals together. Require a fresh preview when the selection changes on the server. Return portions and remove linked thaw reminders when removing upcoming freezer meals. Undo completion before removing a completed freezer meal.
 - Change servings for selected planned recipes within a date range and optional mealtime. Preview the current servings and proposed amount for each meal with a saved recipe yield. Require a fresh preview when the eligible meals change. Apply the selection together, keep each pinned recipe revision, and recalculate grocery demand.

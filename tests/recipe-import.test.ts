@@ -1,5 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parseRecipeLinks } from '../src/lib/client/recipe-links.ts';
+
+test('batch links keep the first source, collapse repeated links, and flag invalid lines', () => {
+  assert.deepEqual(parseRecipeLinks(' HTTPS://EXAMPLE.test/recipe#step \r\nhttps://example.test/recipe\n\nfile:///recipe.html\nhttps://user@example.test/recipe\nhttps://example.test/recipe?q=2'), [
+    { input: 'HTTPS://EXAMPLE.test/recipe#step', url: 'HTTPS://EXAMPLE.test/recipe#step' },
+    { input: 'file:///recipe.html', url: null },
+    { input: 'https://user@example.test/recipe', url: null },
+    { input: 'https://example.test/recipe?q=2', url: 'https://example.test/recipe?q=2' }
+  ]);
+});
 import { fetchRecipes, parseRecipeJson, parseRecipePage } from '../src/lib/server/recipe-import.ts';
 
 test('a recipe page exposes distinct drafts and retains the originally pasted URL', () => {

@@ -971,6 +971,78 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('button', { name: new RegExp(`${first}.*80 min`) })).toBeVisible();
 });
 
+test('bulk recipe links keep successful drafts, retry failed pages, and review duplicates', async ({ page }, testInfo) => {
+  const marker = crypto.randomUUID().slice(0, 8);
+  const testEmail = `bulk-${testInfo.project.name}@example.test`;
+  const source = (path: string) => `https://recipe-fixture.test/${marker}/${path}`;
+  const links = { single: source('single'), multiple: source('multiple'), known: source('known'), recover: source('recover') };
+  const titles = { single: `Bean toast ${marker}`, first: `Herb stew ${marker}`, second: `Bean stew ${marker}`,
+    known: `Saved greens ${marker}`, recover: `Roast leeks ${marker}` };
+  const draft = (title: string, sourceUrl: string): RecipeContent => ({
+    title, sourceUrl, description: '', imageUrl: '', servings: { numerator: 2, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, ingredients: [], steps: ['Serve warm.'], prepNotes: ''
+  });
+  await page.addInitScript(({ links, drafts }) => {
+    const fetchOriginal = window.fetch.bind(window);
+    const requests: string[] = [];
+    Object.assign(window, { recipeLinkRequests: requests });
+    window.fetch = async (input, options) => {
+      if (input !== '/api/recipe-import' || options?.method !== 'POST') return fetchOriginal(input, options);
+      const { url } = JSON.parse(options.body as string);
+      requests.push(url);
+      if (url === links.recover && requests.filter((link) => link === url).length === 1) {
+        return Response.json({ message: 'The publisher refused this request.' }, { status: 422 });
+      }
+      const recipes = url === links.multiple ? [drafts.first, drafts.second] : [drafts[Object.keys(links).find((key) => links[key as keyof typeof links] === url) as keyof typeof drafts]];
+      return Response.json({ recipes });
+    };
+  }, { links, drafts: {
+    single: draft(titles.single, links.single), first: draft(titles.first, links.multiple), second: draft(titles.second, links.multiple),
+    known: draft(titles.known, links.known), recover: draft(titles.recover, links.recover)
+  } });
+
+  await signIn(page, testEmail);
+  const saved = await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), change: { type: 'recipe-save', id: crypto.randomUUID(), expectedRevision: null,
+      content: draft(titles.known, links.known), labels: [], personalNotes: '' }
+  });
+  expect(JSON.parse(saved.text)).toEqual({ status: 'applied' });
+  await page.reload();
+
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Paste link', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Recipe link', { exact: true }).fill(links.single);
+  await dialog.getByRole('button', { name: 'Import multiple links', exact: true }).click();
+  await expect(dialog.getByLabel('Recipe links', { exact: true })).toHaveValue(links.single);
+  await dialog.getByLabel('Recipe links', { exact: true }).fill([
+    links.single, links.multiple, links.known, links.recover, `${links.single}#instructions`, 'invalid recipe link'
+  ].join('\n'));
+  await dialog.getByRole('button', { name: 'Find recipes', exact: true }).click();
+  const preview = dialog.getByRole('region', { name: 'Review recipe links', exact: true });
+  await expect(preview.getByRole('heading')).toBeFocused();
+  await expect(preview.getByRole('checkbox', { name: titles.single, exact: true })).toBeChecked();
+  await expect(preview.getByRole('checkbox', { name: titles.known, exact: true })).not.toBeChecked();
+  await expect(preview.getByText('The publisher refused this request.', { exact: true })).toBeVisible();
+  await expect(preview.getByText('Enter a valid HTTP or HTTPS recipe link.', { exact: true })).toBeVisible();
+  await preview.getByRole('combobox', { name: /^Recipe from this page/ }).selectOption({ label: titles.second });
+  await preview.getByRole('button', { name: 'Retry failed links', exact: true }).click();
+  await expect(preview.getByRole('checkbox', { name: titles.recover, exact: true })).toBeChecked();
+  expect(await page.evaluate(() => (Reflect.get(window, 'recipeLinkRequests') as string[]).sort()))
+    .toEqual([links.single, links.multiple, links.known, links.recover, links.recover].sort());
+  await preview.getByRole('button', { name: 'Import selected recipes', exact: true }).click();
+  await expect(preview.getByRole('status')).toContainText('3 imported');
+  await preview.getByRole('button', { name: 'Done', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const kitchen: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  expect(kitchen.recipes.filter(({ title }) => title.endsWith(marker)).map(({ title, sourceUrl }) => ({ title, sourceUrl })))
+    .toEqual(expect.arrayContaining([
+      { title: titles.single, sourceUrl: links.single }, { title: titles.second, sourceUrl: links.multiple }, { title: titles.recover, sourceUrl: links.recover }
+    ]));
+  expect(kitchen.recipes.filter(({ sourceUrl }) => sourceUrl === links.known)).toHaveLength(1);
+  expect(kitchen.recipes.some(({ title }) => title === titles.first)).toBe(false);
+});
+
 test('recipe photos scan on-device and preserve the editable recipe across two pages', async ({ page }, testInfo) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();

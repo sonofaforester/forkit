@@ -82,6 +82,10 @@ Open **Archived recipes** from the library to see recent archives or load older 
 
 Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.
 
+## Import multiple recipe links
+
+In **Paste link**, choose **Import multiple links**, paste one URL per line, and select **Find recipes**. Review the pages in order. Choose a recipe when a page offers several and select which drafts to save. A duplicate starts deselected. Use **Retry failed links** to retry those pages while keeping the successful drafts. Keep the review open while the links are being read.
+
 ## Sample recipes
 
 In **Recipes**, open **Sample recipes** and choose **Review recipe** to open an editable draft. Cancel to leave the library as it was. Save the recipe to add it to your library and use it in the planner. The collection also works in a kitchen loaded on this device while offline.
