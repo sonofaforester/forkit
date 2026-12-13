@@ -15,5 +15,5 @@ export type SharedMenuEntry = {
 
 export type SharedContent = { title: string } & (
   | { kind: 'recipe'; content: RecipeContent }
-  | { kind: 'menu'; content: SharedMenuEntry[] }
+  | { kind: 'menu'; content: SharedMenuEntry[]; days?: number }
 );

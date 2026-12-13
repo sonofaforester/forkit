@@ -10,11 +10,22 @@ export function addDays(day: string, offset: number): string {
   return value.toISOString().slice(0, 10);
 }
 
+function isCalendarDay(day: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) && !day.startsWith('0000-') && Number.isFinite(Date.parse(day));
+}
+
+const dayMilliseconds = 86_400_000;
+
+export function dateRangeLength(start: string, end: string): number | null {
+  if (!isCalendarDay(start) || !isCalendarDay(end) || end < start) return null;
+  return (Date.parse(end) - Date.parse(start)) / dayMilliseconds + 1;
+}
+
 export function matchingDateRange(sourceStart: string, sourceEnd: string, targetStart: string) {
-  if (![sourceStart, sourceEnd, targetStart].every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && !day.startsWith('0000-'))) return null;
-  const span = Date.parse(sourceEnd) - Date.parse(sourceStart);
-  const destinationEnd = new Date(Date.parse(targetStart) + span);
-  if (!Number.isFinite(destinationEnd.getTime()) || span < 0 || destinationEnd.getUTCFullYear() > 9999) return null;
+  const length = dateRangeLength(sourceStart, sourceEnd);
+  if (length === null || !isCalendarDay(targetStart)) return null;
+  const destinationEnd = new Date(Date.parse(targetStart) + (length - 1) * dayMilliseconds);
+  if (!Number.isFinite(destinationEnd.getTime()) || destinationEnd.getUTCFullYear() > 9999) return null;
   const targetEnd = destinationEnd.toISOString().slice(0, 10);
   return { targetEnd, overlaps: sourceStart <= targetEnd && targetStart <= sourceEnd };
 }

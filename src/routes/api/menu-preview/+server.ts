@@ -17,5 +17,5 @@ export const GET: RequestHandler = async ({ locals, url }) => {
     await groceryList(db, workspace.id);
     return loadMenuPreview(db, workspace.id, input.data.menu, input.data.start);
   });
-  return preview ? json(preview) : json({ message: 'This menu is no longer available.' }, { status: 404 });
+  return preview ? json(preview) : json({ message: 'This menu or destination is unavailable.' }, { status: 404 });
 };

@@ -1087,6 +1087,7 @@
     {:else if dialog === 'food-log'}
       <FoodLog {view} startDay={focus} {dispatch} online={isOnline} busy={busy || syncing} />
     {:else if dialog === 'shared-menu' && incomingMenu}
+      {#if incomingMenu.days}<p>{incomingMenu.days} {incomingMenu.days === 1 ? 'day' : 'days'}</p>{/if}
       <ul>{#each incomingMenu.content as entry}<li>Day {entry.day_offset + 1} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
       {#if sharedMenuIssue}<p role="alert">{sharedMenuIssue}</p>{/if}
       <button class="primary" disabled={savingSharedMenu} onclick={async () => {

@@ -1,5 +1,5 @@
 import type { Change, CommandResult } from '$lib/domain/commands';
-import { addDays, matchingDateRange } from '$lib/domain/dates';
+import { addDays, dateRangeLength, matchingDateRange } from '$lib/domain/dates';
 import type { CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
@@ -41,8 +41,11 @@ export async function loadCopyWeekPreview(db: Connection, ws: string, dates: Pla
 }
 
 export async function loadMenuPreview(db: Connection, ws: string, id: string, start: string): Promise<MenuPreview | null> {
-  const { rows: [menu] } = await db.query<{ name: string }>('select name from fork_it.menus where workspace_id=$1 and id=$2', [ws, id]);
+  const { rows: [menu] } = await db.query<{ name: string; days: number }>(
+    'select name,day_count as days from fork_it.menus where workspace_id=$1 and id=$2', [ws, id]);
   if (!menu) return null;
+  const end = addDays(start, menu.days - 1);
+  if (!dateRangeLength(start, end)) return null;
   const { rows: additions } = await db.query<PlanPreviewEntry>(`select id,($3::date + day_offset)::text as day,slot,title
     from fork_it.menu_entries where workspace_id=$1 and menu_id=$2 order by day_offset,display_order`, [ws, id, start]);
   const { rows: occupied } = await db.query<PlanPreviewEntry & { version: number }>(`select p.id,p.local_day::text as day,p.slot,p.title,p.version
@@ -50,7 +53,9 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
       select 1 from fork_it.menu_entries m where (m.workspace_id,m.menu_id)=($1,$2)
         and p.local_day=$3::date + m.day_offset and p.slot=m.slot
     ) order by p.local_day,p.display_order`, [ws, id, start]);
-  return { id, name: menu.name, start, additions, overlaps: occupied.map(({ version, ...entry }) => entry), fingerprint: await previewFingerprint([id, start, additions, occupied]) };
+  const fingerprintInput = menu.days === 7 ? [id, start, additions, occupied] : [id, start, end, additions, occupied];
+  return { id, name: menu.name, start, end, additions, overlaps: occupied.map(({ version, ...entry }) => entry),
+    fingerprint: await previewFingerprint(fingerprintInput) };
 }
 
 async function saveFreezerBatch(db: Connection, ws: string, batch: {
@@ -139,18 +144,27 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return done;
     }
     case 'menu-save': {
-      const result = await db.query(`insert into fork_it.menus(workspace_id,id,name) values($1,$2,$3) on conflict do nothing`, [ws, change.id, change.name]);
+      const end = change.end ?? addDays(change.start, 6);
+      const days = dateRangeLength(change.start, end);
+      if (!days) return review('Choose a valid range of dates for the menu.');
+      const result = await db.query(`insert into fork_it.menus(workspace_id,id,name,day_count) values($1,$2,$3,$4) on conflict do nothing`,
+        [ws, change.id, change.name, days]);
       if (!result.rowCount) return review('That menu already exists.');
       await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select p.workspace_id,$2,p.local_day - $3::date,p.slot,p.kind,p.title,p.recipe_id,p.revision_id,p.servings,p.ingredient from fork_it.plan_entries p
-        where p.workspace_id=$1 and p.local_day between $3::date and $3::date + 6 and ${copyableEntry}
-        order by p.display_order`, [ws, change.id, change.start]);
+        where p.workspace_id=$1 and p.local_day between $3::date and $4::date and ${copyableEntry}
+        order by p.display_order`, [ws, change.id, change.start, end]);
       return done;
     }
     case 'menu-apply': {
       if (change.previewFingerprint) {
         const preview = await loadMenuPreview(db, ws, change.id, change.start);
         if (preview?.fingerprint !== change.previewFingerprint) return review('The menu or destination changed. Preview it again before applying.');
+      } else {
+        const { rows: [menu] } = await db.query<{ days: number }>(
+          'select day_count as days from fork_it.menus where workspace_id=$1 and id=$2', [ws, change.id]);
+        if (!menu) return review('This menu is empty or no longer available.');
+        if (!dateRangeLength(change.start, addDays(change.start, menu.days - 1))) return review('Choose a destination that fits the menu dates.');
       }
       const result = await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select workspace_id,gen_random_uuid(),$3::date+day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient

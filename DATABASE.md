@@ -42,7 +42,7 @@ All workspace-owned tables carry `workspace_id`. Apply composite foreign keys co
 
 | Area | Records and invariants |
 | --- | --- |
-| Reusable menus | `menus`, `menu_entries` store entries by relative day and meal slot. Applying a menu creates independent plan entries in one transaction. |
+| Reusable menus | `menus.day_count` records the selected duration, with seven days for older menus. `menu_entries` store entries by nonnegative day offset and meal slot. The authorized share snapshot retains the duration, with seven days for older links. Applying a menu creates independent plan entries in one transaction. |
 | Grocery links | `grocery_shares` stores one token hash per workspace member. Replacing the hash invalidates the previous link. Removing the member deletes the link. |
 | Shared menu copies | `menus.source_share_hash` records the link hash for an imported menu. The combination of kitchen and link hash is unique among retained copies. Manual menus leave the hash empty. |
 | Freezer | `freezer_batches` record the recipe revision, prep date, yield, and portions. `freezer_reservations` link a batch and a frozen plan entry. Lock the batch on reserve, release, or consume. Enforce available portions and create or move the thaw reminder with the reservation. |

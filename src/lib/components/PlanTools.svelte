@@ -6,13 +6,16 @@
   import MealSlotLabel from './MealSlotLabel.svelte';
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
-  import { addDays, displayDay, matchingDateRange, weekStart } from '$lib/domain/dates';
+  import { addDays, dateRangeLength, displayDay, matchingDateRange, weekStart } from '$lib/domain/dates';
   import type { MenuPreview, WorkspaceView } from '$lib/domain/model';
 
   let { view, day, today, online, disabled, dispatch, close, jump }: { view: WorkspaceView; day: string; today: string; online: boolean; disabled: boolean; dispatch: (change: Change) => Promise<boolean>; close: () => void; jump: (day: string) => void } = $props();
   let menuName = $state('');
   const initialWeek = () => weekStart(day, view.weekStartsOn);
   let target = $state(addDays(initialWeek(), 7));
+  let menuStart = $state(initialWeek());
+  let menuEnd = $state(addDays(initialWeek(), 6));
+  const menuDays = $derived(dateRangeLength(menuStart, menuEnd));
   let sourceStart = $state(initialWeek());
   let sourceEnd = $state(addDays(initialWeek(), 6));
   let targetStart = $state(addDays(initialWeek(), 7));
@@ -25,7 +28,6 @@
   let loadingPreview = $state(false);
   let applyingMenu = $state(false);
   let previewIssue = $state('');
-  const start = $derived(weekStart(day, view.weekStartsOn));
 
   async function reschedule(action: 'move' | 'swap') {
     if (!online || disabled || !moveRange || moveRange.overlaps) return;
@@ -34,6 +36,12 @@
       jump(destination);
       close();
     }
+  }
+
+  async function saveMenu(event: SubmitEvent) {
+    event.preventDefault();
+    if (!online || disabled || !menuDays) return;
+    if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start: menuStart, end: menuEnd })) menuName = '';
   }
 
   async function previewMenu(id: string, button: HTMLButtonElement) {
@@ -65,16 +73,37 @@
 <div class="controls"><button class="secondary small" aria-pressed={tool === 'menus'} onclick={() => tool = 'menus'}><CalendarPlus size={16} /> Menus</button><button class="secondary small" aria-pressed={tool === 'freezer'} onclick={() => tool = 'freezer'}><Snowflake size={16} /> Freezer</button><button class="secondary small" aria-pressed={tool === 'bulk'} onclick={() => tool = 'bulk'}>Move or swap dates</button></div>
 
 {#if tool === 'menus'}
-  <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start })) menuName = ''; }}><label>Save this week as a menu<input bind:value={menuName} placeholder="Weeknight favorites" required maxlength="250" /></label><button class="primary">Save menu</button></form>
+  <form class="stack" onsubmit={saveMenu}>
+    <label>Menu name<input bind:value={menuName} placeholder="Weeknight favorites" required maxlength="250" /></label>
+    <details class="planning-filters">
+      <summary>Change menu dates</summary>
+      <div class="form-grid">
+        <label>Menu start date<input type="date" bind:value={menuStart} required /></label>
+        <label>Menu end date<input type="date" bind:value={menuEnd} min={menuStart} required /></label>
+      </div>
+    </details>
+    {#if menuDays}<small>{displayDay(menuStart, { dateStyle: 'medium' })} to {displayDay(menuEnd, { dateStyle: 'medium' })} · {menuDays} {menuDays === 1 ? 'day' : 'days'}</small>{/if}
+    {#if !online}<p>Reconnect to save a menu.</p>{/if}
+    <button class="primary" disabled={!online || disabled || !menuDays}>Save menu</button>
+  </form>
   <h3>Saved menus</h3>
-  {#if view.menus.length}<label>Apply to starting date<input type="date" bind:value={target} required oninput={() => { preview = undefined; previewIssue = ''; }} /></label>{:else}<p>Save a week to use it again.</p>{/if}
-  {#each view.menus as menu (menu.id)}<div class="controls"><strong>{menu.name}</strong><small>{menu.entries} entries</small><button class="secondary small" aria-label={`Preview ${menu.name}`} disabled={!target || !menu.entries || loadingPreview || applyingMenu} onclick={(event) => previewMenu(menu.id, event.currentTarget)}>Preview</button><button class="quiet" onclick={() => dispatch({ type: 'menu-remove', id: menu.id })}>Remove</button>{#if menu.entries}<ShareContent workspace={view.workspaceId} kind="menu" id={menu.id} />{/if}</div>{/each}
+  {#if view.menus.length}<label>Apply to starting date<input type="date" bind:value={target} required oninput={() => { preview = undefined; previewIssue = ''; }} /></label>{:else}<p>Save a plan to use it again.</p>{/if}
+  {#each view.menus as menu (menu.id)}
+    {@const days = menu.days ?? 7}
+    <div class="controls">
+      <strong>{menu.name}</strong><small>{days} {days === 1 ? 'day' : 'days'} · {menu.entries} {menu.entries === 1 ? 'entry' : 'entries'}</small>
+      <button class="secondary small" aria-label={`Preview ${menu.name}`} disabled={!online || !target || !menu.entries || loadingPreview || applyingMenu}
+        onclick={(event) => previewMenu(menu.id, event.currentTarget)}>Preview</button>
+      <button class="quiet" onclick={() => dispatch({ type: 'menu-remove', id: menu.id })}>Remove</button>
+      {#if menu.entries}<ShareContent workspace={view.workspaceId} kind="menu" id={menu.id} />{/if}
+    </div>
+  {/each}
   {#if loadingPreview}<p role="status">Loading menu preview…</p>{/if}
   {#if previewIssue}<p class="notice" role="alert">{previewIssue}</p>{/if}
   {#if preview && preview.start === target}
     <section class="recipe-filters stack" aria-labelledby="menu-preview-title">
       <h3 id="menu-preview-title" tabindex="-1" bind:this={previewHeading}>Preview {preview.name}</h3>
-      <p>{displayDay(preview.start, { dateStyle: 'medium' })} to {displayDay(addDays(preview.start, 6), { dateStyle: 'medium' })}</p>
+      <p>{displayDay(preview.start, { dateStyle: 'medium' })} to {displayDay(preview.end ?? addDays(preview.start, 6), { dateStyle: 'medium' })}</p>
       {#if preview.additions.length}
         <h4>Menu entries to add</h4>
         <ul>{#each preview.additions as entry (entry.id)}<li>{displayDay(entry.day, { weekday: 'short', month: 'short', day: 'numeric' })} · <MealSlotLabel slot={entry.slot} color={view.mealSlotColors?.[entry.slot]} /> · {entry.title}</li>{/each}</ul>
@@ -84,7 +113,7 @@
           <p>Menu entries will be added alongside the existing plan.</p>
         {:else}<p>No existing entries in these meal slots.</p>{/if}
       {:else}<p>This menu has no entries to apply.</p>{/if}
-      <div class="controls"><button class="primary" disabled={applyingMenu || !preview.additions.length} onclick={applyMenu}>Apply menu</button><button class="quiet" disabled={applyingMenu} onclick={() => { preview = undefined; previewButton?.focus(); }}>Cancel preview</button></div>
+      <div class="controls"><button class="primary" disabled={!online || applyingMenu || !preview.additions.length} onclick={applyMenu}>Apply menu</button><button class="quiet" disabled={applyingMenu} onclick={() => { preview = undefined; previewButton?.focus(); }}>Cancel preview</button></div>
     </section>
   {/if}
 {:else if tool === 'freezer'}

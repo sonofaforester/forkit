@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Save a planner week or custom date range as a reusable menu. Preserve its full length, including days with no entries, and keep pinned recipe versions and serving counts. Show the full destination range and meal-slot overlaps before applying. Shared menus retain the same length and day offsets when saved into another kitchen.
 - Let cooks copy the visible planner week or choose custom source dates. Preview the corresponding destination dates and any existing meals in the same slots before copying. Keep source entries, existing destination meals, pinned recipe versions, and servings intact. Reopen the preview when either range changes. Leave freezer reservations and their linked thaw reminders with the original meals.
 - Move or swap two nonoverlapping planner date ranges of the same length while online. Keep the original day offsets, mealtimes, entry IDs, pinned recipe revisions, and servings. Moving keeps existing meals at the destination. A frozen meal moves with its thaw reminder and reservation, subject to the batch date and completion checks.
 - Browse an original sample recipe collection without changing the library. Open any sample in the recipe editor and save it as an independent recipe. A loaded kitchen can use the collection offline.

@@ -19,9 +19,10 @@ function shareableRecipe(content: RecipeContent): RecipeContent {
 }
 
 async function lookup(db: Connection, hash: string): Promise<SharedContent> {
-  const { rows: [shared] } = await db.query<SharedContent>('select kind,title,content from fork_it.content_shares where token_hash=$1 and expires_at>now()', [hash]);
+  const { rows: [shared] } = await db.query<SharedContent>(`select kind,title,content,coalesce(menu_day_count,7) as days
+    from fork_it.content_shares where token_hash=$1 and expires_at>now()`, [hash]);
   if (!shared) error(404, 'This share link expired or was revoked.');
-  return shared;
+  return shared.kind === 'menu' ? shared : { kind: shared.kind, title: shared.title, content: shared.content };
 }
 
 export const GET: RequestHandler = async ({ locals, url }) => {
@@ -47,8 +48,8 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       if (shared.kind !== 'menu') error(400, 'This link contains a recipe, not a menu.');
       await groceryList(db, workspace.id, true);
       const menuId = crypto.randomUUID();
-      const inserted = await db.query(`insert into fork_it.menus(workspace_id,id,name,source_share_hash) values($1,$2,$3,$4)
-        on conflict (workspace_id,source_share_hash) do nothing`, [workspace.id, menuId, shared.title, hash]);
+      const inserted = await db.query(`insert into fork_it.menus(workspace_id,id,name,source_share_hash,day_count) values($1,$2,$3,$4,$5)
+        on conflict (workspace_id,source_share_hash) do nothing`, [workspace.id, menuId, shared.title, hash, shared.days ?? 7]);
       if (!inserted.rowCount) return { saved: true };
       const recipes = new Map<string, { id: string; revision: string; content: RecipeContent }>();
       for (const entry of shared.content) if (entry.revision_id && entry.recipe && !recipes.has(entry.revision_id)) {
@@ -86,19 +87,20 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       if (!recipe) error(404, 'This recipe is unavailable.');
       shared = { kind: 'recipe', title: recipe.title, content: shareableRecipe(recipe.content) };
     } else {
-      const { rows: [menu] } = await db.query<{ name: string }>('select name from fork_it.menus where workspace_id=$1 and id=$2', [workspace.id, input.id]);
+      const { rows: [menu] } = await db.query<{ name: string; days: number }>(
+        'select name,day_count as days from fork_it.menus where workspace_id=$1 and id=$2', [workspace.id, input.id]);
       if (!menu) error(404, 'This menu is unavailable.');
       const { rows: entries } = await db.query<SharedMenuEntry>(`select m.day_offset,m.slot,m.kind,m.title,m.servings,m.ingredient,m.revision_id,v.content as recipe
         from fork_it.menu_entries m left join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(m.workspace_id,m.recipe_id,m.revision_id)
         where m.workspace_id=$1 and m.menu_id=$2 order by m.day_offset,m.display_order limit 101`, [workspace.id, input.id]);
       if (!entries.length || entries.length > 100) error(400, 'Share a menu with 1 to 100 entries.');
-      shared = { kind: 'menu', title: menu.name, content: entries.map((entry) => ({ ...entry, recipe: entry.recipe ? shareableRecipe(entry.recipe) : null })) };
+      shared = { kind: 'menu', title: menu.name, days: menu.days, content: entries.map((entry) => ({ ...entry, recipe: entry.recipe ? shareableRecipe(entry.recipe) : null })) };
     }
     const token = accessToken();
-    await db.query(`insert into fork_it.content_shares(workspace_id,creator_id,kind,item_id,token_hash,title,content)
-      values($1,$2,$3,$4,$5,$6,$7::jsonb) on conflict (workspace_id,creator_id,kind,item_id) do update
-      set token_hash=excluded.token_hash,title=excluded.title,content=excluded.content,expires_at=now()+interval '30 days'`,
-      [workspace.id, user.id, shared.kind, input.id, await tokenHash(token), shared.title, JSON.stringify(shared.content)]);
+    await db.query(`insert into fork_it.content_shares(workspace_id,creator_id,kind,item_id,token_hash,title,content,menu_day_count)
+      values($1,$2,$3,$4,$5,$6,$7::jsonb,$8) on conflict (workspace_id,creator_id,kind,item_id) do update
+      set token_hash=excluded.token_hash,title=excluded.title,content=excluded.content,menu_day_count=excluded.menu_day_count,expires_at=now()+interval '30 days'`,
+      [workspace.id, user.id, shared.kind, input.id, await tokenHash(token), shared.title, JSON.stringify(shared.content), shared.kind === 'menu' ? shared.days : null]);
     return { url: `${url.origin}/?share=${token}` };
   }));
 };

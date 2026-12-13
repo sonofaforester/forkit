@@ -3665,6 +3665,87 @@ test('bulk planning swaps and moves custom date ranges with pinned recipes and g
   await expect(row).toHaveCount(0);
 });
 
+test('custom menus retain their full duration when previewed, shared, and applied', async ({ page, browser }, testInfo) => {
+  await signIn(page, `bulk-${testInfo.project.name}@example.test`);
+  const load = async (tab: Page, day?: string): Promise<WorkspaceView> => JSON.parse((await requestOn(tab, day ? `/api/workspace?day=${day}` : '/api/workspace')).text);
+  const initial = await load(page);
+  const start = addDays(localDay(new Date(), initial.timeZone), 210);
+  const end = addDays(start, 9);
+  const applyStart = addDays(start, 60);
+  const applyEnd = addDays(applyStart, 9);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const name = `Ten-day kitchen plan ${marker}`;
+  const recipeTitle = `Roasted zucchini ${marker}`;
+  const noteTitle = `First-day note ${marker}`;
+  const outsideTitle = `Later note ${marker}`;
+  const overlapTitle = `Existing dinner ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const mealId = crypto.randomUUID();
+  const save = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    expect(JSON.parse(response.text)).toEqual({ status: 'applied' });
+  };
+  await save({ type: 'recipe-save', id: recipeId, expectedRevision: null, revisionId, labels: [], personalNotes: '', content: {
+    title: recipeTitle, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, ingredients: [], steps: ['Roast the zucchini.'], prepNotes: ''
+  } });
+  await save({ type: 'plan-add', id: mealId, kind: 'recipe', day: addDays(start, 8), slot: 'Dinner', recipeId, servings: { numerator: 2, denominator: 1 } });
+  for (const [title, day] of [[noteTitle, start], [outsideTitle, addDays(end, 1)], [overlapTitle, addDays(applyStart, 8)]]) {
+    await save({ type: 'plan-add', id: crypto.randomUUID(), kind: 'note', day, slot: 'Dinner', title });
+  }
+  await page.reload();
+  await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Menu name').fill(name);
+  await dialog.getByText('Change menu dates', { exact: true }).click();
+  await dialog.getByLabel('Menu start date').fill(start);
+  await dialog.getByLabel('Menu end date').fill(end);
+  await expect(dialog.getByText(/· 10 days$/)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save menu', exact: true }).click();
+  await expect(dialog.getByText(name, { exact: true })).toBeVisible();
+  await dialog.getByLabel('Apply to starting date').fill(applyStart);
+  await dialog.getByRole('button', { name: `Preview ${name}`, exact: true }).click();
+  const preview = dialog.getByRole('region', { name: `Preview ${name}`, exact: true });
+  await expect(preview).toContainText(displayDay(applyEnd, { dateStyle: 'medium' }));
+  await expect(preview).toContainText(recipeTitle);
+  await expect(preview).toContainText(noteTitle);
+  await expect(preview).toContainText(overlapTitle);
+  await expect(preview).not.toContainText(outsideTitle);
+  await preview.getByRole('button', { name: 'Apply menu', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const applied = await load(page, applyStart);
+  expect(applied.plan.find(({ title }) => title === recipeTitle)).toMatchObject({ day: addDays(applyStart, 8), revisionId, servings: { numerator: 2, denominator: 1 } });
+  expect((await load(page, start)).plan.find(({ id }) => id === mealId)).toMatchObject({ day: addDays(start, 8), revisionId });
+
+  const menu = applied.menus.find(({ name: savedName }) => savedName === name)!;
+  expect(menu.days).toBe(10);
+  const shared = await requestOn(page, '/api/shares', 'POST', { action: 'create', workspace: initial.workspaceId, kind: 'menu', id: menu.id });
+  expect(shared.status).toBe(200);
+  const shareUrl = new URL(JSON.parse(shared.text).url);
+  const recipient = await browser.newPage();
+  try {
+    await signIn(recipient, 'other@example.test');
+    await recipient.goto(shareUrl.href);
+    await recipient.getByRole('button', { name: 'Review shared item', exact: true }).click();
+    const sharedDialog = recipient.getByRole('dialog');
+    await expect(sharedDialog.getByText('10 days', { exact: true })).toBeVisible();
+    await expect(sharedDialog.getByText(new RegExp(`Day 9.*${recipeTitle}`))).toBeVisible();
+    await sharedDialog.getByRole('button', { name: 'Save menu and recipes', exact: true }).click();
+    await expect(sharedDialog.getByRole('heading', { name: 'Planning tools' })).toBeVisible();
+
+    const received = await load(recipient);
+    const saved = received.menus.find(({ name: savedName }) => savedName === name)!;
+    expect(saved.days).toBe(10);
+    const query = new URLSearchParams({ workspace: received.workspaceId, menu: saved.id, start: applyStart });
+    const imported = await requestOn(recipient, `/api/menu-preview?${query}`);
+    expect(JSON.parse(imported.text)).toMatchObject({
+      end: applyEnd,
+      additions: expect.arrayContaining([expect.objectContaining({ title: recipeTitle, day: addDays(applyStart, 8) })])
+    });
+  } finally { await recipient.close(); }
+});
+
 test('copy week previews existing meals beyond the loaded calendar', async ({ page }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);

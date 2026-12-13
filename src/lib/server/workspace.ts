@@ -143,9 +143,9 @@ export async function loadWorkspace(db: Connection, workspace: Workspace, user: 
     where workspace_id=$1 and removed_at is not null and not (item ? 'mergedInto') order by removed_at desc, id desc limit 1`, [workspace.id]);
   groceryDetails.groceries.lastRemovedManual = lastRemoval?.item;
   const { rows: staples } = await db.query<Staple>(`select id, name, coalesce(store_id::text, '') as "storeId", aisle from fork_it.staples where workspace_id = $1 order by name`, [workspace.id]);
-  const { rows: menus } = await db.query<Menu>(`select m.id,m.name,count(e.id)::int as entries
+  const { rows: menus } = await db.query<Menu>(`select m.id,m.name,m.day_count as days,count(e.id)::int as entries
     from fork_it.menus m left join fork_it.menu_entries e on (e.workspace_id,e.menu_id)=(m.workspace_id,m.id)
-    where m.workspace_id=$1 group by m.id,m.name order by m.name`, [workspace.id]);
+    where m.workspace_id=$1 group by m.id,m.name,m.day_count order by m.name`, [workspace.id]);
   const { rows: freezer } = await db.query<FreezerBatch>(`select b.id, b.recipe_id as "recipeId", b.revision_id as "revisionId", v.content->>'title' as name,
       b.frozen_day::text as "frozenDay", b.portions as total, (b.portions - coalesce(sum(r.portions),0))::int as available
     from fork_it.freezer_batches b join fork_it.recipe_revisions v on (v.workspace_id,v.recipe_id,v.id)=(b.workspace_id,b.recipe_id,b.revision_id)
