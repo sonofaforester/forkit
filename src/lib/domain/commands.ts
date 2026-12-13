@@ -85,7 +85,7 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('prep-reminder-edit'), mealId: id, reminderId: id, expectedVersion: version,
       note: z.object({ id, day, title: name }).nullable() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
-    z.object({ type: z.literal('plan-copy-week'), sourceStart: day, targetStart: day, previewFingerprint }),
+    z.object({ type: z.literal('plan-copy-week'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
     z.object({ type: z.literal('plan-bulk'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, action: z.enum(['move', 'swap']) }),
     z.object({ type: z.literal('menu-save'), id, name, start: day }),

@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Let cooks copy the visible planner week or choose custom source dates. Preview the corresponding destination dates and any existing meals in the same slots before copying. Keep source entries, existing destination meals, pinned recipe versions, and servings intact. Reopen the preview when either range changes. Leave freezer reservations and their linked thaw reminders with the original meals.
 - Move or swap two nonoverlapping planner date ranges of the same length while online. Keep the original day offsets, mealtimes, entry IDs, pinned recipe revisions, and servings. Moving keeps existing meals at the destination. A frozen meal moves with its thaw reminder and reservation, subject to the batch date and completion checks.
 - Browse an original sample recipe collection without changing the library. Open any sample in the recipe editor and save it as an independent recipe. A loaded kitchen can use the collection offline.
 - Match any selected value within each course, cuisine, main ingredient, or label filter and require a match in every active group. Let a cook require all listed ingredients, require at least one alternative, and exclude any listed ingredient. Sort by the number of distinct alternatives matched, with ties sorted by title. Save all choices and the sort in a named search that also works offline in the planner.

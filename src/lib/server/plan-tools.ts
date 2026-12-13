@@ -1,6 +1,6 @@
 import type { Change, CommandResult } from '$lib/domain/commands';
 import { addDays, matchingDateRange } from '$lib/domain/dates';
-import type { CopyWeekPreview, MealSlot, MenuPreview, PlanPreviewEntry } from '$lib/domain/model';
+import type { CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
 
@@ -17,17 +17,27 @@ async function previewFingerprint(contents: unknown): Promise<string> {
   return Array.from(hash, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function loadCopyWeekPreview(db: Connection, ws: string, sourceStart: string, targetStart: string): Promise<CopyWeekPreview> {
+export function copyPlanDates(sourceStart: string, targetStart: string, sourceEnd = addDays(sourceStart, 6)): PlanCopyDates | null {
+  const range = matchingDateRange(sourceStart, sourceEnd, targetStart);
+  return range && sourceStart !== targetStart ? { sourceStart, sourceEnd, targetStart, targetEnd: range.targetEnd } : null;
+}
+
+export async function loadCopyWeekPreview(db: Connection, ws: string, dates: PlanCopyDates): Promise<CopyWeekPreview> {
+  const { sourceStart, sourceEnd, targetStart, targetEnd } = dates;
   const { rows: source } = await db.query<PlanPreviewEntry & { version: number }>(`select p.id,($3::date + (p.local_day - $2::date))::text as day,p.slot,p.title,p.version
-    from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $2::date + 6 and ${copyableEntry}
-    order by p.local_day,p.display_order`, [ws, sourceStart, targetStart]);
+    from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $4::date and ${copyableEntry}
+    order by p.local_day,p.display_order`, [ws, sourceStart, targetStart, sourceEnd]);
   const { rows: destination } = await db.query<PlanPreviewEntry & { version: number }>(`select p.id,p.local_day::text as day,p.slot,p.title,p.version
-    from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $2::date + 6
-    order by p.local_day,p.display_order`, [ws, targetStart]);
+    from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $3::date
+    order by p.local_day,p.display_order`, [ws, targetStart, targetEnd]);
   const sourceSlots = new Set(source.map(({ day, slot }) => `${day}/${slot}`));
   const overlaps = destination.filter(({ day, slot }) => sourceSlots.has(`${day}/${slot}`));
-  return { sourceStart, targetStart, additions: source.map(({ version, ...entry }) => entry), overlaps: overlaps.map(({ version, ...entry }) => entry),
-    destinationCount: destination.length, fingerprint: await previewFingerprint([sourceStart, targetStart, source, destination]) };
+  // Keep previews opened before the update valid for the same seven-day range.
+  const fingerprintInputs = sourceEnd === addDays(sourceStart, 6)
+    ? [sourceStart, targetStart, source, destination]
+    : [dates, source, destination];
+  return { ...dates, additions: source.map(({ version, ...entry }) => entry), overlaps: overlaps.map(({ version, ...entry }) => entry),
+    destinationCount: destination.length, fingerprint: await previewFingerprint(fingerprintInputs) };
 }
 
 export async function loadMenuPreview(db: Connection, ws: string, id: string, start: string): Promise<MenuPreview | null> {
@@ -84,15 +94,17 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return result.rowCount ? done : review('The original meal changed or is unavailable. Open it again before copying.');
     }
     case 'plan-copy-week': {
-      if (change.sourceStart === change.targetStart) return review('Choose a different week.');
+      const dates = copyPlanDates(change.sourceStart, change.targetStart, change.sourceEnd);
+      if (!dates) return review('Choose a valid source range and a different destination start date.');
+      if (change.sourceEnd && !change.previewFingerprint) return review('Preview these dates before copying.');
       if (change.previewFingerprint) {
-        const preview = await loadCopyWeekPreview(db, ws, change.sourceStart, change.targetStart);
+        const preview = await loadCopyWeekPreview(db, ws, dates);
         if (preview.fingerprint !== change.previewFingerprint) return review('The source or destination changed. Preview the copy again.');
       }
       await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select workspace_id,gen_random_uuid(),$3::date + (local_day - $2::date),slot,kind,title,recipe_id,revision_id,servings,ingredient
-        from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $2::date + 6 and ${copyableEntry}
-        order by p.display_order`, [ws, change.sourceStart, change.targetStart]);
+        from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $4::date and ${copyableEntry}
+        order by p.display_order`, [ws, dates.sourceStart, dates.targetStart, dates.sourceEnd]);
       return done;
     }
     case 'plan-complete': {
