@@ -30,7 +30,7 @@ export class RecipeScanError extends Error {
 }
 
 export async function scanWithGemini(photos: string[], apiKey: string, send = fetch): Promise<{ recipe: RecipeContent; unreadable: boolean }> {
-  const unavailable = () => new RecipeScanError(502, 'Gemini could not read the photos right now. Try again or read them on this device.');
+  const unavailable = (stage: string) => new RecipeScanError(502, `Gemini could not read the photos right now (${stage}). Try again or read them on this device.`);
   let response: Response;
   try {
     response = await send('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', {
@@ -46,18 +46,19 @@ export async function scanWithGemini(photos: string[], apiKey: string, send = fe
         }
       })
     });
-  } catch { throw unavailable(); }
+  } catch { throw unavailable('connection'); }
   if (response.status === 429) throw new RecipeScanError(429, 'Gemini’s free scan quota is busy or used up. Read the photos on this device or try again later.');
-  if (!response.ok) throw unavailable();
+  if (!response.ok) throw unavailable(`Google HTTP ${response.status}`);
   const payload = await response.json().catch(() => null);
   const candidate = payload?.candidates?.[0];
-  if (candidate?.finishReason !== 'STOP') throw unavailable();
+  if (candidate?.finishReason === 'MAX_TOKENS') throw new RecipeScanError(422, 'The recipe was too long to read in one scan. Try fewer pages.');
+  if (candidate?.finishReason !== 'STOP') throw unavailable('incomplete response');
   const parts = candidate.content?.parts;
   const raw = Array.isArray(parts) && parts.find((part) => !part?.thought && typeof part?.text === 'string')?.text;
-  if (typeof raw !== 'string') throw unavailable();
+  if (typeof raw !== 'string') throw unavailable('empty response');
 
   let data: z.infer<typeof scan>;
-  try { data = scan.parse(JSON.parse(raw)); } catch { throw unavailable(); }
+  try { data = scan.parse(JSON.parse(raw)); } catch { throw unavailable('unreadable response'); }
   const ingredients = parseIngredients(data.ingredients.map((line) => line.replace(/\r?\n/g, ' ')).join('\n'));
   const steps = data.directions.map((step) => step.trim()).filter(Boolean);
   if (!data.hasRecipe || (!ingredients.length && !steps.length)) {
@@ -70,6 +71,6 @@ export async function scanWithGemini(photos: string[], apiKey: string, send = fe
     ...data, title: title || 'Untitled recipe', description: '', sourceUrl: '', imageUrl: '',
     ingredients, steps, servings: servings && servings.numerator > 0 ? servings : null, prepNotes: data.notes
   });
-  if (!recipe.success) throw unavailable();
+  if (!recipe.success) throw unavailable('recipe fields');
   return { recipe: { ...recipe.data, title }, unreadable: data.unreadable };
 }
