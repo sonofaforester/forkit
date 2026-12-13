@@ -41,6 +41,9 @@ test('Gemini scan leaves unreadable titles blank and rejects non-recipes and quo
   assert.equal(draft.recipe.servings, null);
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, hasRecipe: false })), { status: 422 });
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => new Response(null, { status: 429 })), { status: 429 });
+  await assert.rejects(scanWithGemini(['a'], 'test-key', async () => Response.json({
+    error: { details: [{ reason: 'API_KEY_INVALID' }], message: 'Sensitive provider detail omitted' }
+  }, { status: 400 })), /Google rejected the API key/);
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ title: 'Unstructured' })), { status: 502 });
 });
 
