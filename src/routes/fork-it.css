@@ -228,7 +228,7 @@ textarea { resize: vertical; }
 .notice { padding: .7rem .85rem; border: 1px solid #e7d398; background: #fff3cf; color: #4e3d17; border-radius: 8px; margin-top: .75rem; }
 .app-message { display: flex; align-items: center; justify-content: space-between; }
 body:has(dialog[open]) { overflow: hidden; }
-dialog { position: fixed; inset: 0; margin: auto; border: 1px solid var(--line); border-radius: 19px; width: min(100% - 2rem, 42rem); max-height: calc(100dvh - 2rem); overflow: hidden; padding: 0; background: var(--paper); color: var(--ink); box-shadow: 0 24px 100px #121f1a3d; }
+dialog { position: fixed; inset: 0; margin: auto; border: 1px solid var(--line); border-radius: 15px; width: min(100% - 2rem, 42rem); max-height: calc(100dvh - 2rem); overflow: hidden; padding: 0; background: var(--paper); color: var(--ink); box-shadow: 0 24px 100px #121f1a3d; }
 dialog[open] { display: flex; flex-direction: column; }
 dialog::backdrop { background: #281b31a8; }
 .wide-dialog { width: min(100% - 2rem, 55rem); }
