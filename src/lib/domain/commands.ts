@@ -12,9 +12,10 @@ const name = z.string().trim().min(1).max(250);
 const day = z.iso.date();
 const version = z.number().int().nonnegative().max(2_147_483_646);
 const previewFingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
-const amount = z.object({ numerator: z.number().int().min(1).max(100_000_000), denominator: z.number().int().min(1).max(1_000_000) });
+export const amount = z.object({ numerator: z.number().int().min(1).max(100_000_000), denominator: z.number().int().min(1).max(1_000_000) });
 const densitySafeAmount = z.object({ numerator: z.number().int().positive(), denominator: z.number().int().positive() });
 const slot = z.string().trim().min(1).max(40);
+export const bulkServingRange = z.object({ start: day, end: day, slot: slot.optional() });
 const store = z.union([id, z.literal('')]);
 const aisleNames = z.array(z.string().trim().min(1).max(100)).max(40);
 const stapleFields = { name, storeId: store, aisle: z.string().max(100) };
@@ -88,6 +89,8 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('plan-copy-week'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
     z.object({ type: z.literal('plan-bulk'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, action: z.enum(['move', 'swap']) }),
+    bulkServingRange.extend({ type: z.literal('plan-bulk-servings'), servings: amount, mealIds: z.array(id).min(1),
+      previewFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
     z.object({ type: z.literal('menu-save'), id, name, start: day, end: day.optional() }),
     z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint }),
     z.object({ type: z.literal('menu-remove'), id }),

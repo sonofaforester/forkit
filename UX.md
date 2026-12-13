@@ -28,6 +28,10 @@ Under **Planning tools → Menus**, enter a name and save the current week, or o
 
 Select **Copy week** to copy the visible week, or open **Change source dates** to set the first and last dates to copy. Choose the destination start date and select **Preview copy**. Review the destination dates and meal-slot overlaps. Confirm to add independent copies alongside the existing plan. If the plan changes, preview again before confirming.
 
+## Change servings across meals
+
+Under **Planning tools → Change servings**, choose the first and last date, a mealtime if needed, and the new serving amount. Select **Preview servings** to review planned recipes with a saved yield. Clear the checkbox on any meal you want to keep at its current servings. Apply the selection while online. If someone edits the plan, preview it again.
+
 ## Move or swap dates
 
 Under **Planning tools**, choose **Move or swap dates**. Select the first and last source dates, then choose the destination start. Review the calculated destination end date. **Move meals** keeps existing meals at the destination. **Swap meals** exchanges the meals across the two ranges. The ranges must be separate and the actions require a connection.

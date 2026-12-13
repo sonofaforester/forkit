@@ -1,10 +1,11 @@
-import type { Change, CommandResult } from '$lib/domain/commands';
+import type { bulkServingRange, Change, CommandResult } from '$lib/domain/commands';
 import { addDays, dateRangeLength, matchingDateRange } from '$lib/domain/dates';
-import type { CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
-import { quantity } from '$lib/domain/quantities';
+import type { BulkServingPreview, CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
+import { compare, quantity } from '$lib/domain/quantities';
+import type { z } from 'zod';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-prep-from-plan' | 'freezer-plan' | 'freezer-adjust' }>;
+type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'plan-bulk-servings' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-prep-from-plan' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const copyableEntry = `p.kind <> 'frozen' and not exists (
@@ -56,6 +57,19 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
   const fingerprintInput = menu.days === 7 ? [id, start, additions, occupied] : [id, start, end, additions, occupied];
   return { id, name: menu.name, start, end, additions, overlaps: occupied.map(({ version, ...entry }) => entry),
     fingerprint: await previewFingerprint(fingerprintInput) };
+}
+
+export async function loadBulkServingPreview(db: Connection, ws: string, range: z.infer<typeof bulkServingRange>): Promise<BulkServingPreview> {
+  const { start, end, slot } = range;
+  const { rows } = await db.query<BulkServingPreview['meals'][number] & { version: number; revisionId: string }>(
+    `select p.id,p.local_day::text as day,p.slot,p.title,p.version,p.revision_id as "revisionId",
+      coalesce(nullif(p.servings,'null'::jsonb),v.content->'servings') as servings
+    from fork_it.plan_entries p join fork_it.recipe_revisions v
+      on (v.workspace_id,v.recipe_id,v.id)=(p.workspace_id,p.recipe_id,p.revision_id)
+    where p.workspace_id=$1 and p.kind='recipe' and p.local_day between $2::date and $3::date
+      and ($4::text is null or p.slot=$4) and nullif(v.content->'servings','null'::jsonb) is not null
+    order by p.local_day,p.display_order,p.id`, [ws, start, end, slot ?? null]);
+  return { meals: rows.map(({ version, revisionId, ...meal }) => meal), fingerprint: await previewFingerprint([start, end, slot, rows]) };
 }
 
 async function saveFreezerBatch(db: Connection, ws: string, batch: {
@@ -141,6 +155,19 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       update fork_it.plan_entries thaw set local_day=moved.local_day-1, version=thaw.version+1
       from moved join fork_it.freezer_reservations r on r.workspace_id=$1 and r.entry_id=moved.id
       where (thaw.workspace_id,thaw.id)=(r.workspace_id,r.thaw_note_id)`, parameters);
+      return done;
+    }
+    case 'plan-bulk-servings': {
+      if (!dateRangeLength(change.start, change.end)) return review('Choose a valid range of dates.');
+      const preview = await loadBulkServingPreview(db, ws, change);
+      if (preview.fingerprint !== change.previewFingerprint) return review('The plan changed. Preview the servings again.');
+      const requested = new Set(change.mealIds);
+      const selected = preview.meals.filter(({ id }) => requested.has(id));
+      if (selected.length !== requested.size) return review('Choose meals from the current preview.');
+      const updated = selected.filter(({ servings }) => compare(servings, change.servings) !== 0);
+      if (!updated.length) return review('The selected meals already use these servings.');
+      await db.query(`update fork_it.plan_entries set servings=$3,version=version+1
+        where workspace_id=$1 and id=any($2::uuid[])`, [ws, updated.map(({ id }) => id), change.servings]);
       return done;
     }
     case 'menu-save': {

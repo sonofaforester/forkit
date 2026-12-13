@@ -3746,6 +3746,87 @@ test('custom menus retain their full duration when previewed, shared, and applie
   } finally { await recipient.close(); }
 });
 
+test('bulk servings previews selected meals and updates exact demand from their pinned recipes', async ({ page }, testInfo) => {
+  await signIn(page, `bulk-${testInfo.project.name}@example.test`);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const start = addDays(localDay(new Date(), initial.timeZone), 330);
+  const end = addDays(start, 1);
+  const recipeId = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const noYieldRecipeId = crypto.randomUUID();
+  const firstId = crypto.randomUUID();
+  const secondId = crypto.randomUUID();
+  const lunchId = crypto.randomUUID();
+  const marker = crypto.randomUUID().slice(0, 8);
+  const ingredient = `plums ${marker}`;
+  const slot = `Supper ${marker}`;
+  const title = `Plum harvest ${marker}`;
+  const apply = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change
+  })).text);
+  const save = async (change: Change) => expect(await apply(change)).toEqual({ status: 'applied' });
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${start}`)).text);
+  const content: RecipeContent = {
+    title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, steps: [], prepNotes: '',
+    ingredients: [{ id: crypto.randomUUID(), section: '', original: `4 ${ingredient}`, name: ingredient, amount: { numerator: 4, denominator: 1 }, unit: '' }]
+  };
+  await save({ type: 'recipe-save', id: recipeId, revisionId, expectedRevision: null, labels: [], personalNotes: '', content });
+  await save({ type: 'recipe-save', id: noYieldRecipeId, expectedRevision: null, labels: [], personalNotes: '',
+    content: { ...content, title: `Side without yield ${marker}`, servings: null, ingredients: [] } });
+  await save({ type: 'meal-slot-add', name: slot });
+  await save({ type: 'plan-add', id: firstId, day: start, slot, kind: 'recipe', recipeId });
+  await save({ type: 'plan-add', id: secondId, day: end, slot, kind: 'recipe', recipeId, servings: { numerator: 1, denominator: 1 } });
+  await save({ type: 'plan-add', id: lunchId, day: start, slot: 'Lunch', kind: 'recipe', recipeId, servings: { numerator: 1, denominator: 1 } });
+  await save({ type: 'plan-add', id: crypto.randomUUID(), day: start, slot, kind: 'recipe', recipeId: noYieldRecipeId });
+  await save({ type: 'recipe-save', id: recipeId, expectedRevision: revisionId, labels: [], personalNotes: '',
+    content: { ...content, ingredients: content.ingredients.map((item) => ({ ...item, amount: { numerator: 12, denominator: 1 } })) } });
+  await save({ type: 'list-range', start, end });
+  await page.reload();
+
+  await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Change servings', exact: true }).click();
+  await dialog.getByLabel('First date').fill(start);
+  await dialog.getByLabel('Last date').fill(end);
+  await dialog.getByRole('combobox', { name: /^Mealtime/ }).selectOption(slot);
+  await dialog.getByLabel('New servings').fill('2 1/2');
+  const previewButton = dialog.getByRole('button', { name: 'Preview servings', exact: true });
+  const response = page.waitForResponse((result) => new URL(result.url()).pathname === '/api/bulk-serving-preview');
+  await previewButton.click();
+  const snapshot = await (await response).json();
+  const preview = dialog.getByRole('region', { name: 'Servings preview', exact: true });
+  await expect(preview.getByRole('checkbox')).toHaveCount(2);
+  await expect(preview.getByRole('heading', { name: 'Servings preview' })).toBeFocused();
+  expect(snapshot.meals.map(({ id }: { id: string }) => id)).toEqual([firstId, secondId]);
+  expect(await apply({ type: 'plan-bulk-servings', start, end, slot, servings: { numerator: 5, denominator: 2 },
+    previewFingerprint: snapshot.fingerprint, mealIds: [lunchId] })).toMatchObject({ status: 'review' });
+
+  await save({ type: 'plan-edit', id: secondId, day: end, slot, expectedVersion: 0, servings: { numerator: 3, denominator: 1 } });
+  await preview.getByRole('button', { name: 'Update 2 meals', exact: true }).click();
+  await expect(dialog.getByText('The plan changed. Preview the servings again.', { exact: true })).toBeVisible();
+  await expect(previewButton).toBeFocused();
+  expect((await load()).plan.find(({ id }) => id === firstId)).toMatchObject({ version: 0, servings: { numerator: 4, denominator: 1 } });
+
+  await previewButton.click();
+  await expect(preview.getByRole('checkbox')).toHaveCount(2);
+  await preview.getByRole('checkbox').nth(1).uncheck();
+  await dialog.getByLabel('New servings').fill('9999999 999998/999999');
+  await expect(preview.getByRole('button', { name: 'Update 0 meals', exact: true })).toBeDisabled();
+  await dialog.getByLabel('New servings').fill('2 1/2');
+  await preview.getByRole('button', { name: 'Update 1 meal', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const result = await load();
+  expect(result.plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: firstId, revisionId, day: start, slot, servings: { numerator: 5, denominator: 2 }, version: 1 }),
+    expect.objectContaining({ id: secondId, revisionId, servings: { numerator: 3, denominator: 1 }, version: 1 }),
+    expect.objectContaining({ id: lunchId, revisionId, servings: { numerator: 1, denominator: 1 }, version: 0 })
+  ]));
+  expect(groceryRows(result).find(({ name }) => name === ingredient)?.amount).toEqual({ numerator: 13, denominator: 2 });
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(page.locator('.grocery-row').filter({ hasText: ingredient }).locator('.grocery-amount')).toHaveText('6 1/2');
+});
+
 test('copy week previews existing meals beyond the loaded calendar', async ({ page }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);

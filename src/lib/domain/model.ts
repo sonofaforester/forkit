@@ -66,6 +66,7 @@ export type Preference = { ingredientId: string; storeId: string; aisle: string 
 export type GroceryPlacement = { sourceId: string; storeId: string; aisle: string };
 export type Menu = { id: string; name: string; entries: number; days?: number };
 export type PlanPreviewEntry = { id: string; day: string; slot: MealSlot; title: string };
+export type BulkServingPreview = { meals: (PlanPreviewEntry & { servings: Quantity })[]; fingerprint: string };
 export type PlanPreview = { additions: PlanPreviewEntry[]; overlaps: PlanPreviewEntry[]; fingerprint: string };
 export type MenuPreview = PlanPreview & { id: string; name: string; start: string; end: string };
 export type PlanCopyDates = { sourceStart: string; sourceEnd: string; targetStart: string; targetEnd: string };
