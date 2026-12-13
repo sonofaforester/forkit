@@ -15,8 +15,8 @@
   const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
   type Nutrient = typeof nutrientKeys[number];
 
-  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, freezer, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
-    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; freezer: () => void; online: boolean; canEdit: boolean;
+  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, samples, freezer, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; samples: () => void; freezer: () => void; online: boolean; canEdit: boolean;
     weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
@@ -148,6 +148,7 @@
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option><option value="ingredient-match">Most ingredients matched</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
+  <button class="secondary" type="button" onclick={samples}>Sample recipes</button>
   <button class="secondary" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>
   <button class="secondary" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
 </div>
@@ -243,6 +244,6 @@
   </div>
 {:else}
   {@const emptyQueue = filters.queued && !recipes.some((recipe) => recipe.queued)}
-  <div class="empty"><BookOpen size={32} /><h2>{emptyQueue ? 'The queue is empty' : recipes.length ? 'No matching recipes' : 'Your recipe book is empty'}</h2><p>{emptyQueue ? 'Queue a recipe to keep it handy for later.' : recipes.length ? 'Adjust or clear your filters.' : 'Add a recipe by hand, paste a link, or bring your recipes over with a CSV.'}</p></div>
+  <div class="empty"><BookOpen size={32} /><h2>{emptyQueue ? 'The queue is empty' : recipes.length ? 'No matching recipes' : 'Your recipe book is empty'}</h2><p>{emptyQueue ? 'Queue a recipe to keep it handy for later.' : recipes.length ? 'Adjust or clear your filters.' : 'Add a recipe by hand, paste a link, import a CSV, or try a sample recipe.'}</p></div>
 {/if}
 {/if}

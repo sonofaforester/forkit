@@ -125,6 +125,67 @@ test('recipe editor keeps its actions visible and short phone tasks open as shee
   await expect(dates.getByRole('button', { name: 'Update dates' })).toBeInViewport({ ratio: 1 });
 });
 
+test('sample recipes open as editable drafts and generate groceries from an offline plan', async ({ page, context }, testInfo) => {
+  await signIn(page, `samples-${testInfo.project.name}@example.test`);
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const initial = await load();
+  const sampleTitle = 'Lemon chickpea crunch bowls';
+  const marker = crypto.randomUUID().slice(0, 8);
+  const title = `Lunch bowls ${marker}`;
+  const ingredient = `plums ${marker}`;
+  const samples = page.getByRole('button', { name: 'Sample recipes', exact: true });
+  const library = page.getByRole('button', { name: 'Recipes', exact: true });
+  const dialog = page.getByRole('dialog');
+  const chooseSample = async () => {
+    await samples.focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog.getByRole('heading', { name: 'Sample recipes', exact: true })).toBeVisible();
+    await dialog.getByRole('button', { name: `Review recipe for ${sampleTitle}`, exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: 'Review recipe', exact: true })).toBeFocused();
+    await expect(dialog.getByLabel('Recipe name')).toHaveValue(sampleTitle);
+    await expect(dialog.getByLabel('Servings', { exact: true })).toHaveValue('4/1');
+    await expect(dialog.getByLabel('Ingredients', { exact: true })).toHaveValue(/# Lemon dressing/);
+  };
+  await library.click();
+  await chooseSample();
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(samples).toBeFocused();
+  expect((await load()).recipes.map(({ id }) => id).sort()).toEqual(initial.recipes.map(({ id }) => id).sort());
+
+  await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+  await context.setOffline(true);
+  await expect(page.getByText('Offline', { exact: true })).toBeVisible();
+  await library.click();
+  await chooseSample();
+  await dialog.getByLabel('Recipe name').fill(title);
+  const ingredients = dialog.getByLabel('Ingredients', { exact: true });
+  await ingredients.fill(`${await ingredients.inputValue()}\n4 ${ingredient}`);
+  await dialog.getByRole('button', { name: 'Save recipe', exact: true }).click();
+  await page.getByRole('button', { name: new RegExp(`^${title}`) }).click();
+  await dialog.getByRole('button', { name: 'Add to plan', exact: true }).click();
+  await dialog.getByLabel('Date', { exact: true }).fill(initial.groceries.start);
+  await dialog.getByLabel('Servings', { exact: true }).fill('2');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const row = page.locator('.grocery-row').filter({ hasText: ingredient });
+  await expect(row.locator('.grocery-amount')).toHaveText('2');
+  await expect(page.getByText('2 pending', { exact: true })).toBeVisible();
+
+  await context.setOffline(false);
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible();
+  const synced = await load();
+  const saved = synced.recipes.filter((recipe) => recipe.title === title);
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({
+    servings: { numerator: 4, denominator: 1 },
+    ingredients: expect.arrayContaining([expect.objectContaining({ name: ingredient, amount: { numerator: 4, denominator: 1 } })])
+  });
+  expect(synced.plan.filter((entry) => entry.title === title)).toEqual([
+    expect.objectContaining({ revisionId: saved[0].revisionId, servings: { numerator: 2, denominator: 1 } })
+  ]);
+});
+
 test('Google sign-in handles cancel and retry, retains intended links, and uses the verified account', async ({ page, browser }) => {
   const emailPage = await browser.newPage();
   await signIn(emailPage);

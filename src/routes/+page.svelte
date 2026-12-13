@@ -44,13 +44,14 @@
   import { recipeCategoryOptions } from '$lib/domain/recipe-categories';
   import { recipesForPlanning, totalRecipeMinutes } from '$lib/domain/recipe-discovery';
   import { recipeFromText } from '$lib/domain/recipe-text';
+  import { sampleRecipeDraft, sampleRecipes } from '$lib/domain/sample-recipes';
   import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
 
   type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'csv' | 'samples' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -159,7 +160,7 @@
     'freezer-prep-meal': 'Prep for freezer',
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
     'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
-    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV',
+    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', csv: 'Import recipes from CSV', samples: 'Sample recipes',
     settings: 'Settings', 'plan-tools': 'Planning tools', freezer: 'Freezer', 'food-log': 'Food log',
     cook: (cooking.find(({ key }) => key === cookingKey) ?? cooking[0])?.recipe.title ?? 'Cook mode',
     'shared-menu': incomingMenu?.title ?? 'Shared menu'
@@ -1033,7 +1034,7 @@
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} today={currentDate} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
-        {dispatch} open={openRecipe} freezer={() => { message = ''; dialog = 'freezer'; }} add={() => showEditor()} paste={startPaste} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
+        {dispatch} open={openRecipe} freezer={() => { message = ''; dialog = 'freezer'; }} add={() => showEditor()} paste={startPaste} samples={() => { message = ''; dialog = 'samples'; }} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
         groceryBatchDrafts={record?.groceryBatchDrafts ?? []} {discardGroceryBatch} />{/if}
     </main>
@@ -1251,6 +1252,20 @@
         <form class="stack" onsubmit={paste}><label>Recipe link<input type="url" bind:value={pasteUrl} placeholder="https://…" required /></label><div class="dialog-actions"><button type="button" class="secondary" disabled={busy} onclick={() => showEditor(undefined, { ...originalNew(), sourceUrl: pasteUrl })}>Add by hand</button><button class="primary" disabled={busy}>{busy ? 'Importing…' : 'Import link'}</button></div></form>
         <div class="stack"><h3>Recipe text, files, or photos</h3><label>Recipe photos<input type="file" accept="image/*" multiple disabled={busy} onchange={scan} /></label><small>Text is read on this device. Clear photos of printed recipes work best.</small>{#if scanStatus}<p role="status">{scanStatus}</p>{/if}<label>Recipe file<input type="file" accept=".txt,.json,.html,.htm" disabled={busy} onchange={loadRecipeFile} /></label>{#if pasteUrl && message}<small>You can also upload a saved HTML copy of the recipe page.</small>{/if}<label>Paste or review scanned text<textarea rows="5" bind:value={pastedRecipeText} placeholder="Recipe title, ingredients, and directions"></textarea></label><button class="secondary" disabled={busy || !pastedRecipeText.trim()} onclick={() => { message = ''; reviewImported(recipeFromText(pastedRecipeText, pasteUrl.trim())); }}>Review recipe draft</button></div>
         {/if}
+      {:else if dialog === 'samples'}
+        <p>Open a recipe to make it your own. It joins your library when you save it.</p>
+        <ul class="sample-recipe-list">
+          {#each sampleRecipes as sample (sample.title)}
+            <li>
+              <h3>{sample.title}</h3>
+              <p>{sample.description}</p>
+              <button class="secondary" type="button" aria-label={`Review recipe for ${sample.title}`} disabled={!canShop || busy || syncing} onclick={() => {
+                showEditor(undefined, sampleRecipeDraft(sample));
+                void focusDialogHeading();
+              }}>Review recipe</button>
+            </li>
+          {/each}
+        </ul>
       {:else if dialog === 'csv'}
         <label>Recipe CSV<input type="file" accept=".csv,text/csv" disabled={csvImporting} onchange={selectCsv} /></label>
         {#if csvRows.length}

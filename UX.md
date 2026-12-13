@@ -58,6 +58,10 @@ Open **Archived recipes** from the library to see recent archives or load older 
 
 Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.
 
+## Sample recipes
+
+In **Recipes**, open **Sample recipes** and choose **Review recipe** to open an editable draft. Cancel to leave the library as it was. Save the recipe to add it to your library and use it in the planner. The collection also works in a kitchen loaded on this device while offline.
+
 ## Recipe filter limits
 
 Under **Recipe categories** and **Recipe labels**, select one or more options in each group. Each choice has a remove button. Separate ingredients with commas in **Include all ingredients**, **Include any ingredient**, or **Exclude ingredients**. Choose **Most ingredients matched** to rank recipes by how many of the alternatives they use.
