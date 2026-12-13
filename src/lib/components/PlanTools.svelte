@@ -6,13 +6,17 @@
   import MealSlotLabel from './MealSlotLabel.svelte';
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
-  import { addDays, displayDay, weekStart } from '$lib/domain/dates';
+  import { addDays, displayDay, matchingDateRange, weekStart } from '$lib/domain/dates';
   import type { MenuPreview, WorkspaceView } from '$lib/domain/model';
 
   let { view, day, today, online, disabled, dispatch, close, jump }: { view: WorkspaceView; day: string; today: string; online: boolean; disabled: boolean; dispatch: (change: Change) => Promise<boolean>; close: () => void; jump: (day: string) => void } = $props();
   let menuName = $state('');
   const initialWeek = () => weekStart(day, view.weekStartsOn);
   let target = $state(addDays(initialWeek(), 7));
+  let sourceStart = $state(initialWeek());
+  let sourceEnd = $state(addDays(initialWeek(), 6));
+  let targetStart = $state(addDays(initialWeek(), 7));
+  const moveRange = $derived(matchingDateRange(sourceStart, sourceEnd, targetStart));
   let tool: 'menus' | 'freezer' | 'bulk' = $state('menus');
   let newSlot = $state('');
   let preview: MenuPreview | undefined = $state();
@@ -22,6 +26,15 @@
   let applyingMenu = $state(false);
   let previewIssue = $state('');
   const start = $derived(weekStart(day, view.weekStartsOn));
+
+  async function reschedule(action: 'move' | 'swap') {
+    if (!online || disabled || !moveRange || moveRange.overlaps) return;
+    const destination = targetStart;
+    if (await dispatch({ type: 'plan-bulk', sourceStart, sourceEnd, targetStart: destination, action })) {
+      jump(destination);
+      close();
+    }
+  }
 
   async function previewMenu(id: string, button: HTMLButtonElement) {
     const date = target;
@@ -49,7 +62,7 @@
   }
 </script>
 
-<div class="controls"><button class="secondary small" aria-pressed={tool === 'menus'} onclick={() => tool = 'menus'}><CalendarPlus size={16} /> Menus</button><button class="secondary small" aria-pressed={tool === 'freezer'} onclick={() => tool = 'freezer'}><Snowflake size={16} /> Freezer</button><button class="secondary small" aria-pressed={tool === 'bulk'} onclick={() => tool = 'bulk'}>Move or swap weeks</button></div>
+<div class="controls"><button class="secondary small" aria-pressed={tool === 'menus'} onclick={() => tool = 'menus'}><CalendarPlus size={16} /> Menus</button><button class="secondary small" aria-pressed={tool === 'freezer'} onclick={() => tool = 'freezer'}><Snowflake size={16} /> Freezer</button><button class="secondary small" aria-pressed={tool === 'bulk'} onclick={() => tool = 'bulk'}>Move or swap dates</button></div>
 
 {#if tool === 'menus'}
   <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start })) menuName = ''; }}><label>Save this week as a menu<input bind:value={menuName} placeholder="Weeknight favorites" required maxlength="250" /></label><button class="primary">Save menu</button></form>
@@ -77,7 +90,29 @@
 {:else if tool === 'freezer'}
   <FreezerInventory {view} {day} {today} {online} {disabled} {dispatch} scheduled={(date) => { jump(date); close(); }} />
 {:else}
-  <div class="stack"><label>Destination start date<input type="date" bind:value={target} required /></label><p>Move this week to the destination, or exchange the two nonoverlapping weeks.</p><div class="controls"><button class="primary" disabled={!target} onclick={async () => { if (await dispatch({ type: 'plan-bulk', sourceStart: start, targetStart: target, action: 'move' })) { jump(target); close(); } }}>Move week</button><button class="secondary" disabled={!target} onclick={async () => { if (await dispatch({ type: 'plan-bulk', sourceStart: start, targetStart: target, action: 'swap' })) { jump(target); close(); } }}>Swap weeks</button></div></div>
+  <div class="stack">
+    <div class="form-grid">
+      <label>Source start date<input type="date" bind:value={sourceStart} required /></label>
+      <label>Source end date<input type="date" bind:value={sourceEnd} min={sourceStart} required /></label>
+    </div>
+    <label>Destination start date<input type="date" bind:value={targetStart} required /></label>
+    {#if moveRange}
+      <p role="status">Destination ends {displayDay(moveRange.targetEnd, { dateStyle: 'medium' })}.
+        {#if moveRange.overlaps}Choose two date ranges that do not overlap.{/if}
+      </p>
+    {:else if sourceStart && sourceEnd && targetStart}
+      <p role="status">Choose a valid source range and destination date.</p>
+    {/if}
+    {#if online}
+      <small>Moving keeps existing meals at the destination. Swapping exchanges the meals in both ranges.</small>
+    {:else}
+      <p>Reconnect to move or swap dates.</p>
+    {/if}
+    <div class="controls">
+      <button class="primary" disabled={!online || disabled || !moveRange || moveRange.overlaps} onclick={() => reschedule('move')}>Move meals</button>
+      <button class="secondary" disabled={!online || disabled || !moveRange || moveRange.overlaps} onclick={() => reschedule('swap')}>Swap meals</button>
+    </div>
+  </div>
 {/if}
 
 <form class="stack" onsubmit={async (event) => { event.preventDefault(); if (await dispatch({ type: 'meal-slot-add', name: newSlot })) newSlot = ''; }}><h3>Custom mealtimes</h3><label>Mealtime name<input bind:value={newSlot} required maxlength="40" placeholder="Brunch" /></label><button class="secondary">Add mealtime</button></form>

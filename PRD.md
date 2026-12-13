@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Move or swap two nonoverlapping planner date ranges of the same length while online. Keep the original day offsets, mealtimes, entry IDs, pinned recipe revisions, and servings. Moving keeps existing meals at the destination. A frozen meal moves with its thaw reminder and reservation, subject to the batch date and completion checks.
 - Browse an original sample recipe collection without changing the library. Open any sample in the recipe editor and save it as an independent recipe. A loaded kitchen can use the collection offline.
 - Match any selected value within each course, cuisine, main ingredient, or label filter and require a match in every active group. Let a cook require all listed ingredients, require at least one alternative, and exclude any listed ingredient. Sort by the number of distinct alternatives matched, with ties sorted by title. Save all choices and the sort in a named search that also works offline in the planner.
 - Organize recipes by course, cuisine, and main ingredient. Use named values in library filters and saved planner searches. Keep these fields with the recipe revision and preserve them through CSV import and export. A recipe URL can supply course or cuisine when the publisher includes them.

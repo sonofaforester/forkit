@@ -10,6 +10,15 @@ export function addDays(day: string, offset: number): string {
   return value.toISOString().slice(0, 10);
 }
 
+export function matchingDateRange(sourceStart: string, sourceEnd: string, targetStart: string) {
+  if (![sourceStart, sourceEnd, targetStart].every((day) => /^\d{4}-\d{2}-\d{2}$/.test(day) && !day.startsWith('0000-'))) return null;
+  const span = Date.parse(sourceEnd) - Date.parse(sourceStart);
+  const destinationEnd = new Date(Date.parse(targetStart) + span);
+  if (!Number.isFinite(destinationEnd.getTime()) || span < 0 || destinationEnd.getUTCFullYear() > 9999) return null;
+  const targetEnd = destinationEnd.toISOString().slice(0, 10);
+  return { targetEnd, overlaps: sourceStart <= targetEnd && targetStart <= sourceEnd };
+}
+
 export function addMonths(day: string, offset: number): string {
   const value = new Date(`${day}T00:00:00.000Z`);
   const originalDay = value.getUTCDate();

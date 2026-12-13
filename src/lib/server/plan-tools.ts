@@ -1,5 +1,5 @@
 import type { Change, CommandResult } from '$lib/domain/commands';
-import { addDays } from '$lib/domain/dates';
+import { addDays, matchingDateRange } from '$lib/domain/dates';
 import type { CopyWeekPreview, MealSlot, MenuPreview, PlanPreviewEntry } from '$lib/domain/model';
 import { quantity } from '$lib/domain/quantities';
 import type { Connection } from './database';
@@ -100,24 +100,30 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       return result.rowCount ? done : review('This meal changed on another device.');
     }
     case 'plan-bulk': {
-      const sourceEnd = addDays(change.sourceStart, 6);
-      const targetEnd = addDays(change.targetStart, 6);
-      if (change.sourceStart <= targetEnd && change.targetStart <= sourceEnd) return review('Choose two weeks that do not overlap.');
-      const affected = `(p.local_day between $2::date and $2::date + 6 or ($4 and p.local_day between $3::date and $3::date + 6))`;
-      const newDay = `case when p.local_day between $2::date and $2::date + 6 then p.local_day + ($3::date - $2::date) else p.local_day + ($2::date - $3::date) end`;
-      const parameters = [ws, change.sourceStart, change.targetStart, change.action === 'swap'];
+      const { sourceStart, targetStart } = change;
+      const sourceEnd = change.sourceEnd ?? addDays(sourceStart, 6);
+      const range = matchingDateRange(sourceStart, sourceEnd, targetStart);
+      if (!range) return review('Choose a valid source range and destination date.');
+      if (range.overlaps) return review('Choose two date ranges that do not overlap.');
+      const inSource = `p.local_day between $2::date and $5::date`;
+      const affected = `(${inSource} or ($4 and p.local_day between $3::date and $6::date))`;
+      const newDay = `case when ${inSource} then p.local_day + ($3::date - $2::date) else p.local_day + ($2::date - $3::date) end`;
+      const parameters = [ws, sourceStart, targetStart, change.action === 'swap', sourceEnd, range.targetEnd];
       const { rows: [locked] } = await db.query<{ completed: boolean }>(`select p.completed from fork_it.plan_entries p
         left join fork_it.freezer_reservations r on (r.workspace_id,r.entry_id)=(p.workspace_id,p.id)
         left join fork_it.freezer_batches b on (b.workspace_id,b.id)=(r.workspace_id,r.batch_id)
         where p.workspace_id=$1 and p.kind='frozen' and ${affected} and (p.completed or (${newDay}) < b.frozen_day)
         order by p.completed desc limit 1`, parameters);
       if (locked) return review(locked.completed ? 'A completed freezer meal cannot be moved.' : 'A freezer meal cannot be moved to a date before its batch was frozen.');
-      const { rows: moved } = await db.query<{ id: string; day: string }>(`update fork_it.plan_entries p
-        set local_day=${newDay}, version=version+1
+      await db.query(`with moved as (
+        update fork_it.plan_entries p set local_day=${newDay}, version=version+1
         where p.workspace_id=$1 and not exists (select 1 from fork_it.freezer_reservations r
           where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id)) and ${affected}
-        returning p.id,p.local_day::text as day`, parameters);
-      for (const entry of moved) await moveReminder(db, ws, entry.id, entry.day);
+        returning p.id,p.local_day
+      )
+      update fork_it.plan_entries thaw set local_day=moved.local_day-1, version=thaw.version+1
+      from moved join fork_it.freezer_reservations r on r.workspace_id=$1 and r.entry_id=moved.id
+      where (thaw.workspace_id,thaw.id)=(r.workspace_id,r.thaw_note_id)`, parameters);
       return done;
     }
     case 'menu-save': {

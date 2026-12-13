@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { calendarFeed } from '../src/lib/domain/calendar-feed.ts';
+import { matchingDateRange } from '../src/lib/domain/dates.ts';
 import { nutritionTotal, scaleNutrition } from '../src/lib/domain/nutrition.ts';
 import { recipeFromText } from '../src/lib/domain/recipe-text.ts';
 import { parseRecipePage } from '../src/lib/server/recipe-import.ts';
@@ -12,6 +13,14 @@ test('calendar feed escapes event names and folds on UTF-8 byte boundaries', () 
   assert.match(feed.replaceAll('\r\n ', ''), /SUMMARY:Dinner: Lemon\\, dill\\; salad\\nCrème brûlée 🍋/);
   assert.match(feed, /DTSTAMP:20261201T102334Z/);
   assert.ok(feed.split('\r\n').every((line) => new TextEncoder().encode(line).length <= 75));
+});
+
+test('matching planner ranges preserve calendar days and reject unsupported endpoints', () => {
+  assert.deepEqual(matchingDateRange('2027-03-13', '2027-03-15', '2027-04-29'), { targetEnd: '2027-05-01', overlaps: false });
+  assert.deepEqual(matchingDateRange('2027-12-31', '2028-01-02', '2028-01-02'), { targetEnd: '2028-01-04', overlaps: true });
+  assert.deepEqual(matchingDateRange('2028-02-29', '2028-02-29', '2028-03-03'), { targetEnd: '2028-03-03', overlaps: false });
+  assert.equal(matchingDateRange('2027-03-13', '2027-03-12', '2027-04-29'), null);
+  assert.equal(matchingDateRange('9999-12-24', '9999-12-31', '9999-12-31'), null);
 });
 
 test('food log totals scale with the number of servings eaten', () => {

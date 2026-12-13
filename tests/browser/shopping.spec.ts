@@ -3589,6 +3589,82 @@ test('menus and copied weeks preserve the order of independent planner entries',
   expect(new Set(entries.map((entry) => entry.id)).size).toBe(9);
 });
 
+test('bulk planning swaps and moves custom date ranges with pinned recipes and grocery demand', async ({ page }, testInfo) => {
+  await signIn(page, `bulk-${testInfo.project.name}@example.test`);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const sourceStart = localDay(new Date(), initial.timeZone);
+  const sourceEnd = addDays(sourceStart, 2);
+  const targetStart = addDays(sourceStart, 10);
+  const targetEnd = addDays(targetStart, 2);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const recipeId = crypto.randomUUID();
+  const revisionId = crypto.randomUUID();
+  const entryId = crypto.randomUUID();
+  const ingredient = `apples ${marker}`;
+  const sourceNote = crypto.randomUUID();
+  const targetNote = crypto.randomUUID();
+  const outside = crypto.randomUUID();
+  const apply = async (change: Change) => {
+    const response = await requestOn(page, '/api/workspace', 'POST', { operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change });
+    return JSON.parse(response.text);
+  };
+  const save = async (change: Change) => expect(await apply(change)).toEqual({ status: 'applied' });
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${targetStart}`)).text);
+  await save({ type: 'recipe-save', id: recipeId, revisionId, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title: `Apple salad ${marker}`, description: '', sourceUrl: '', imageUrl: '', yieldText: '', servings: { numerator: 4, denominator: 1 },
+    prepMinutes: null, cookMinutes: null, steps: [], prepNotes: '',
+    ingredients: [{ id: crypto.randomUUID(), section: '', original: `4 ${ingredient}`, name: ingredient, amount: { numerator: 4, denominator: 1 }, unit: '' }]
+  } });
+  await save({ type: 'plan-add', id: entryId, day: sourceEnd, slot: 'Dinner', kind: 'recipe', recipeId, recipeRevisionId: revisionId, servings: { numerator: 2, denominator: 1 } });
+  for (const [id, day] of [[sourceNote, sourceStart], [targetNote, targetEnd], [outside, addDays(sourceEnd, 1)]]) {
+    await save({ type: 'plan-add', id, day, slot: 'Dinner', kind: 'note', title: `Plan note ${id}` });
+  }
+  await save({ type: 'list-range', start: targetStart, end: targetEnd });
+  expect((await apply({ type: 'plan-bulk', sourceStart, sourceEnd, targetStart: sourceEnd, action: 'swap' })).status).toBe('review');
+  expect((await apply({ type: 'plan-bulk', sourceStart, sourceEnd: addDays(sourceStart, -1), targetStart, action: 'move' })).status).toBe('review');
+  await page.reload();
+
+  const dialog = page.getByRole('dialog');
+  const open = async (start: string, end: string, destination: string) => {
+    await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Move or swap dates', exact: true }).click();
+    await dialog.getByLabel('Source start date').fill(start);
+    await dialog.getByLabel('Source end date').fill(end);
+    await dialog.getByLabel('Destination start date').fill(destination);
+  };
+  await open(sourceStart, sourceEnd, sourceEnd);
+  const swap = dialog.getByRole('button', { name: 'Swap meals', exact: true });
+  await expect(swap).toBeDisabled();
+  await expect(dialog.getByText(/Choose two date ranges that do not overlap/)).toBeVisible();
+  await dialog.getByLabel('Destination start date').fill(targetStart);
+  await expect(dialog.getByText(`Destination ends ${displayDay(targetEnd, { dateStyle: 'medium' })}.`, { exact: true })).toBeVisible();
+  await swap.click();
+  await expect(dialog).toHaveCount(0);
+
+  const swapped = await load();
+  expect(swapped.plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: entryId, day: targetEnd, slot: 'Dinner', version: 1, revisionId, servings: { numerator: 2, denominator: 1 } }),
+    expect.objectContaining({ id: sourceNote, day: targetStart }),
+    expect.objectContaining({ id: targetNote, day: sourceEnd }),
+    expect.objectContaining({ id: outside, day: addDays(sourceEnd, 1), version: 0 })
+  ]));
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  const row = page.locator('.grocery-row').filter({ hasText: ingredient });
+  await expect(row.locator('.grocery-amount')).toHaveText('2');
+  await page.getByRole('button', { name: 'Plan', exact: true }).click();
+  await open(targetStart, targetEnd, sourceStart);
+  await dialog.getByRole('button', { name: 'Move meals', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const moved = await load();
+  expect(moved.plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: entryId, day: sourceEnd, slot: 'Dinner', version: 2, revisionId, servings: { numerator: 2, denominator: 1 } }),
+    expect.objectContaining({ id: sourceNote, day: sourceStart }),
+    expect.objectContaining({ id: targetNote, day: sourceEnd, version: 1 })
+  ]));
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(row).toHaveCount(0);
+});
+
 test('copy week previews existing meals beyond the loaded calendar', async ({ page }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -4150,6 +4226,13 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
   expect((await apply({ type: 'plan-bulk', sourceStart: week, targetStart: earlier, action: 'move' })).message).toContain('before its batch was frozen');
   expect((await apply({ type: 'plan-bulk', sourceStart: earlier, targetStart: week, action: 'swap' })).status).toBe('review');
   expect((await readKitchen()).plan.find((entry) => entry.id === frozen.id)?.day).toBe(mealDay);
+  const bulkMovedDay = addDays(mealDay, 2);
+  expect((await apply({ type: 'plan-bulk', sourceStart: mealDay, sourceEnd: mealDay, targetStart: bulkMovedDay, action: 'move' })).status).toBe('applied');
+  const bulkMoved = await readKitchen();
+  expect(bulkMoved.plan.find((entry) => entry.id === frozen.id)).toMatchObject({ day: bulkMovedDay, version: frozen.version + 1 });
+  expect(bulkMoved.plan.find((entry) => entry.id === reminder.id)).toMatchObject({ day: addDays(bulkMovedDay, -1), version: reminder.version + 1 });
+  expect(bulkMoved.freezer.find((batch) => batch.id === batchId)?.available).toBe(1);
+  expect((await apply({ type: 'plan-bulk', sourceStart: bulkMovedDay, sourceEnd: bulkMovedDay, targetStart: mealDay, action: 'move' })).status).toBe('applied');
 
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();
   await page.getByRole('button', { name: 'Freezer', exact: true }).click();
