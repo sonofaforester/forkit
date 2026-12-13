@@ -57,6 +57,11 @@ The first release supports a personal workspace and access from multiple devices
 - A skip applies to the currently shown demand. If the source contributions or requested quantity change, ask the user to review it again. Manual items and staples retain their own state when the calendar or grocery date range changes.
 - Organizing the list updates store and aisle preferences. Users may override an item's placement without changing recipe text. Shopping history and multiple saved lists are open for later scope.
 
+## Recipe photo import
+
+- Take a photo or select up to three pages of one recipe. With Gemini configured, explicit consent sends the photos to Gemini Flash and opens the existing editable draft. Preserve readable amounts and leave missing values blank. Require deliberate save before creating a library recipe.
+- Keep on-device reading available when Gemini is unavailable or the user chooses to keep their photos private. Make the scanner files available offline after an on-device scan while connected.
+
 ## Later releases
 
 | ID | Scope |

@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import ArchivedRecipes from './ArchivedRecipes.svelte';
   import RecipeFilterChoices from './RecipeFilterChoices.svelte';
-  import { BookOpen, Bookmark, Clock3, Link2, Plus, Search, Snowflake, Star, Upload } from '@lucide/svelte';
+  import { BookOpen, Bookmark, Camera, Clock3, Link2, Plus, Search, Snowflake, Star, Upload } from '@lucide/svelte';
   import type { RecipeDraft } from '$lib/client/storage';
   import type { Change } from '$lib/domain/commands';
   import { ingredientCountLimits, lastPlannedMonthMinimums, planningCountMinimums } from '$lib/domain/model';
@@ -15,8 +15,8 @@
   const nutrientLabels = { calories: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat' };
   type Nutrient = typeof nutrientKeys[number];
 
-  let { recipes, workspace, today, weekStartsOn, open, add, paste, importCsv, samples, freezer, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
-    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; importCsv: () => void; samples: () => void; freezer: () => void; online: boolean; canEdit: boolean;
+  let { recipes, workspace, today, weekStartsOn, open, add, paste, scan, importCsv, samples, freezer, online, canEdit, savedSearches, recipeDrafts, reviewDraft, discardDraft, dispatch }: {
+    recipes: Recipe[]; workspace: string; today: string; open: (recipe: Recipe) => void; add: () => void; paste: () => void; scan: () => void; importCsv: () => void; samples: () => void; freezer: () => void; online: boolean; canEdit: boolean;
     weekStartsOn?: number;
     recipeDrafts: RecipeDraft[]; reviewDraft: (draft: RecipeDraft) => void; discardDraft: (draft: RecipeDraft) => void;
     savedSearches: SavedSearch[]; dispatch: (change: Change) => Promise<boolean>;
@@ -150,6 +150,7 @@
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
   </div>
   <div class="library-tools controls">
+    <button class="secondary" type="button" disabled={!canEdit} onclick={scan}><Camera size={17} /> Scan recipe</button>
     <button class="quiet" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
     <button class="quiet" type="button" onclick={samples}>Sample recipes</button>
     <button class="quiet" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>

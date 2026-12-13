@@ -1,15 +1,17 @@
 import { env } from 'cloudflare:workers';
 import { googleEnabled } from '$lib/server/auth-settings';
+import { geminiScanAvailable } from '$lib/server/recipe-scan-access';
 import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
 
 const credentials = z.object({ email: z.email(), password: z.string().min(8).max(128), action: z.enum(['signin', 'signup']) });
 
-export const GET: RequestHandler = async ({ locals }) => {
+export const GET: RequestHandler = async ({ locals, request }) => {
   const user = await locals.getVerifiedUser();
   return json({ configured: !!locals.supabase, accountId: user?.id ?? null, email: user?.email ?? null,
-    googleAvailable: !user && !!locals.supabase && await googleEnabled(), deliveryAvailable: !!env.INSTACART_API_KEY });
+    googleAvailable: !user && !!locals.supabase && await googleEnabled(), deliveryAvailable: !!env.INSTACART_API_KEY,
+    geminiScanAvailable: !!user && geminiScanAvailable(request, env.GEMINI_API_KEY) });
 };
 
 export const POST: RequestHandler = async ({ locals, request, url }) => {

@@ -31,6 +31,8 @@ All workspace-owned tables carry `workspace_id`. Apply composite foreign keys co
 | `grocery_generated_state` | Keyed by workspace, list, `range_revision`, and generated row key. Stores purchased coverage or an unquantified check-off signature, skip signature, and state version. Generated details and contributing meals are derived. Prune inactive range state under the retention policy. |
 | `processed_operations` | Unique `(workspace_id, operation_id)`. Store actor, list ID, request fingerprint, result code and minimal result data, and processed time. Write atomically with the mutation outcome. Include prerequisite operation IDs in the fingerprint when present. Apply a dependent edit only if those operations succeeded for the same actor and workspace. Retain results for at least the supported offline retry window. Expired operations require reloading and reviewing the affected items. |
 
+The private `recipe_scan_quota` table holds one row per verified account with the most recent UTC scan day and its attempt count. An atomic update caps an account at five Gemini requests per UTC day. No scan content is stored in the quota table.
+
 ## Grocery identity and integrity
 
 - A contribution identifies the plan entry and source ingredient line. A generated row key encodes ingredient identity, store, and measure family. The source-set signature represents stable contribution IDs, and the demand signature also includes their quantities. Store the coverage quantity in a canonical unit and keep alternate displays outside aggregation. US and metric volumes use one canonical teaspoon measure. Read coverage and compatible signatures from older volume rows when the unified row has no saved state.

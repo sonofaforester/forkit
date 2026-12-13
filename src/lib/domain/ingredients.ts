@@ -10,7 +10,7 @@ export type Ingredient = {
   unit: string;
 };
 
-const amountPattern = /^(\d+\s+\d+\s*\/\s*\d+|\d+\s*\/\s*\d+|\d*[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?|\.\d+)\s*(.*)$/;
+const amountPattern = /^(\d+\s+\d+\s*\/\s*\d+|\d+\s*\/\s*\d+|(?:\d+\s*)?[¼½¾⅓⅔⅛⅜⅝⅞⅕⅖⅗⅘⅙⅚]|\d+(?:\.\d+)?|\.\d+)\s*(.*)$/;
 const compatibleUnit = /^(teaspoons?|tsp\.?|tablespoons?|tbsp\.?|cups?|grams?|g|kilograms?|kg|ounces?|oz\.?|pounds?|lbs?\.?|millilit(?:er|re)s?|ml|lit(?:er|re)s?|l|cloves?|cans?|packages?|pinch(?:es)?)\b\s*/i;
 
 export function parseIngredient(original: string, section = '', id: string = crypto.randomUUID()): Ingredient {

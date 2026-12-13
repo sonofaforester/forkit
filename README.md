@@ -14,7 +14,11 @@ Recipe photo uploads are compressed on-device and kept in Supabase PostgreSQL wi
 
 Open a recipe with an uploaded photo while online to save the photo for offline viewing on that device. The app keeps saved photos with the private kitchen snapshot and clears them when you sign out.
 
-Recipe photo scanning runs in the browser. The build packages the Tesseract worker, engine, and English language model with Fork It. These files load when you start scanning. [Tesseract.js](https://github.com/naptha/tesseract.js) · [Language data](https://github.com/naptha/tessdata)
+On-device recipe scanning uses Tesseract. The build packages the worker, engine, and English language model with Fork It. Start an on-device scan while connected to make the scanner files available offline. [Tesseract.js](https://github.com/naptha/tesseract.js) · [Language data](https://github.com/naptha/tessdata)
+
+Use **Recipes → Scan recipe** to take a picture or choose up to three ordered pages. The browser reader keeps photos on the device. If the Worker has a `GEMINI_API_KEY` secret, signed-in U.S. users can choose **Read with Gemini** after consenting to share those photos with Google. Gemini 3.8 Flash opens the editable review directly. Fork It stores the recipe only when the user saves it.
+
+To enable Gemini on the free tier, create a key in a Google AI Studio project with Cloud Billing disabled and add it as an encrypted `GEMINI_API_KEY` variable on the Fork It Cloudflare Worker. The app allows five Gemini requests per account per UTC day and also follows Google’s free project quota. The original photo is held only for the scan and is never attached to the recipe. [Google AI Studio keys](https://aistudio.google.com/api-keys) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/#via-the-dashboard) · [Gemini free-tier data terms](https://aistudio.google.com/docs/terms#data-use-unpaid)
 
 | Command | Purpose |
 | --- | --- |

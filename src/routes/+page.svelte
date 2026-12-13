@@ -29,6 +29,7 @@
   import PrintButton from '$lib/components/PrintButton.svelte';
   import RecipeEditor from '$lib/components/RecipeEditor.svelte';
   import RecipePhoto from '$lib/components/RecipePhoto.svelte';
+  import RecipeScan from '$lib/components/RecipeScan.svelte';
   import RecipeSections from '$lib/components/RecipeSections.svelte';
   import OfflineReadiness from '$lib/components/OfflineReadiness.svelte';
   import PlannerRecipeFilters from '$lib/components/PlannerRecipeFilters.svelte';
@@ -50,10 +51,10 @@
   import type { SharedContent } from '$lib/domain/shared-content';
   import './fork-it.css';
 
-  type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean };
+  type Session = { configured?: boolean; accountId: string | null; email: string | null; deliveryAvailable?: boolean; googleAvailable?: boolean; geminiScanAvailable?: boolean };
   type PlannedRecipe = Extract<PlanEntry, { recipe: RecipeContent }>;
   type Panel = 'recipes' | 'plan' | 'groceries';
-  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'batch-links' | 'csv' | 'samples' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
+  type Dialog = 'recipe-editor' | 'recipe-detail' | 'recipe-history' | 'add-plan' | 'add-frozen-plan' | 'edit-plan' | 'copy-plan-entry' | 'prep-reminder' | 'range' | 'reset-list' | 'pantry' | 'copy' | 'paste' | 'scan' | 'batch-links' | 'csv' | 'samples' | 'settings' | 'plan-tools' | 'freezer' | 'freezer-prep-meal' | 'cook' | 'food-log' | 'shared-menu' | null;
   let panel: Panel = $state('plan');
   let dialog: Dialog = $state(null);
   let dialogElement: HTMLDialogElement | undefined = $state();
@@ -71,6 +72,7 @@
   let authReturning = false;
   let sessionTabs: ReturnType<typeof watchSessionTabs> | undefined;
   let deliveryAvailable = $state(false);
+  let geminiScanAvailable = $state(false);
   let busy = $state(false);
   let syncing = $state(false);
   let message = $state('');
@@ -164,7 +166,7 @@
     'freezer-prep-meal': 'Prep for freezer',
     'copy-plan-entry': copyAsLeftover ? 'Plan as leftover' : 'Duplicate plan entry',
     'prep-reminder': 'Prep reminder', range: 'Shopping dates', 'reset-list': 'Reset grocery list',
-    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', 'batch-links': 'Import multiple links', csv: 'Import recipes from CSV', samples: 'Sample recipes',
+    pantry: 'Stores & staples', copy: 'Copy week', paste: 'Import from a link', scan: 'Scan recipe', 'batch-links': 'Import multiple links', csv: 'Import recipes from CSV', samples: 'Sample recipes',
     settings: 'Settings', 'plan-tools': 'Planning tools', freezer: 'Freezer', 'food-log': 'Food log',
     cook: (cooking.find(({ key }) => key === cookingKey) ?? cooking[0])?.recipe.title ?? 'Cook mode',
     'shared-menu': incomingMenu?.title ?? 'Shared menu'
@@ -246,6 +248,7 @@
       if (!isCurrent()) return;
       configured = session.configured ?? true;
       deliveryAvailable = session.deliveryAvailable ?? false;
+      geminiScanAvailable = session.geminiScanAvailable ?? false;
       googleAvailable = session.googleAvailable ?? false;
       authReturning = false;
       if (!session.accountId) {
@@ -572,6 +575,13 @@
   function showCandidates(recipes: RecipeContent[]) {
     if (recipes.length === 1) reviewImported(recipes[0]);
     else pasteCandidates = recipes;
+  }
+
+  function reviewScannedRecipe(recipe: RecipeContent, unreadable?: boolean) {
+    reviewImported(recipe);
+    if (unreadable) importNotes.unshift('Some text was hard to read. Compare the draft with your photos before saving.');
+    if (!recipe.title) importNotes.unshift('Enter the recipe title before saving.');
+    void focusDialogHeading();
   }
   async function saveViewedPhoto(source: string, image: Blob) {
     if (!record || !canStoreOffline) return;
@@ -1045,7 +1055,7 @@
         move={movePlan} canMove={canShop && !busy && !syncing} tools={() => dialog = 'plan-tools'} nutrition={() => dialog = 'food-log'} copy={() => dialog = 'copy'} />
       {:else if panel === 'recipes'}{#key `${view.accountId}:${view.workspaceId}`}<Recipes recipes={view.recipes} workspace={view.workspaceId} today={currentDate} {weekStartsOn} savedSearches={view.savedSearches ?? []} recipeDrafts={record?.recipeDrafts ?? []} reviewDraft={reviewRecipeDraft}
         discardDraft={(draft) => { if (confirm('Discard this offline recipe draft?')) void clearRecipeDraft(draft); }}
-        {dispatch} open={openRecipe} freezer={() => { message = ''; dialog = 'freezer'; }} add={() => showEditor()} paste={startPaste} samples={() => { message = ''; dialog = 'samples'; }} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
+        {dispatch} open={openRecipe} freezer={() => { message = ''; dialog = 'freezer'; }} add={() => showEditor()} paste={startPaste} scan={() => { message = ''; dialog = 'scan'; }} samples={() => { message = ''; dialog = 'samples'; }} importCsv={() => { csvRows = []; message = ''; dialog = 'csv'; }} online={isOnline} canEdit={canShop && !busy && !syncing} />{/key}
       {:else}<Groceries {view} {dispatch} {deliveryAvailable} {openMeal} online={isOnline} {canShop} wakeAllowed={!dialog} busy={busy || syncing} syncedAt={record?.syncedAt} editRange={() => { targetStart = view.groceries.start; targetEnd = view.groceries.end; dialog = 'range'; }} resetList={openListReset} manage={openPantry}
         groceryBatchDrafts={record?.groceryBatchDrafts ?? []} {discardGroceryBatch} />{/if}
     </main>
@@ -1079,7 +1089,9 @@
       }} {close} />
     {:else}
     <div class="dialog-scroll">
-    {#if dialog === 'recipe-history'}
+    {#if dialog === 'scan'}
+      <RecipeScan gemini={isOnline && geminiScanAvailable} review={reviewScannedRecipe} />
+    {:else if dialog === 'recipe-history'}
       {#if libraryRecipe}
         {#key `${view.accountId}:${view.workspaceId}:${libraryRecipe.id}`}
           <RecipeHistory workspace={view.workspaceId} recipeId={libraryRecipe.id} online={isOnline} metric={metricUnits}

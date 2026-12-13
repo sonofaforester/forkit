@@ -108,6 +108,88 @@ test('main screens fit the viewport and keep primary actions near the top', asyn
   await fits();
 });
 
+test('recipe camera and photo picker can review and save a Gemini draft', async ({ page }, testInfo) => {
+  const title = `Lemon tahini beans ${testInfo.project.name} ${Date.now()}`;
+  await page.addInitScript((recipeTitle) => {
+    const request = window.fetch.bind(window);
+    let scans = 0;
+    window.fetch = async (input, options) => {
+      if (input === '/api/recipe-scan') {
+        const { photos, consent } = JSON.parse(String(options?.body));
+        if (consent !== true || photos.length !== 1 || !photos[0].startsWith('/9j/')) {
+          return Response.json({ message: 'The scan did not send the expected JPEG and consent.' }, { status: 400 });
+        }
+        if (++scans === 1) return Response.json({ message: 'Gemini’s free scan quota is used up.' }, { status: 429 });
+        return Response.json({ unreadable: true, recipe: {
+          title: recipeTitle, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 },
+          yieldText: '', prepMinutes: 10, cookMinutes: null, ingredients: [
+            { id: crypto.randomUUID(), original: '1 1/2 tbsp lemon juice', name: 'lemon juice', section: 'Dressing', amount: { numerator: 3, denominator: 2 }, unit: 'tbsp' }
+          ], steps: ['Toss the beans with the dressing.'], prepNotes: ''
+        } });
+      }
+      const response = await request(input, options);
+      return input === '/api/session' && (!options?.method || options.method === 'GET')
+        ? Response.json({ ...await response.json(), geminiScanAvailable: true }) : response;
+    };
+  }, title);
+  await signIn(page);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Scan recipe', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Take photo' })).toBeVisible();
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 24;
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await dialog.locator('input[capture="environment"]').setInputFiles({ name: 'recipe-card.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const read = dialog.getByRole('button', { name: 'Read with Gemini' });
+  await expect(read).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: /share these photos with Google/ }).check();
+  await read.click();
+  await expect(dialog.getByRole('alert')).toContainText('free scan quota');
+  await expect(dialog.getByRole('button', { name: 'Read on this device' })).toBeEnabled();
+  await read.click();
+  await expect(dialog.getByRole('heading', { name: 'Review recipe' })).toBeFocused();
+  await expect(dialog.getByLabel('Recipe name')).toHaveValue(title);
+  await expect(dialog.getByLabel('Ingredients', { exact: true })).toHaveValue('# Dressing\n1 1/2 tbsp lemon juice');
+  await expect(dialog.getByLabel('Directions', { exact: true })).toHaveValue('Toss the beans with the dressing.');
+  await expect(dialog.getByText(/some text was hard to read/i)).toBeVisible();
+  await dialog.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole('button', { name: title, exact: true }).click();
+  await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible();
+});
+
+test('on-device recipe scanning reuses the scanner files offline', async ({ page, context }) => {
+  await signIn(page);
+  await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Scan recipe', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 920;
+    canvas.height = 260;
+    const drawing = canvas.getContext('2d')!;
+    drawing.fillStyle = 'white';
+    drawing.fillRect(0, 0, canvas.width, canvas.height);
+    drawing.fillStyle = 'black';
+    drawing.font = '32px sans-serif';
+    ['Lemon Rice', 'Ingredients', '1 cup rice', 'Directions', 'Cook until tender.'].forEach((line, index) =>
+      drawing.fillText(line, 30, 45 + index * 45));
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await dialog.locator('input[multiple]').setInputFiles({ name: 'lemon-rice.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const read = dialog.getByRole('button', { name: 'Read on this device' });
+  const scanned = dialog.getByLabel('Scanned recipe text');
+  await read.click();
+  await expect(scanned).toHaveValue(/lemon rice/i, { timeout: 20_000 });
+  await context.setOffline(true);
+  await read.click();
+  await expect(scanned).toHaveValue(/cook until tender/i, { timeout: 15_000 });
+});
+
 test('recipe editor keeps its actions visible and short phone tasks open as sheets', async ({ page }, testInfo) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();

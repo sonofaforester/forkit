@@ -17,6 +17,8 @@ Use TypeScript and SvelteKit as a single HTTPS application on Cloudflare Workers
 
 Use server-rendered entry points for online navigation and a static offline shell for supported routes. Keep database and import code server-only. Use narrow typed same-origin JSON endpoints for snapshots and mutations, with runtime validation at each request. Return rendered units for the client and canonical quantity tokens for command preconditions.
 
+Photographed recipes can be read on-device or sent to Gemini Flash by an authenticated U.S. user with explicit consent. The Worker validates and bounds the image request, claims the account's scan allowance, and calls Gemini using a Worker secret. It returns validated draft fields to the existing editor. Fork It does not store the input photos or raw model responses.
+
 ## List projection and synchronization
 
 1. Use the workspace's list revision to serialize first-release writes that can change grocery demand or placement. In one transaction, authorize the caller, lock the active list before other affected records, apply the change, and advance its revision if visible state changed. Apply a bulk grocery edit atomically against the selected list revision. Require a new selection if that revision changed. Read each snapshot from one consistent database view.

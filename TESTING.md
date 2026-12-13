@@ -15,6 +15,10 @@
 
 Use original recipes and a disposable database. Stub external recipe pages and providers with representative fixtures, including import errors. In GitHub Actions, run build, type checking, lint, unit and integration tests, and core browser flows on each pull request using local or disposable services. After staging deployment, smoke-test the Cloudflare Worker, its Supabase connection, and PWA assets. Keep a physical-device release checklist separate from browser automation results.
 
+## Recipe photo scan checks
+
+Confirm camera capture and photo selection on desktop and iPhone. Verify consent gates Gemini, a quota error leaves on-device reading available, and successful scans open an editable draft with original quantities. Save and reopen the result. Use synthetic photos and a provider stub in automated tests. Verify actual camera behavior on a physical iPhone and provider availability with a free-tier key before activating Gemini.
+
 ## First-release regression scenarios
 
 | IDs | Scenario and expected result |

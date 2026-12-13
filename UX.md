@@ -84,6 +84,10 @@ Open **Archived recipes** from the library to see recent archives or load older 
 
 Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.
 
+## Scan a recipe
+
+Open **Scan recipe** in the library. Choose **Take photo** to use the rear camera on a compatible phone, or **Choose photos** to select up to three pages of one recipe. Signed-in U.S. users can choose **Read with Gemini** when configured, after confirming they can share photos with Google. Review the resulting ingredients and directions, check any unreadable fields, and use **Save recipe**. Choose **Read on this device** to keep the scan local and review the recognized text first.
+
 ## Use the desktop recipe companion
 
 Load the companion once in desktop Edge or Chrome. Choose **Paste link** and **Import link** in Fork It. For supported publishers, the companion opens the page in a browser tab and brings its recipe back into the review screen. See the [desktop setup](README.md#desktop-recipe-companion).

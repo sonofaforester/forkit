@@ -7,7 +7,9 @@ declare const self: ServiceWorkerGlobalScope;
 const prefix = 'fork-it-';
 const cacheName = `${prefix}${version}`;
 const offlinePages = new Set(['/', '/install']);
-const publicAssets = new Set([...immutable, ...assets].map(({ path }) => `/${path.replace(/^\//, '')}`).filter((path) => !path.startsWith('/ocr/')));
+const assetPaths = [...immutable, ...assets].map(({ path }) => `/${path.replace(/^\//, '')}`);
+const scannerAssets = new Set(assetPaths.filter((path) => path.startsWith('/ocr/')));
+const publicAssets = new Set(assetPaths.filter((path) => !scannerAssets.has(path)));
 const offlineFiles = [...new Set([...offlinePages, ...publicAssets])];
 const shellMarker = `<meta name="fork-it-build" content="${version}"`;
 let preparing: Promise<void> | undefined;
@@ -86,6 +88,15 @@ self.addEventListener('fetch', (event) => {
     })());
   } else if (publicAssets.has(url.pathname)) {
     event.respondWith(caches.match(url.pathname, { cacheName, ignoreVary: true }).then((cached) => cached ?? fetch(event.request)));
+  } else if (scannerAssets.has(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(cacheName);
+      const cached = await cache.match(url.pathname);
+      if (cached) return cached;
+      const response = await fetch(event.request);
+      if (response.ok) await cache.put(url.pathname, response.clone()).catch(() => undefined);
+      return response;
+    })());
   } else if (url.pathname.startsWith('/_app/immutable/')) {
     event.respondWith((async () => {
       const previous = await previousCacheName();

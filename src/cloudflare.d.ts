@@ -5,5 +5,6 @@ declare module 'cloudflare:workers' {
     SUPABASE_PUBLISHABLE_KEY?: string;
     DATABASE_URL?: string;
     INSTACART_API_KEY?: string;
+    GEMINI_API_KEY?: string;
   };
 }
