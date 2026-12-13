@@ -77,7 +77,7 @@
 </svelte:head>
 
 <main class="recovery">
-  <div class="auth-box stack">
+  <div class="auth-box standalone-card stack">
     <span class="brand"><ForkKnife size={29} /> Fork It</span>
     <h1 bind:this={heading} tabindex="-1">
       {mode === 'reset' ? 'Choose a new password' : mode === 'updated' ? 'Password updated' : mode === 'invalid' ? 'Request a new link' : 'Reset your password'}

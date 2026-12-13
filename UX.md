@@ -6,7 +6,9 @@ Use **Fork It** as the visible app name and Home Screen name. Use **Why subscrib
 
 ## Navigation
 
-Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Desktop uses a persistent navigation and a work area wide enough for a full week. iPhone uses bottom navigation above the safe area, an agenda grouped by day, and a shopping list with controls within easy reach. Link back to the originating meal from a recipe and from each ingredient's source details.
+Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Desktop uses a persistent top navigation and a work area wide enough for a full week. iPhone uses bottom navigation above the safe area and a planner agenda grouped by day. Link back to the originating meal from a recipe and from each ingredient's source details.
+
+Put **Paste link** and **New recipe** in the library heading and group search and filters below them. In desktop Groceries, put quick add and list controls next to the list. On iPhone, place quick add directly after the shopping dates and stack the list below its controls. Place ingredients and directions side by side on wide recipe screens and stack them on iPhone. Keep the recipe editor's title and save actions visible while the form scrolls.
 
 ## First-release screens
 

@@ -85,10 +85,14 @@
   {#if importNotes.length}
     <ul class="notice" aria-label="Fields to review">{#each importNotes as note}<li>{note}</li>{/each}</ul>
   {/if}
-  <label>Recipe name<input bind:value={title} required maxlength="250" placeholder="Lemon and white bean salad" /></label>
-  <label>Servings<input bind:value={servings} placeholder="4" /></label>
-  <div><label>Ingredients<textarea bind:value={ingredients} rows="5" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
-  <label>Directions<textarea bind:value={steps} rows="5" placeholder="One step per line"></textarea></label>
+  <div class="recipe-basics">
+    <label>Recipe name<input bind:value={title} required maxlength="250" placeholder="Lemon and white bean salad" /></label>
+    <label>Servings<input bind:value={servings} placeholder="4" /></label>
+  </div>
+  <div class="recipe-writing">
+    <div><label>Ingredients<textarea bind:value={ingredients} rows="6" aria-describedby="ingredient-format" placeholder={'# Dressing\n2 tbsp lemon juice\n1/4 cup olive oil'}></textarea></label><small id="ingredient-format">One ingredient per line. Put # before a section heading.</small></div>
+    <label>Directions<textarea bind:value={steps} rows="6" placeholder="One step per line"></textarea></label>
+  </div>
   <details class="editor-options" open={!compact}>
     <summary>Recipe details</summary>
     <div class="stack">

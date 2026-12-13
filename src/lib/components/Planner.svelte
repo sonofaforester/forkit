@@ -142,17 +142,23 @@
 </script>
 
 <header class="page-heading"><div><h1>Meal plan</h1><p>{count ? `${count} planned ${count === 1 ? 'recipe' : 'recipes'} this week` : 'Choose what to cook this week.'}</p></div><button class="primary" onclick={() => add(day, 'Dinner')}><Plus size={19} /> Add to plan</button></header>
+<div class="planner-toolbar">
 <div class="planner-bar">
   <div class="planner-date"><CalendarDays size={22} /><h2>{dateHeading}</h2></div>
   <div class="controls"><button class="icon-button" aria-label={`Previous ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(-1)}><ChevronLeft size={19} /></button><button class="secondary small" onclick={() => changeDay(today)}>Today</button><button class="icon-button" aria-label={`Next ${mode === 'month' ? 'month' : 'week'}`} onclick={() => stepDate(1)}><ChevronRight size={19} /></button><button class="secondary small copy-week" onclick={copy}><Copy size={16} /> Copy week</button><button class="secondary small" onclick={tools}>Planning tools</button></div>
 </div>
 
 <div class="planner-modes controls" aria-label="Calendar view">
-  <button class="secondary small" aria-pressed={mode === 'week'} onclick={() => mode = 'week'}>Week</button>
-  <button class="secondary small" aria-pressed={mode === 'month'} onclick={() => mode = 'month'}>Month</button>
-  <button class="secondary small" aria-pressed={mode === 'history'} onclick={() => mode = 'history'}>History</button>
-  <button class="secondary small" onclick={nutrition}>Food log</button>
-  {#if mode !== 'history'}<PrintButton label="Print plan" getSource={() => printDocument} filename="fork-it-meal-plan.pdf" />{/if}
+  <div class="planner-switch">
+    <button class="quiet small" aria-pressed={mode === 'week'} onclick={() => mode = 'week'}>Week</button>
+    <button class="quiet small" aria-pressed={mode === 'month'} onclick={() => mode = 'month'}>Month</button>
+    <button class="quiet small" aria-pressed={mode === 'history'} onclick={() => mode = 'history'}>History</button>
+  </div>
+  <div class="controls">
+    <button class="secondary small" onclick={nutrition}>Food log</button>
+    {#if mode !== 'history'}<PrintButton label="Print plan" getSource={() => printDocument} filename="fork-it-meal-plan.pdf" />{/if}
+  </div>
+</div>
 </div>
 {#if mode !== 'history' && plannedRecipes.length}
   <label class="recipe-print-option">Recipes in printout

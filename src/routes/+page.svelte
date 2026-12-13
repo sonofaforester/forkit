@@ -1008,7 +1008,10 @@
 
 {#if !view || record?.needsSignIn || !account || account !== view.accountId}
   <main class="welcome">
-    <div class="welcome-art"><div class="welcome-brand"><ForkKnife size={34} strokeWidth={1.6} /> Fork It</div><div class="welcome-copy"><h1>Why subscribe<br />when you can<br /><em>build it?</em></h1><p>Recipes, meal plans, and groceries in one kitchen.</p></div><div class="welcome-decoration" aria-hidden="true"><ChefHat size={170} strokeWidth={0.55} /></div></div>
+    <div class="welcome-art">
+      <div class="welcome-brand"><ForkKnife size={28} strokeWidth={1.6} /> Fork It</div>
+      <div class="welcome-copy"><h1>Why subscribe when you can <em>build it?</em></h1></div>
+    </div>
     <section class="welcome-content"><div class="auth-box"><h2>{authMode === 'signup' ? 'Create your account' : 'Welcome to Fork It'}</h2>
       {#if joinToken}<p>Sign in or create an account to accept a household invitation.</p>{/if}
       {#if shareToken}<p>Sign in to review a recipe or menu someone shared with you.</p>{/if}
@@ -1030,7 +1033,7 @@
   </main>
 {:else}
   <div class="app-shell">
-    <aside class="navigation"><div class="brand"><ForkKnife size={29} /> <strong>Fork It</strong></div><nav aria-label="Main navigation">{#each tabItems as item (item.id)}<button class:active={panel === item.id} aria-current={panel === item.id ? 'page' : undefined} onclick={() => panel = item.id}><item.Icon size={21} /><span>{item.label}</span></button>{/each}</nav><button class="settings-link" onclick={() => dialog = 'settings'}><PanelTop size={20} /><span>Settings</span></button></aside>
+    <header class="navigation"><div class="brand"><ForkKnife size={23} /> <strong>Fork It</strong></div><nav aria-label="Main navigation">{#each tabItems as item (item.id)}<button class:active={panel === item.id} aria-current={panel === item.id ? 'page' : undefined} onclick={() => panel = item.id}><item.Icon size={19} /><span>{item.label}</span></button>{/each}</nav><button class="settings-link" onclick={() => dialog = 'settings'}><PanelTop size={19} /><span>Settings</span></button></header>
     <main class="workspace" id="main-content">
       <div class="app-bar"><span class="mobile-brand"><ForkKnife size={18} /> Fork It</span><span class="connection">{#if view && (!isOnline || record?.pending.length)}<CloudOff size={16} /> {record?.pending.length ? `${record.pending.length} pending` : 'Offline'}{:else}<Wifi size={16} /> Synced{/if}</span></div>
       {#if !canStoreOffline}<div class="notice app-message" role="status">Offline storage is unavailable on this device. {#if record?.pending.length}Pending edits will sync when storage is available again.{:else}Stay online to make changes.{/if}</div>{/if}
@@ -1057,7 +1060,7 @@
 {/if}
 
 {#if dialog && view && account === view.accountId && !record?.needsSignIn}
-  <dialog class:quick-dialog={dialog === 'range' || dialog === 'reset-list'} bind:this={dialogElement} use:showDialog oncancel={(event) => { if (importSaving) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
+  <dialog class:quick-dialog={dialog === 'range' || dialog === 'reset-list'} class:wide-dialog={dialog === 'recipe-editor' || dialog === 'recipe-detail'} class:settings-dialog={dialog === 'settings'} bind:this={dialogElement} use:showDialog oncancel={(event) => { if (importSaving) event.preventDefault(); else close(); }} aria-labelledby="active-dialog-title">
     <header class="dialog-heading">
       <h2 id="active-dialog-title" tabindex="-1">{dialogTitle}</h2>
       <button class="icon-button" type="button" aria-label="Close" disabled={importSaving} onclick={close}><X size={20} /></button>

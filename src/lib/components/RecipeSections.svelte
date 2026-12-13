@@ -22,15 +22,21 @@
     {#each categoryFields as field (field)}{#if recipe.categories[field]}<li>{categoryLabels[field]} · {recipe.categories[field]}</li>{/if}{/each}
   </ul>
 {/if}
-<h3>Ingredients</h3>
-<ul>
-  {#each recipe.ingredients as ingredient, index (ingredient.id)}
-    {#if ingredient.section && ingredient.section !== recipe.ingredients[index - 1]?.section}<li class="ingredient-section">{ingredient.section}</li>{/if}
-    <li>{ingredient.amount && (metric || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metric)} ${ingredient.name}` : ingredient.original}</li>
-  {/each}
-</ul>
-<h3>Directions</h3>
-<ol>{#each recipe.steps as step}<li>{step}</li>{/each}</ol>
+<div class:recipe-reading={!printed}>
+  <section>
+    <h3>Ingredients</h3>
+    <ul>
+      {#each recipe.ingredients as ingredient, index (ingredient.id)}
+        {#if ingredient.section && ingredient.section !== recipe.ingredients[index - 1]?.section}<li class="ingredient-section">{ingredient.section}</li>{/if}
+        <li>{ingredient.amount && (metric || (scale && scale.numerator !== scale.denominator)) ? `${displayRecipeAmount(scale ? multiply(ingredient.amount, scale) : ingredient.amount, ingredient.unit, metric)} ${ingredient.name}` : ingredient.original}</li>
+      {/each}
+    </ul>
+  </section>
+  <section>
+    <h3>Directions</h3>
+    <ol>{#each recipe.steps as step}<li>{step}</li>{/each}</ol>
+  </section>
+</div>
 {#if recipe.prepNotes}<h3>Prep notes</h3><p>{recipe.prepNotes}</p>{/if}
 {#if recipe.prepReminders?.length}
   <h3>Prep reminders</h3>

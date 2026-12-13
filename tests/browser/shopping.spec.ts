@@ -80,6 +80,34 @@ test('planner, recipes, and groceries pass automated accessibility checks', asyn
   await check('Grocery list');
 });
 
+test('main screens fit the viewport and keep primary actions near the top', async ({ page }, testInfo) => {
+  await signIn(page);
+  const phone = testInfo.project.name === 'iphone-webkit';
+  const fits = () => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
+  const navigation = page.locator('.navigation');
+  await expect(navigation).toHaveCSS('position', phone ? 'fixed' : 'sticky');
+  await fits();
+  const { columns, days } = await page.locator('.week-grid').evaluate((grid) => ({
+    columns: getComputedStyle(grid).gridTemplateColumns.split(' ').length,
+    days: grid.children.length
+  }));
+  expect(columns).toBe(phone ? 1 : 7);
+  expect(days).toBe(7);
+
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Recipes', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Paste link', exact: true })).toBeInViewport();
+  await expect(page.getByRole('button', { name: 'New recipe', exact: true })).toBeInViewport();
+  await fits();
+
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Add item', exact: true })).toBeInViewport();
+  await fits();
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings', exact: true })).toBeVisible();
+  await fits();
+});
+
 test('recipe editor keeps its actions visible and short phone tasks open as sheets', async ({ page }, testInfo) => {
   await signIn(page);
   await page.getByRole('button', { name: 'Recipes', exact: true }).click();

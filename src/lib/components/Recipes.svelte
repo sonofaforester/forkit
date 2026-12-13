@@ -130,7 +130,7 @@
 {#if showArchive}
   <ArchivedRecipes {workspace} {online} {canEdit} {dispatch} back={closeArchive} />
 {:else}
-<header class="page-heading"><div><h1>Recipes</h1><p>Your favorite things to cook, all in one place.</p></div><button class="primary" disabled={!canEdit} onclick={add}><Plus size={19} /> New recipe</button></header>
+<header class="page-heading"><div><h1>Recipes</h1><p>{recipes.length} {recipes.length === 1 ? 'recipe' : 'recipes'} in your library</p></div><div class="controls"><button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="primary" disabled={!canEdit} onclick={add}><Plus size={19} /> New recipe</button></div></header>
 {#if recipeDrafts.length}
   <section class="recipe-filters stack" aria-labelledby="offline-recipe-drafts">
     <h2 id="offline-recipe-drafts">Offline recipe drafts</h2>
@@ -143,14 +143,18 @@
   </section>
 {/if}
 <div class="library-controls">
+  <div class="library-search">
   <label class="search"><Search size={19} /><span class="sr-only">Search recipes</span><input placeholder="Search your recipes" bind:value={filters.query} maxlength="250" /></label>
   <button class="secondary" class:selected={filters.queued} bind:this={queueFilter} aria-pressed={filters.queued} onclick={() => filters.queued = !filters.queued}><Bookmark size={16} /> Queue</button>
   <label class="label-filter"><span class="sr-only">Sort recipes</span><select aria-label="Sort recipes" bind:value={filters.sort}><option value="title">Title</option><option value="rating">Highest rated</option><option value="recently-planned">Most recently planned</option><option value="most-planned">Most planned</option><option value="ingredient-match">Most ingredients matched</option></select></label>
   <button class="secondary" aria-expanded={showFilters} onclick={() => showFilters = !showFilters}>Filters</button>
-  <button class="secondary" disabled={!online} onclick={() => paste()}><Link2 size={16} /> Paste link</button><button class="secondary" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
-  <button class="secondary" type="button" onclick={samples}>Sample recipes</button>
-  <button class="secondary" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>
-  <button class="secondary" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
+  </div>
+  <div class="library-tools controls">
+    <button class="quiet" disabled={!online} onclick={importCsv}><Upload size={16} /> Import CSV</button>
+    <button class="quiet" type="button" onclick={samples}>Sample recipes</button>
+    <button class="quiet" type="button" onclick={freezer}><Snowflake size={16} /> Freezer</button>
+    <button class="quiet" type="button" bind:this={archiveTrigger} disabled={!online} onclick={() => showArchive = true}>Archived recipes</button>
+  </div>
 </div>
 {#if active.length}<div class="active-recipe-filters controls"><ul class="tags" aria-label="Active recipe filters">{#each active as filter}<li>{filter}</li>{/each}</ul><button class="quiet" onclick={clearFilters}>Clear filters</button></div>{/if}
 {#if filters.queued && queuedIds.length && online}

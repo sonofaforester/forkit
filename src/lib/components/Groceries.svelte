@@ -443,6 +443,13 @@
     <button class="secondary small" onclick={resetList} disabled={!online || busy}>Reset list</button>
   </div>
 </section>
+<div class="grocery-layout">
+<div class="shopping-tools">
+<div class="grocery-entry">
+  <form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
+  <button class="quiet" type="button" bind:this={batchButton} aria-expanded={batchOpen} disabled={!canShop || busy}
+    onclick={() => batchOpen ? closeBatch() : openBatch()}>Add multiple items</button>
+</div>
 <div class="form-grid">
   <label>Find grocery items<input type="search" bind:this={grocerySearch} bind:value={search} oninput={() => selection = []} /></label>
   <label>Shop by store<select value={storeFilter ?? 'all'} onchange={(event) => { selectedStore = event.currentTarget.value; deliveryUrl = ''; selection = []; }}>
@@ -503,9 +510,6 @@
 <div class="grocery-share controls"><button class="secondary small" onclick={shareList}><Share2 size={16} /> Share list</button><button class="secondary small" disabled={!online} aria-expanded={showLink} onclick={() => showLink = !showLink}><Link size={16} /> View-only link</button><button class="secondary small" disabled={!count} onclick={downloadList}><Download size={16} /> Download CSV</button><PrintButton label="Print" getSource={groceryPdfSource} filename="fork-it-groceries.pdf" />{#if shareStatus}<small role="status">{shareStatus}</small>{/if}</div>
 {#if showLink}{#key view.workspaceId}<GrocerySharing workspace={view.workspaceId} {online} />{/key}{/if}
 {#if deliveryAvailable}<div class="grocery-share controls"><button class="secondary small" disabled={!online || deliveryBusy || !count} onclick={delivery}>{deliveryBusy ? 'Preparing link…' : 'Send unchecked items to Instacart'}</button>{#if deliveryUrl && deliveryStore === storeFilter}<a href={deliveryUrl} target="_blank" rel="noreferrer">Review items on Instacart</a>{/if}</div>{/if}
-<form class="quick-add" onsubmit={add}><label class="sr-only" for="quick-add-item">Add grocery item</label><input id="quick-add-item" bind:value={itemText} maxlength="250" placeholder="Add an item, e.g. 2 lemons" required disabled={!canShop} /><button class="primary" type="submit" disabled={!canShop || busy}><Plus size={18} /> Add item</button></form>
-<button class="secondary" type="button" bind:this={batchButton} aria-expanded={batchOpen} disabled={!canShop || busy}
-  onclick={() => batchOpen ? closeBatch() : openBatch()}>Add multiple items</button>
 {#if groceryBatchDrafts.length}
   <section class="recipe-filters stack" aria-label="Saved grocery batches">
     <h3>Saved grocery batches</h3>
@@ -586,6 +590,8 @@
   </form>
 {/if}
 
+</div>
+<div class="shopping-list">
 {#if !generated.length && !list.manual.length}
   <div class="empty"><ShoppingBasket size={32} /><h2>Nothing on the list yet</h2><p>Add an item above or plan a meal in this date range.</p></div>
 {:else if !storeViews.length}
@@ -639,9 +645,11 @@
     </section>
   {/each}
 {/if}
+</div>
+</div>
 
 <style>
-  .purchased-view { display: grid; gap: .36rem; max-inline-size: 16rem; margin-block-end: .65rem; }
+  .purchased-view { display: grid; gap: .36rem; }
   .row-selection { justify-content: center; }
   .bulk-group { margin-inline: .75rem; }
 </style>
