@@ -32,6 +32,14 @@ Use **Recipes → Import CSV** for a Plan to Eat export or a Fork It recipe CSV 
 
 The export includes the title, description, source and photo URLs, exact servings, display yield, course, cuisine, main ingredient, prep, cook and total minutes, ingredient sections, ordered directions, cooking notes, tags, nutrition per serving, your rating, and recipe visibility. Ingredients and directions have one line per entry inside their quoted cells. Ingredient headings start with `# `. Uploaded photo links require access to the original kitchen. Meal plans, revision history, uploaded image files, and personal notes are stored separately.
 
+## Desktop recipe companion
+
+Load [desktop-companion](desktop-companion/) once in Edge or Chrome. Turn on **Developer mode** on the browser’s Extensions page, choose **Load unpacked**, and select the folder containing `manifest.json`. Then reload Fork It. [Edge instructions](https://learn.microsoft.com/en-us/microsoft-edge/extensions-chromium/getting-started/extension-sideloading) · [Chrome instructions](https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked)
+
+In **Recipes → Paste link**, paste a supported link and select **Import link**. The companion opens a normal publisher tab, reads the recipe metadata, and returns an editable draft. It runs on desktop Edge and Chrome and is installed from the repository. The browser companion recognizes Allrecipes, Serious Eats, Food Network, The Kitchn, RecipeTin Eats, Food & Wine, Southern Living, and The Pioneer Woman. Fork It uses its existing server importer when the companion is unavailable or does not support the site.
+
+The live companion check uses the local sign-in fixture and a temporary Chromium profile. Start the fixture and preview server, set `FORK_IT_COMPANION_HEADED=1`, then run `node scripts/verify-recipe-companion.mjs`.
+
 ## Deployment
 
 GitHub Actions builds and checks the app before applying Supabase migrations, binding the Worker to PostgreSQL through Hyperdrive, and deploying. Configure `FORKITSUPABASEPASSWORD` and the account-scoped `CLOUDFLARE_API_TOKEN` as GitHub Actions secrets. The Cloudflare token needs Workers Scripts Edit and Hyperdrive Edit. The workflow targets only the Fork It project. [Deployment workflow](.github/workflows/fork-it.yml) · [Architecture](ARCHITECTURE.md)

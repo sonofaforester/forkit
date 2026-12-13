@@ -971,6 +971,33 @@ test('recipe imports offer distinct drafts, duplicate choices, and a source-pres
   await expect(page.getByRole('button', { name: new RegExp(`${first}.*80 min`) })).toBeVisible();
 });
 
+test('Paste Link reviews browser companion data without requesting the publisher from the server', async ({ page }) => {
+  const source = 'https://www.allrecipes.com/recipe/10813/best-chocolate-chip-cookies/';
+  await page.addInitScript(({ source }) => {
+    window.addEventListener('message', (event) => {
+      const request = event.data;
+      if (event.source !== window || event.origin !== location.origin || request?.channel !== 'fork-it:recipe-request'
+        || request.url !== source) return;
+      const result = request.action === 'supports' ? { supported: true } : { data: JSON.stringify({
+        '@type': 'Recipe', name: 'Pan-roasted carrots', recipeIngredient: ['2 carrots'], recipeInstructions: ['Brown in the skillet.']
+      }) };
+      window.postMessage({ channel: 'fork-it:recipe-response', id: request.id, result }, location.origin);
+    });
+  }, { source });
+  await signIn(page);
+  await page.getByRole('button', { name: 'Recipes', exact: true }).click();
+  await page.getByRole('button', { name: 'Paste link', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Recipe link', { exact: true }).fill(source);
+  const response = page.waitForResponse((candidate) => new URL(candidate.url()).pathname === '/api/recipe-import');
+  await dialog.getByRole('button', { name: 'Import link', exact: true }).click();
+  expect((await response).request().postDataJSON()).toMatchObject({ format: 'json', sourceUrl: source });
+  await expect(dialog.getByLabel('Recipe name')).toHaveValue('Pan-roasted carrots');
+  await expect(dialog.getByLabel('Ingredients', { exact: true })).toHaveValue('2 carrots');
+  await expect(dialog.getByLabel('Directions', { exact: true })).toHaveValue('Brown in the skillet.');
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+});
+
 test('bulk recipe links keep successful drafts, retry failed pages, and review duplicates', async ({ page }, testInfo) => {
   const marker = crypto.randomUUID().slice(0, 8);
   const testEmail = `bulk-${testInfo.project.name}@example.test`;

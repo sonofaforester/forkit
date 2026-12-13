@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Fork It Recipe Companion",
+  "version": "1.0.0",
+  "description": "Open a recipe link from Fork It in your browser and return the publisher's recipe data for review.",
+  "permissions": ["scripting"],
+  "host_permissions": [
+    "https://*.allrecipes.com/*",
+    "https://*.seriouseats.com/*",
+    "https://*.foodnetwork.com/*",
+    "https://*.thekitchn.com/*",
+    "https://*.recipetineats.com/*",
+    "https://*.foodandwine.com/*",
+    "https://*.southernliving.com/*",
+    "https://*.thepioneerwoman.com/*"
+  ],
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [{
+    "matches": ["https://fork-it.sonofaforester.workers.dev/*"],
+    "js": ["bridge.js"],
+    "run_at": "document_start"
+  }]
+}

@@ -82,6 +82,10 @@ Open **Archived recipes** from the library to see recent archives or load older 
 
 Open **Version history** from recipe detail while online. Select a saved version to preview its ingredients and directions. **Back to versions** returns to the same page of history. **Restore this version** brings that content back as the current version and returns to recipe detail.
 
+## Use the desktop recipe companion
+
+Load the companion once in desktop Edge or Chrome. Choose **Paste link** and **Import link** in Fork It. For supported publishers, the companion opens the page in a browser tab and brings its recipe back into the review screen. See the [desktop setup](README.md#desktop-recipe-companion).
+
 ## Import multiple recipe links
 
 In **Paste link**, choose **Import multiple links**, paste one URL per line, and select **Find recipes**. Review the pages in order. Choose a recipe when a page offers several and select which drafts to save. A duplicate starts deselected. Use **Retry failed links** to retry those pages while keeping the successful drafts. Keep the review open while the links are being read.

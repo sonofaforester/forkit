@@ -3,6 +3,7 @@
   import { ArrowDown, ArrowUp, BookOpen, CalendarDays, ChefHat, CloudOff, Download, ExternalLink, ForkKnife, LogOut, PanelTop, Plus, ShoppingBasket, Snowflake, Wifi, X } from '@lucide/svelte';
   import { applyOffline, canCopyPlannedEntry, canPlanOffline, isOfflineChange, pendingDependencies } from '$lib/client/optimistic';
   import { api, loadView, RequestFailure, sendCommand } from '$lib/client/requests';
+  import { readRecipeInBrowser } from '$lib/client/recipe-browser';
   import { clipperAddress, readRecipeClip, type RecipeClip } from '$lib/client/recipe-clipper';
   import { downloadCsv } from '$lib/client/csv';
   import { exportRecipes, importRecipes, type ImportRow } from '$lib/client/recipe-csv';
@@ -849,8 +850,12 @@
   async function paste(event: SubmitEvent) {
     event.preventDefault(); busy = true; message = ''; pendingDraft = undefined; pasteCandidates = [];
     const epoch = pasteEpoch;
+    const url = pasteUrl.trim();
     try {
-      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', { url: pasteUrl, candidates: true });
+      const data = await readRecipeInBrowser(url);
+      if (epoch !== pasteEpoch) return;
+      const input = data ? { file: data, format: 'json', sourceUrl: url, candidates: true } : { url, candidates: true };
+      const { recipes } = await api<{ recipes: RecipeContent[] }>('/api/recipe-import', 'POST', input);
       if (epoch === pasteEpoch) showCandidates(recipes);
     }
     catch (cause) { if (epoch === pasteEpoch) message = describe(cause); }

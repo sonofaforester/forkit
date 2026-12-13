@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- For supported publishers, let desktop users choose **Import link** in Fork It with the Recipe Companion installed. Open a publisher tab and parse the recipe metadata from the page it displays. Show the result in the normal editable draft with the supplied link.
 - Review up to 100 recipe links together. Keep the submitted order, group repeated links, show failures per link, and let the cook retry failed pages. Require a choice when a page contains multiple recipes, and leave existing source links deselected. Save the selected drafts as independent recipes.
 - Filter entries by mealtime and type when copying dates, moving or swapping dates, or saving a menu. Match any selected option within each group and require a match in each group with choices. A swap uses the same filters on both ranges. Copy previews apply to the selected inputs.
 - Preview planned entries in a date range before removing a selection. Filter by mealtime or entry type and confirm the removals together. Require a fresh preview when the selection changes on the server. Return portions and remove linked thaw reminders when removing upcoming freezer meals. Undo completion before removing a completed freezer meal.

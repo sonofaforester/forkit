@@ -75,3 +75,20 @@ On December 12, 2026, I ran the local importer against fresh HTML from the four 
 | [Taste of Home](https://www.tasteofhome.com/recipes/the-ultimate-chocolate-chip-cookie/) | 10 of 10 | 2 of 2 |
 
 Taste of Home publishes three expanded article directions in its structured markup and two numbered instructions in the recipe card. Fork It uses the card instructions when it finds a single recipe with a complete sequence of numbered steps. This comparison verifies local parsing against the public pages. The release gate still requires live save-and-reopen checks in a dedicated workspace.
+
+## Desktop companion retest
+
+On December 12, 2026, all eight previously refused links opened editable drafts through Paste Link in a desktop Chromium browser with the companion installed. The test used real publisher pages and a local Fork It preview. It verified the original URL and draft fields, then canceled each draft.
+
+| Publisher | Ingredient lines | Direction steps |
+| --- | ---: | ---: |
+| Allrecipes | 11 | 9 |
+| Serious Eats | 11 | 6 |
+| Food Network | 9 | 10 |
+| The Kitchn | 10 | 4 |
+| RecipeTin Eats | 10 | 14 |
+| Food & Wine | 12 | 7 |
+| Southern Living | 10 | 10 |
+| The Pioneer Woman | 11 | 5 |
+
+The Kitchn refused an earlier browser visit and served the recipe on retry. Companion imports depend on the publisher serving the page to the browser. Safari on iPhone continues to use the server importer. [Setup and retest instructions](README.md#desktop-recipe-companion)
