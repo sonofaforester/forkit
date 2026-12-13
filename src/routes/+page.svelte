@@ -1302,7 +1302,7 @@
         </form>
       {:else if dialog === 'copy'}
         {#key weekStart(focus, weekStartsOn)}
-          <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus, weekStartsOn)} colors={view.mealSlotColors} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
+          <CopyWeek workspaceId={view.workspaceId} sourceStart={weekStart(focus, weekStartsOn)} colors={view.mealSlotColors} mealSlots={view.mealSlots} online={isOnline} {dispatch} copied={(day) => { jump(day); close(); }} />
         {/key}
       {:else if dialog === 'pantry'}
         {#key view.workspaceId}<Staples staples={view.staples} stores={view.stores} listId={view.groceries.id} online={isOnline} {canShop} busy={busy || syncing} {dispatch} />{/key}

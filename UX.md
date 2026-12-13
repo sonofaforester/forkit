@@ -24,6 +24,10 @@ Use three primary destinations, **Recipes**, **Plan**, and **Groceries**. Deskto
 
 Under **Planning tools → Menus**, enter a name and save the current week, or open **Change menu dates** to select a different range. The menu keeps its length even on days with no meals. When applying it, choose the starting date and review the full destination range and existing meals in the same slots. A shared copy keeps the same dates relative to its start.
 
+## Filter a planner operation
+
+Open **Filter entries** in the copy, move and swap, or menu form. Choose any number of mealtimes and entry types. Leave a group empty to include all its options. The swap uses the same choices in both date ranges.
+
 ## Copy planner dates
 
 Select **Copy week** to copy the visible week, or open **Change source dates** to set the first and last dates to copy. Choose the destination start date and select **Preview copy**. Review the destination dates and meal-slot overlaps. Confirm to add independent copies alongside the existing plan. If the plan changes, preview again before confirming.

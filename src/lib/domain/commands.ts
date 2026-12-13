@@ -15,6 +15,7 @@ const previewFingerprint = z.string().regex(/^[a-f0-9]{64}$/).optional();
 export const amount = z.object({ numerator: z.number().int().min(1).max(100_000_000), denominator: z.number().int().min(1).max(1_000_000) });
 const densitySafeAmount = z.object({ numerator: z.number().int().positive(), denominator: z.number().int().positive() });
 const slot = z.string().trim().min(1).max(40);
+export const planEntryScope = z.object({ slotNames: z.array(slot).optional(), entryKinds: z.array(z.enum(planEntryKinds)).optional() });
 export const bulkPlanRange = z.object({ start: day, end: day, slot: slot.optional() });
 export const bulkRemovalRange = bulkPlanRange.extend({ kind: z.enum(planEntryKinds).optional() });
 const store = z.union([id, z.literal('')]);
@@ -87,14 +88,14 @@ export const commandSchema = z.object({
     z.object({ type: z.literal('prep-reminder-edit'), mealId: id, reminderId: id, expectedVersion: version,
       note: z.object({ id, day, title: name }).nullable() }),
     z.object({ type: z.literal('plan-remove'), id, expectedVersion: version }),
-    z.object({ type: z.literal('plan-copy-week'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, previewFingerprint }),
+    planEntryScope.extend({ type: z.literal('plan-copy-week'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, previewFingerprint }),
     z.object({ type: z.literal('plan-complete'), id, expectedVersion: version, completed: z.boolean() }),
-    z.object({ type: z.literal('plan-bulk'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, action: z.enum(['move', 'swap']) }),
+    planEntryScope.extend({ type: z.literal('plan-bulk'), sourceStart: day, sourceEnd: day.optional(), targetStart: day, action: z.enum(['move', 'swap']) }),
     bulkPlanRange.extend({ type: z.literal('plan-bulk-servings'), servings: amount, mealIds: z.array(id).min(1),
       previewFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
     bulkRemovalRange.extend({ type: z.literal('plan-bulk-remove'), mealIds: z.array(id).min(1),
       previewFingerprint: z.string().regex(/^[a-f0-9]{64}$/) }),
-    z.object({ type: z.literal('menu-save'), id, name, start: day, end: day.optional() }),
+    planEntryScope.extend({ type: z.literal('menu-save'), id, name, start: day, end: day.optional() }),
     z.object({ type: z.literal('menu-apply'), id, start: day, previewFingerprint }),
     z.object({ type: z.literal('menu-remove'), id }),
     z.object({ type: z.literal('freezer-prep'), id, recipeId: id, day, slot, portions: z.number().int().min(1).max(1000), addPrepMeal: z.boolean() }),

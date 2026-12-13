@@ -9,6 +9,8 @@ import type { PlannerDisplay } from './planner-display.ts';
 export const slots = ['Breakfast', 'Lunch', 'Dinner', 'Snack'] as const;
 export type MealSlot = string;
 export const planEntryKinds = ['recipe', 'ingredient', 'note', 'leftover', 'frozen'] as const;
+export const planKindLabels = { recipe: 'Recipe', ingredient: 'Ingredient', note: 'Note', leftover: 'Leftover', frozen: 'Freezer meal' };
+export type PlanEntrySelection = { slotNames: MealSlot[]; entryKinds: (typeof planEntryKinds[number])[] };
 export type PrepReminder = { id: string; text: string; daysBefore: number };
 
 export type RecipeContent = {

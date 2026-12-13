@@ -1,6 +1,6 @@
 import type { bulkPlanRange, bulkRemovalRange, Change, CommandResult } from '$lib/domain/commands';
 import { addDays, dateRangeLength, matchingDateRange } from '$lib/domain/dates';
-import type { BulkRemovalPreview, BulkServingPreview, CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
+import type { BulkRemovalPreview, BulkServingPreview, CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanEntrySelection, PlanPreviewEntry } from '$lib/domain/model';
 import { compare, quantity } from '$lib/domain/quantities';
 import type { z } from 'zod';
 import type { Connection } from './database';
@@ -23,20 +23,28 @@ export function copyPlanDates(sourceStart: string, targetStart: string, sourceEn
   return range && sourceStart !== targetStart ? { sourceStart, sourceEnd, targetStart, targetEnd: range.targetEnd } : null;
 }
 
-export async function loadCopyWeekPreview(db: Connection, ws: string, dates: PlanCopyDates): Promise<CopyWeekPreview> {
+function filterParameters({ slotNames, entryKinds }: Partial<PlanEntrySelection>) {
+  return [
+    slotNames?.length ? [...new Set(slotNames)].sort() : null,
+    entryKinds?.length ? [...new Set(entryKinds)].sort() : null
+  ] as const;
+}
+
+export async function loadCopyWeekPreview(db: Connection, ws: string, dates: PlanCopyDates, scope: Partial<PlanEntrySelection>): Promise<CopyWeekPreview> {
   const { sourceStart, sourceEnd, targetStart, targetEnd } = dates;
+  const filters = filterParameters(scope);
   const { rows: source } = await db.query<PlanPreviewEntry & { version: number }>(`select p.id,($3::date + (p.local_day - $2::date))::text as day,p.slot,p.title,p.version
     from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $4::date and ${copyableEntry}
-    order by p.local_day,p.display_order`, [ws, sourceStart, targetStart, sourceEnd]);
+      and ($5::text[] is null or p.slot=any($5)) and ($6::text[] is null or p.kind=any($6))
+    order by p.local_day,p.display_order`, [ws, sourceStart, targetStart, sourceEnd, ...filters]);
   const { rows: destination } = await db.query<PlanPreviewEntry & { version: number }>(`select p.id,p.local_day::text as day,p.slot,p.title,p.version
     from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $3::date
     order by p.local_day,p.display_order`, [ws, targetStart, targetEnd]);
   const sourceSlots = new Set(source.map(({ day, slot }) => `${day}/${slot}`));
   const overlaps = destination.filter(({ day, slot }) => sourceSlots.has(`${day}/${slot}`));
-  // Keep previews opened before the update valid for the same seven-day range.
-  const fingerprintInputs = sourceEnd === addDays(sourceStart, 6)
-    ? [sourceStart, targetStart, source, destination]
-    : [dates, source, destination];
+  // Keep unfiltered previews from earlier builds valid during deployment.
+  const legacyInputs = sourceEnd === addDays(sourceStart, 6) ? [sourceStart, targetStart] : [dates];
+  const fingerprintInputs = filters.some(Boolean) ? [dates, filters, source, destination] : [...legacyInputs, source, destination];
   return { ...dates, additions: source.map(({ version, ...entry }) => entry), overlaps: overlaps.map(({ version, ...entry }) => entry),
     destinationCount: destination.length, fingerprint: await previewFingerprint(fingerprintInputs) };
 }
@@ -136,15 +144,17 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
     case 'plan-copy-week': {
       const dates = copyPlanDates(change.sourceStart, change.targetStart, change.sourceEnd);
       if (!dates) return review('Choose a valid source range and a different destination start date.');
-      if (change.sourceEnd && !change.previewFingerprint) return review('Preview these dates before copying.');
+      const filters = filterParameters(change);
+      if ((change.sourceEnd || filters.some(Boolean)) && !change.previewFingerprint) return review('Preview these dates before copying.');
       if (change.previewFingerprint) {
-        const preview = await loadCopyWeekPreview(db, ws, dates);
+        const preview = await loadCopyWeekPreview(db, ws, dates, change);
         if (preview.fingerprint !== change.previewFingerprint) return review('The source or destination changed. Preview the copy again.');
       }
       await db.query(`insert into fork_it.plan_entries(workspace_id,id,local_day,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select workspace_id,gen_random_uuid(),$3::date + (local_day - $2::date),slot,kind,title,recipe_id,revision_id,servings,ingredient
         from fork_it.plan_entries p where p.workspace_id=$1 and p.local_day between $2::date and $4::date and ${copyableEntry}
-        order by p.display_order`, [ws, dates.sourceStart, dates.targetStart, dates.sourceEnd]);
+          and ($5::text[] is null or p.slot=any($5)) and ($6::text[] is null or p.kind=any($6))
+        order by p.display_order`, [ws, dates.sourceStart, dates.targetStart, dates.sourceEnd, ...filters]);
       return done;
     }
     case 'plan-complete': {
@@ -158,9 +168,10 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       if (!range) return review('Choose a valid source range and destination date.');
       if (range.overlaps) return review('Choose two date ranges that do not overlap.');
       const inSource = `p.local_day between $2::date and $5::date`;
-      const affected = `(${inSource} or ($4 and p.local_day between $3::date and $6::date))`;
+      const affected = `(${inSource} or ($4 and p.local_day between $3::date and $6::date))
+        and ($7::text[] is null or p.slot=any($7)) and ($8::text[] is null or p.kind=any($8))`;
       const newDay = `case when ${inSource} then p.local_day + ($3::date - $2::date) else p.local_day + ($2::date - $3::date) end`;
-      const parameters = [ws, sourceStart, targetStart, change.action === 'swap', sourceEnd, range.targetEnd];
+      const parameters = [ws, sourceStart, targetStart, change.action === 'swap', sourceEnd, range.targetEnd, ...filterParameters(change)];
       const { rows: [locked] } = await db.query<{ completed: boolean }>(`select p.completed from fork_it.plan_entries p
         left join fork_it.freezer_reservations r on (r.workspace_id,r.entry_id)=(p.workspace_id,p.id)
         left join fork_it.freezer_batches b on (b.workspace_id,b.id)=(r.workspace_id,r.batch_id)
@@ -208,10 +219,16 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       const result = await db.query(`insert into fork_it.menus(workspace_id,id,name,day_count) values($1,$2,$3,$4) on conflict do nothing`,
         [ws, change.id, change.name, days]);
       if (!result.rowCount) return review('That menu already exists.');
-      await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
+      const filters = filterParameters(change);
+      const entries = await db.query(`insert into fork_it.menu_entries(workspace_id,menu_id,day_offset,slot,kind,title,recipe_id,revision_id,servings,ingredient)
         select p.workspace_id,$2,p.local_day - $3::date,p.slot,p.kind,p.title,p.recipe_id,p.revision_id,p.servings,p.ingredient from fork_it.plan_entries p
         where p.workspace_id=$1 and p.local_day between $3::date and $4::date and ${copyableEntry}
-        order by p.display_order`, [ws, change.id, change.start, end]);
+          and ($5::text[] is null or p.slot=any($5)) and ($6::text[] is null or p.kind=any($6))
+        order by p.display_order`, [ws, change.id, change.start, end, ...filters]);
+      if (filters.some(Boolean) && !entries.rowCount) {
+        await db.query('delete from fork_it.menus where workspace_id=$1 and id=$2', [ws, change.id]);
+        return review('No planned entries match the menu filters.');
+      }
       return done;
     }
     case 'menu-apply': {

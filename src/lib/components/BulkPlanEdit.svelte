@@ -3,7 +3,7 @@
   import { api } from '$lib/client/requests';
   import { amount, type Change } from '$lib/domain/commands';
   import { addDays, dateRangeLength, displayDay } from '$lib/domain/dates';
-  import { planEntryKinds, slots, type BulkRemovalPreview, type BulkServingPreview, type MealSlot } from '$lib/domain/model';
+  import { planEntryKinds, planKindLabels, slots, type BulkRemovalPreview, type BulkServingPreview, type MealSlot } from '$lib/domain/model';
   import { compare, formatExactQuantity, parseQuantity } from '$lib/domain/quantities';
   import MealSlotLabel from './MealSlotLabel.svelte';
 
@@ -11,7 +11,6 @@
     mode: 'servings' | 'remove'; workspaceId: string; startDay: string; mealSlots?: readonly MealSlot[]; colors?: Record<string, string>;
     online: boolean; disabled: boolean; dispatch: (change: Change) => Promise<boolean>; applied: (day: string) => void;
   } = $props();
-  const kindLabels = { recipe: 'Recipe', ingredient: 'Ingredient', note: 'Note', leftover: 'Leftover', frozen: 'Freezer meal' };
   const initialDay = () => startDay;
   const removing = $derived(mode === 'remove');
   let start = $state(initialDay());
@@ -110,7 +109,7 @@
     {#if removing}
       <label>Entry type<select bind:value={kind} disabled={saving} onchange={clearPreview}>
         <option value="">All entry types</option>
-        {#each planEntryKinds as value (value)}<option value={value}>{kindLabels[value]}</option>{/each}
+        {#each planEntryKinds as value (value)}<option value={value}>{planKindLabels[value]}</option>{/each}
       </select></label>
     {:else}
       <label>New servings<input bind:value={servingText} maxlength="60" placeholder="4 or 1 1/2" required disabled={saving} /></label>
@@ -140,7 +139,7 @@
               {#if 'servings' in meal}
                 · {formatExactQuantity(meal.servings)}{#if servings && amountValid} → {formatExactQuantity(servings)}{/if} servings
               {:else}
-                · {kindLabels[meal.kind]}{#if meal.reservedPortions} · Returns {meal.reservedPortions} to freezer{/if}
+                · {planKindLabels[meal.kind]}{#if meal.reservedPortions} · Returns {meal.reservedPortions} to freezer{/if}
               {/if}
             </small></span>
           </label>

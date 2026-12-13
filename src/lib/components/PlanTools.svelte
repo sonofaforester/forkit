@@ -4,11 +4,12 @@
   import BulkPlanEdit from './BulkPlanEdit.svelte';
   import FreezerInventory from './FreezerInventory.svelte';
   import ShareContent from './ShareContent.svelte';
+  import PlanEntryFilters from './PlanEntryFilters.svelte';
   import MealSlotLabel from './MealSlotLabel.svelte';
   import { api } from '$lib/client/requests';
   import type { Change } from '$lib/domain/commands';
   import { addDays, dateRangeLength, displayDay, matchingDateRange, weekStart } from '$lib/domain/dates';
-  import type { MenuPreview, WorkspaceView } from '$lib/domain/model';
+  import type { MenuPreview, PlanEntrySelection, WorkspaceView } from '$lib/domain/model';
 
   let { view, day, today, online, disabled, dispatch, close, jump }: { view: WorkspaceView; day: string; today: string; online: boolean; disabled: boolean; dispatch: (change: Change) => Promise<boolean>; close: () => void; jump: (day: string) => void } = $props();
   let menuName = $state('');
@@ -16,10 +17,14 @@
   let target = $state(addDays(initialWeek(), 7));
   let menuStart = $state(initialWeek());
   let menuEnd = $state(addDays(initialWeek(), 6));
+  let menuSlots = $state<PlanEntrySelection['slotNames']>([]);
+  let menuKinds = $state<PlanEntrySelection['entryKinds']>([]);
   const menuDays = $derived(dateRangeLength(menuStart, menuEnd));
   let sourceStart = $state(initialWeek());
   let sourceEnd = $state(addDays(initialWeek(), 6));
   let targetStart = $state(addDays(initialWeek(), 7));
+  let moveSlots = $state<PlanEntrySelection['slotNames']>([]);
+  let moveKinds = $state<PlanEntrySelection['entryKinds']>([]);
   const moveRange = $derived(matchingDateRange(sourceStart, sourceEnd, targetStart));
   let tool: 'menus' | 'freezer' | 'bulk' | 'servings' | 'remove' = $state('menus');
   let newSlot = $state('');
@@ -33,7 +38,7 @@
   async function reschedule(action: 'move' | 'swap') {
     if (!online || disabled || !moveRange || moveRange.overlaps) return;
     const destination = targetStart;
-    if (await dispatch({ type: 'plan-bulk', sourceStart, sourceEnd, targetStart: destination, action })) {
+    if (await dispatch({ type: 'plan-bulk', sourceStart, sourceEnd, targetStart: destination, slotNames: moveSlots, entryKinds: moveKinds, action })) {
       jump(destination);
       close();
     }
@@ -42,7 +47,7 @@
   async function saveMenu(event: SubmitEvent) {
     event.preventDefault();
     if (!online || disabled || !menuDays) return;
-    if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start: menuStart, end: menuEnd })) menuName = '';
+    if (await dispatch({ type: 'menu-save', id: crypto.randomUUID(), name: menuName, start: menuStart, end: menuEnd, slotNames: menuSlots, entryKinds: menuKinds })) menuName = '';
   }
 
   async function previewMenu(id: string, button: HTMLButtonElement) {
@@ -89,6 +94,7 @@
         <label>Menu end date<input type="date" bind:value={menuEnd} min={menuStart} required /></label>
       </div>
     </details>
+    <PlanEntryFilters mealSlots={view.mealSlots} bind:slotNames={menuSlots} bind:entryKinds={menuKinds} />
     {#if menuDays}<small>{displayDay(menuStart, { dateStyle: 'medium' })} to {displayDay(menuEnd, { dateStyle: 'medium' })} · {menuDays} {menuDays === 1 ? 'day' : 'days'}</small>{/if}
     {#if !online}<p>Reconnect to save a menu.</p>{/if}
     <button class="primary" disabled={!online || disabled || !menuDays}>Save menu</button>
@@ -137,6 +143,7 @@
       <label>Source end date<input type="date" bind:value={sourceEnd} min={sourceStart} required /></label>
     </div>
     <label>Destination start date<input type="date" bind:value={targetStart} required /></label>
+    <PlanEntryFilters mealSlots={view.mealSlots} bind:slotNames={moveSlots} bind:entryKinds={moveKinds} includeFrozen />
     {#if moveRange}
       <p role="status">Destination ends {displayDay(moveRange.targetEnd, { dateStyle: 'medium' })}.
         {#if moveRange.overlaps}Choose two date ranges that do not overlap.{/if}
@@ -145,7 +152,7 @@
       <p role="status">Choose a valid source range and destination date.</p>
     {/if}
     {#if online}
-      <small>Moving keeps existing meals at the destination. Swapping exchanges the meals in both ranges.</small>
+      <small>Moving keeps existing entries at the destination. Swapping exchanges matching entries in both ranges.</small>
     {:else}
       <p>Reconnect to move or swap dates.</p>
     {/if}

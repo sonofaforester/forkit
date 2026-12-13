@@ -4037,6 +4037,116 @@ test('copying custom planner dates checks the preview and preserves pinned meals
   expect((await load(source)).plan.find((entry) => entry.id === mealId)).toMatchObject({ day: through, version: 0, revisionId });
 });
 
+test('planner copy, menus, moves, and swaps use selected mealtimes and entry types', async ({ page }, testInfo) => {
+  await signIn(page, `bulk-${testInfo.project.name}@example.test`);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const start = addDays(localDay(new Date(), initial.timeZone), 450);
+  const end = addDays(start, 1);
+  const copyDay = addDays(start, 30);
+  const swapDay = addDays(start, 60);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const supper = `Supper ${marker}`;
+  const brunch = `Brunch ${marker}`;
+  const title = `Baked leeks ${marker}`;
+  const noteTitle = `Add a green salad ${marker}`;
+  const overlapTitle = `Existing note ${marker}`;
+  const menuName = `Filtered menu ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const supperId = crypto.randomUUID();
+  const brunchId = crypto.randomUUID();
+  const lunchId = crypto.randomUUID();
+  const noteId = crypto.randomUUID();
+  const swapId = crypto.randomUUID();
+  const apply = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change
+  })).text);
+  const save = async (change: Change) => expect(await apply(change)).toEqual({ status: 'applied' });
+  const load = async (day: string): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${day}`)).text);
+  for (const name of [supper, brunch]) await save({ type: 'meal-slot-add', name });
+  await save({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title, description: '', sourceUrl: '', imageUrl: '', yieldText: '', servings: { numerator: 4, denominator: 1 },
+    ingredients: [], steps: [], prepNotes: '', prepMinutes: null, cookMinutes: null
+  } });
+  for (const [id, day, slot] of [[supperId, start, supper], [brunchId, end, brunch], [lunchId, start, 'Lunch'], [swapId, swapDay, supper]]) {
+    await save({ type: 'plan-add', id, day, slot, kind: 'recipe', recipeId });
+  }
+  await save({ type: 'plan-add', id: noteId, day: start, slot: supper, kind: 'note', title: noteTitle });
+  await save({ type: 'plan-add', id: crypto.randomUUID(), day: copyDay, slot: supper, kind: 'note', title: overlapTitle });
+  await page.reload();
+
+  const dialog = page.getByRole('dialog');
+  const selectFilters = async (slots: string[]) => {
+    await dialog.getByText('Filter entries', { exact: true }).click();
+    for (const slot of slots) await dialog.getByRole('checkbox', { name: slot, exact: true }).check();
+    await dialog.getByRole('checkbox', { name: 'Recipe', exact: true }).check();
+  };
+  await page.getByRole('button', { name: 'Copy week', exact: true }).click();
+  await dialog.getByText('Change source dates', { exact: true }).click();
+  await dialog.getByLabel('Source start date').fill(start);
+  await dialog.getByLabel('Source end date').fill(end);
+  await dialog.getByLabel('Destination start date').fill(copyDay);
+  await selectFilters([supper, brunch]);
+  const copyResponse = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/copy-week-preview');
+  await dialog.getByRole('button', { name: 'Preview copy', exact: true }).click();
+  const snapshot = await (await copyResponse).json();
+  expect(snapshot.additions.map(({ id }: { id: string }) => id)).toEqual([supperId, brunchId]);
+  expect(await apply({ type: 'plan-copy-week', sourceStart: start, sourceEnd: end, targetStart: copyDay,
+    slotNames: [supper], entryKinds: ['recipe'], previewFingerprint: snapshot.fingerprint })).toMatchObject({ status: 'review' });
+  const copyPreview = dialog.getByRole('region', { name: 'Copy dates preview', exact: true });
+  await expect(copyPreview).toContainText(overlapTitle);
+  await copyPreview.getByRole('button', { name: 'Copy dates', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await load(copyDay)).plan.filter((entry) => entry.title === title && entry.day >= copyDay && entry.day <= addDays(copyDay, 1)))
+    .toEqual([expect.objectContaining({ day: copyDay, slot: supper }), expect.objectContaining({ day: addDays(copyDay, 1), slot: brunch })]);
+
+  const tools = page.getByRole('button', { name: 'Planning tools', exact: true });
+  await tools.click();
+  await dialog.getByLabel('Menu name').fill(menuName);
+  await dialog.getByText('Change menu dates', { exact: true }).click();
+  await dialog.getByLabel('Menu start date').fill(start);
+  await dialog.getByLabel('Menu end date').fill(end);
+  await selectFilters([supper, brunch]);
+  await dialog.getByRole('button', { name: 'Save menu', exact: true }).click();
+  await expect(dialog.getByText(menuName, { exact: true })).toBeVisible();
+  const menu = (await load(start)).menus.find(({ name }) => name === menuName)!;
+  expect(menu).toMatchObject({ days: 2, entries: 2 });
+  const params = new URLSearchParams({ workspace: initial.workspaceId, menu: menu.id, start: copyDay });
+  const menuPreview = JSON.parse((await requestOn(page, `/api/menu-preview?${params}`)).text);
+  expect(menuPreview.additions).toEqual([
+    expect.objectContaining({ title, slot: supper, day: copyDay }),
+    expect.objectContaining({ title, slot: brunch, day: addDays(copyDay, 1) })
+  ]);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+
+  const openMove = async (from: string, to: string) => {
+    await tools.click();
+    await dialog.getByRole('button', { name: 'Move or swap dates', exact: true }).click();
+    await dialog.getByLabel('Source start date').fill(from);
+    await dialog.getByLabel('Source end date').fill(addDays(from, 1));
+    await dialog.getByLabel('Destination start date').fill(to);
+    await selectFilters([supper]);
+  };
+  await openMove(start, swapDay);
+  await dialog.getByRole('button', { name: 'Swap meals', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const afterSwap = await load(start);
+  expect(afterSwap.plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: swapId, day: start, version: 1 }),
+    expect.objectContaining({ id: brunchId, day: end, version: 0 }),
+    expect.objectContaining({ id: lunchId, day: start, version: 0 }),
+    expect.objectContaining({ id: noteId, day: start, version: 0 })
+  ]));
+  expect((await load(swapDay)).plan.find(({ id }) => id === supperId)).toMatchObject({ day: swapDay, version: 1 });
+  await openMove(swapDay, start);
+  await dialog.getByRole('button', { name: 'Move meals', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await load(start)).plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: supperId, day: start, version: 2 }),
+    expect.objectContaining({ id: swapId, day: start, version: 1 }),
+    expect.objectContaining({ id: noteId, day: start, version: 0 })
+  ]));
+});
+
 test('food log loads older dates, uses pinned meal nutrition, and keeps logged food private', async ({ page, browser }, testInfo) => {
   await signIn(page, 'nutrition-owner@example.test');
   const marker = `${testInfo.project.name}-${Date.now()}`;
