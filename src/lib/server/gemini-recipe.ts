@@ -41,7 +41,7 @@ export async function scanWithGemini(photos: string[], apiKey: string, send?: ty
     method: 'POST',
     redirect: 'manual',
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(65_000),
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }, ...photos.map((data) => ({ inlineData: { mimeType: 'image/jpeg', data } }))] }],
       generationConfig: {
