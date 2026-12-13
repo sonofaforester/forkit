@@ -1,11 +1,11 @@
-import type { bulkServingRange, Change, CommandResult } from '$lib/domain/commands';
+import type { bulkPlanRange, bulkRemovalRange, Change, CommandResult } from '$lib/domain/commands';
 import { addDays, dateRangeLength, matchingDateRange } from '$lib/domain/dates';
-import type { BulkServingPreview, CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
+import type { BulkRemovalPreview, BulkServingPreview, CopyWeekPreview, MealSlot, MenuPreview, PlanCopyDates, PlanPreviewEntry } from '$lib/domain/model';
 import { compare, quantity } from '$lib/domain/quantities';
 import type { z } from 'zod';
 import type { Connection } from './database';
 
-type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'plan-bulk-servings' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-prep-from-plan' | 'freezer-plan' | 'freezer-adjust' }>;
+type PlanningTool = Extract<Change, { type: 'prep-reminder-edit' | 'plan-copy-entry' | 'plan-copy-week' | 'plan-complete' | 'plan-bulk' | 'plan-bulk-servings' | 'plan-bulk-remove' | 'menu-save' | 'menu-apply' | 'menu-remove' | 'freezer-prep' | 'freezer-prep-from-plan' | 'freezer-plan' | 'freezer-adjust' }>;
 const done: CommandResult = { status: 'applied' };
 const review = (message: string): CommandResult => ({ status: 'review', message });
 const copyableEntry = `p.kind <> 'frozen' and not exists (
@@ -59,7 +59,7 @@ export async function loadMenuPreview(db: Connection, ws: string, id: string, st
     fingerprint: await previewFingerprint(fingerprintInput) };
 }
 
-export async function loadBulkServingPreview(db: Connection, ws: string, range: z.infer<typeof bulkServingRange>): Promise<BulkServingPreview> {
+export async function loadBulkServingPreview(db: Connection, ws: string, range: z.infer<typeof bulkPlanRange>): Promise<BulkServingPreview> {
   const { start, end, slot } = range;
   const { rows } = await db.query<BulkServingPreview['meals'][number] & { version: number; revisionId: string }>(
     `select p.id,p.local_day::text as day,p.slot,p.title,p.version,p.revision_id as "revisionId",
@@ -70,6 +70,27 @@ export async function loadBulkServingPreview(db: Connection, ws: string, range: 
       and ($4::text is null or p.slot=$4) and nullif(v.content->'servings','null'::jsonb) is not null
     order by p.local_day,p.display_order,p.id`, [ws, start, end, slot ?? null]);
   return { meals: rows.map(({ version, revisionId, ...meal }) => meal), fingerprint: await previewFingerprint([start, end, slot, rows]) };
+}
+
+export async function loadBulkRemovalPreview(db: Connection, ws: string, range: z.infer<typeof bulkRemovalRange>): Promise<BulkRemovalPreview> {
+  const { start, end, slot, kind } = range;
+  const { rows } = await db.query<BulkRemovalPreview['meals'][number] & { version: number; thawNoteId: string | null }>(
+    `select p.id,p.local_day::text as day,p.slot,p.kind,p.title,p.version,r.portions as "reservedPortions",r.thaw_note_id as "thawNoteId"
+    from fork_it.plan_entries p
+    left join fork_it.freezer_reservations r on (r.workspace_id,r.entry_id)=(p.workspace_id,p.id)
+    where p.workspace_id=$1 and p.local_day between $2::date and $3::date
+      and ($4::text is null or p.slot=$4) and ($5::text is null or p.kind=$5)
+      and not (p.kind='frozen' and p.completed)
+      and not exists (select 1 from fork_it.freezer_reservations thaw where (thaw.workspace_id,thaw.thaw_note_id)=(p.workspace_id,p.id))
+    order by p.local_day,p.display_order,p.id`, [ws, start, end, slot ?? null, kind ?? null]);
+  return { meals: rows.map(({ version, thawNoteId, ...meal }) => meal), fingerprint: await previewFingerprint([start, end, slot, kind, rows]) };
+}
+
+export async function removePlannedEntries(db: Connection, ws: string, ids: string[]) {
+  const { rows: reservations } = await db.query<{ thaw_note_id: string }>(
+    'delete from fork_it.freezer_reservations where workspace_id=$1 and entry_id=any($2::uuid[]) returning thaw_note_id', [ws, ids]);
+  const removalIds = [...ids, ...reservations.map(({ thaw_note_id }) => thaw_note_id)];
+  await db.query('delete from fork_it.plan_entries where workspace_id=$1 and id=any($2::uuid[])', [ws, removalIds]);
 }
 
 async function saveFreezerBatch(db: Connection, ws: string, batch: {
@@ -168,6 +189,16 @@ export async function applyPlanTool(db: Connection, ws: string, change: Planning
       if (!updated.length) return review('The selected meals already use these servings.');
       await db.query(`update fork_it.plan_entries set servings=$3,version=version+1
         where workspace_id=$1 and id=any($2::uuid[])`, [ws, updated.map(({ id }) => id), change.servings]);
+      return done;
+    }
+    case 'plan-bulk-remove': {
+      if (!dateRangeLength(change.start, change.end)) return review('Choose a valid range of dates.');
+      const preview = await loadBulkRemovalPreview(db, ws, change);
+      if (preview.fingerprint !== change.previewFingerprint) return review('The plan changed. Preview the removal again.');
+      const requested = new Set(change.mealIds);
+      const selected = preview.meals.filter(({ id }) => requested.has(id));
+      if (selected.length !== requested.size) return review('Choose entries from the current preview.');
+      await removePlannedEntries(db, ws, selected.map(({ id }) => id));
       return done;
     }
     case 'menu-save': {

@@ -32,6 +32,10 @@ Select **Copy week** to copy the visible week, or open **Change source dates** t
 
 Under **Planning tools → Change servings**, choose the first and last date, a mealtime if needed, and the new serving amount. Select **Preview servings** to review planned recipes with a saved yield. Clear the checkbox on any meal you want to keep at its current servings. Apply the selection while online. If someone edits the plan, preview it again.
 
+## Remove entries from the planner
+
+Under **Planning tools → Remove entries**, choose dates and optionally filter by mealtime or entry type. Select **Preview removal**, check the entries to remove, then confirm. The confirmation shows how many reserved portions will return to the freezer. To remove a completed freezer meal, undo completion first.
+
 ## Move or swap dates
 
 Under **Planning tools**, choose **Move or swap dates**. Select the first and last source dates, then choose the destination start. Review the calculated destination end date. **Move meals** keeps existing meals at the destination. **Swap meals** exchanges the meals across the two ranges. The ranges must be separate and the actions require a connection.

@@ -1,4 +1,4 @@
-import { bulkServingRange } from '$lib/domain/commands';
+import { bulkPlanRange } from '$lib/domain/commands';
 import { dateRangeLength } from '$lib/domain/dates';
 import { transaction } from '$lib/server/database';
 import { loadBulkServingPreview } from '$lib/server/plan-tools';
@@ -7,7 +7,7 @@ import { error, json } from '@sveltejs/kit';
 import { z } from 'zod';
 import type { RequestHandler } from './$types';
 
-const query = bulkServingRange.extend({ workspace: z.uuid() });
+const query = bulkPlanRange.extend({ workspace: z.uuid() });
 
 export const GET: RequestHandler = async ({ locals, url }) => {
   const user = await locals.getVerifiedUser();

@@ -23,6 +23,7 @@ The first release supports a personal workspace and access from multiple devices
 
 ## Behavior rules
 
+- Preview planned entries in a date range before removing a selection. Filter by mealtime or entry type and confirm the removals together. Require a fresh preview when the selection changes on the server. Return portions and remove linked thaw reminders when removing upcoming freezer meals. Undo completion before removing a completed freezer meal.
 - Change servings for selected planned recipes within a date range and optional mealtime. Preview the current servings and proposed amount for each meal with a saved recipe yield. Require a fresh preview when the eligible meals change. Apply the selection together, keep each pinned recipe revision, and recalculate grocery demand.
 - Save a planner week or custom date range as a reusable menu. Preserve its full length, including days with no entries, and keep pinned recipe versions and serving counts. Show the full destination range and meal-slot overlaps before applying. Shared menus retain the same length and day offsets when saved into another kitchen.
 - Let cooks copy the visible planner week or choose custom source dates. Preview the corresponding destination dates and any existing meals in the same slots before copying. Keep source entries, existing destination meals, pinned recipe versions, and servings intact. Reopen the preview when either range changes. Leave freezer reservations and their linked thaw reminders with the original meals.

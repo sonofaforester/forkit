@@ -7,7 +7,7 @@ import { projectGroceryItems, reviseGroceryItem } from '$lib/domain/grocery-item
 import { parseIngredient } from '$lib/domain/ingredients';
 import { editManualItem, groceryItemInput, listContributions, manualItem, sameStaple, slots, type ManualItem, type RecipeContent, type Staple, type Store } from '$lib/domain/model';
 import type { Connection } from './database';
-import { applyPlanTool, moveReminder } from './plan-tools';
+import { applyPlanTool, moveReminder, removePlannedEntries } from './plan-tools';
 import { groceryList, loadPlacements, loadPlan, loadPreferences, type ListRecord } from './workspace';
 
 const applied: CommandResult = { status: 'applied' };
@@ -405,17 +405,17 @@ async function applyChange(db: Connection, ws: string, actor: string, list: List
       return applied;
     }
     case 'plan-remove': {
-      const { rows: [entry] } = await db.query<{ kind: string; completed: boolean }>(`select kind,completed from fork_it.plan_entries where workspace_id=$1 and id=$2 and version=$3`, [ws, change.id, change.expectedVersion]);
+      const { rows: [entry] } = await db.query<{ kind: string; completed: boolean; linked_reminder: boolean }>(
+        `select p.kind,p.completed,exists (select 1 from fork_it.freezer_reservations r
+          where (r.workspace_id,r.thaw_note_id)=(p.workspace_id,p.id)) as linked_reminder
+        from fork_it.plan_entries p where p.workspace_id=$1 and p.id=$2 and p.version=$3`, [ws, change.id, change.expectedVersion]);
       if (!entry) return changed;
       if (entry.kind === 'frozen' && entry.completed) return review('Undo completion before removing a freezer meal.');
-      const { rows: [reservation] } = await db.query<{ thaw_note_id: string }>('delete from fork_it.freezer_reservations where workspace_id=$1 and entry_id=$2 returning thaw_note_id', [ws, change.id]);
-      if (reservation) await db.query('delete from fork_it.plan_entries where workspace_id=$1 and id=$2', [ws, reservation.thaw_note_id]);
-      const { rows: [reminder] } = await db.query('select entry_id from fork_it.freezer_reservations where workspace_id=$1 and thaw_note_id=$2', [ws, change.id]);
-      if (reminder) return review('To remove this thaw reminder, remove its scheduled freezer meal.');
-      await db.query('delete from fork_it.plan_entries where workspace_id=$1 and id=$2', [ws, change.id]);
+      if (entry.linked_reminder) return review('To remove this thaw reminder, remove its scheduled freezer meal.');
+      await removePlannedEntries(db, ws, [change.id]);
       return applied;
     }
-    case 'prep-reminder-edit': case 'plan-copy-entry': case 'plan-copy-week': case 'plan-complete': case 'plan-bulk': case 'plan-bulk-servings': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-prep-from-plan': case 'freezer-plan': case 'freezer-adjust':
+    case 'prep-reminder-edit': case 'plan-copy-entry': case 'plan-copy-week': case 'plan-complete': case 'plan-bulk': case 'plan-bulk-servings': case 'plan-bulk-remove': case 'menu-save': case 'menu-apply': case 'menu-remove': case 'freezer-prep': case 'freezer-prep-from-plan': case 'freezer-plan': case 'freezer-adjust':
       return applyPlanTool(db, ws, change);
     case 'food-log-add': {
       const result = await db.query(`insert into fork_it.food_log(workspace_id,user_id,id,local_day,meal_slot,label,nutrients) values($1,$2,$3,$4,$5,$6,$7) on conflict do nothing`, [ws, actor, change.id, change.day, change.slot, change.label, change.nutrients]);

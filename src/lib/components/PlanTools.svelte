@@ -1,7 +1,7 @@
 <script lang="ts">
   import { CalendarPlus, Snowflake } from '@lucide/svelte';
   import { tick } from 'svelte';
-  import BulkServings from './BulkServings.svelte';
+  import BulkPlanEdit from './BulkPlanEdit.svelte';
   import FreezerInventory from './FreezerInventory.svelte';
   import ShareContent from './ShareContent.svelte';
   import MealSlotLabel from './MealSlotLabel.svelte';
@@ -21,7 +21,7 @@
   let sourceEnd = $state(addDays(initialWeek(), 6));
   let targetStart = $state(addDays(initialWeek(), 7));
   const moveRange = $derived(matchingDateRange(sourceStart, sourceEnd, targetStart));
-  let tool: 'menus' | 'freezer' | 'bulk' | 'servings' = $state('menus');
+  let tool: 'menus' | 'freezer' | 'bulk' | 'servings' | 'remove' = $state('menus');
   let newSlot = $state('');
   let preview: MenuPreview | undefined = $state();
   let previewHeading: HTMLHeadingElement | undefined = $state();
@@ -76,6 +76,7 @@
   <button class="secondary small" aria-pressed={tool === 'freezer'} onclick={() => tool = 'freezer'}><Snowflake size={16} /> Freezer</button>
   <button class="secondary small" aria-pressed={tool === 'bulk'} onclick={() => tool = 'bulk'}>Move or swap dates</button>
   <button class="secondary small" aria-pressed={tool === 'servings'} onclick={() => tool = 'servings'}>Change servings</button>
+  <button class="secondary small" aria-pressed={tool === 'remove'} onclick={() => tool = 'remove'}>Remove entries</button>
 </div>
 
 {#if tool === 'menus'}
@@ -124,9 +125,11 @@
   {/if}
 {:else if tool === 'freezer'}
   <FreezerInventory {view} {day} {today} {online} {disabled} {dispatch} scheduled={(date) => { jump(date); close(); }} />
-{:else if tool === 'servings'}
-  <BulkServings workspaceId={view.workspaceId} startDay={initialWeek()} mealSlots={view.mealSlots} colors={view.mealSlotColors} {online} {disabled} {dispatch}
-    applied={(date) => { jump(date); close(); }} />
+{:else if tool === 'servings' || tool === 'remove'}
+  {#key tool}
+    <BulkPlanEdit mode={tool} workspaceId={view.workspaceId} startDay={initialWeek()} mealSlots={view.mealSlots} colors={view.mealSlotColors} {online} {disabled} {dispatch}
+      applied={(date) => { jump(date); close(); }} />
+  {/key}
 {:else}
   <div class="stack">
     <div class="form-grid">

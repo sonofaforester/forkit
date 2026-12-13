@@ -3827,6 +3827,114 @@ test('bulk servings previews selected meals and updates exact demand from their 
   await expect(page.locator('.grocery-row').filter({ hasText: ingredient }).locator('.grocery-amount')).toHaveText('6 1/2');
 });
 
+test('bulk removal previews selected entries and returns reserved freezer portions', async ({ page }, testInfo) => {
+  await signIn(page, `bulk-${testInfo.project.name}@example.test`);
+  const initial: WorkspaceView = JSON.parse((await requestOn(page, '/api/workspace')).text);
+  const start = addDays(localDay(new Date(), initial.timeZone), 390);
+  const end = addDays(start, 2);
+  const day = addDays(start, 1);
+  const marker = crypto.randomUUID().slice(0, 8);
+  const slot = `Supper ${marker}`;
+  const title = `Pear soup ${marker}`;
+  const ingredient = `pears ${marker}`;
+  const noteTitle = `Serve with toast ${marker}`;
+  const outsideTitle = `Later dinner ${marker}`;
+  const recipeId = crypto.randomUUID();
+  const scheduledId = crypto.randomUUID();
+  const noteId = crypto.randomUUID();
+  const batchId = crypto.randomUUID();
+  const frozenId = crypto.randomUUID();
+  const completedId = crypto.randomUUID();
+  const manualId = crypto.randomUUID();
+  const apply = async (change: Change) => JSON.parse((await requestOn(page, '/api/workspace', 'POST', {
+    operationId: crypto.randomUUID(), workspaceId: initial.workspaceId, change
+  })).text);
+  const save = async (change: Change) => expect(await apply(change)).toEqual({ status: 'applied' });
+  const load = async (): Promise<WorkspaceView> => JSON.parse((await requestOn(page, `/api/workspace?day=${start}`)).text);
+  await save({ type: 'meal-slot-add', name: slot });
+  await save({ type: 'recipe-save', id: recipeId, expectedRevision: null, labels: [], personalNotes: '', content: {
+    title, description: '', sourceUrl: '', imageUrl: '', servings: { numerator: 4, denominator: 1 }, yieldText: '',
+    prepMinutes: null, cookMinutes: null, steps: [], prepNotes: '',
+    ingredients: [{ id: crypto.randomUUID(), section: '', original: `4 ${ingredient}`, name: ingredient, amount: { numerator: 4, denominator: 1 }, unit: '' }]
+  } });
+  await save({ type: 'plan-add', id: scheduledId, day: start, slot, kind: 'recipe', recipeId });
+  await save({ type: 'plan-add', id: noteId, day, slot, kind: 'note', title: noteTitle });
+  await save({ type: 'plan-add', id: crypto.randomUUID(), day: addDays(end, 1), slot, kind: 'note', title: outsideTitle });
+  await save({ type: 'freezer-prep', id: batchId, recipeId, day: start, slot, portions: 5, addPrepMeal: false });
+  await save({ type: 'freezer-plan', id: frozenId, batchId, day, slot, portions: 2 });
+  await save({ type: 'freezer-plan', id: completedId, batchId, day: end, slot, portions: 1 });
+  await save({ type: 'plan-complete', id: completedId, expectedVersion: 0, completed: true });
+  await save({ type: 'list-range', start, end });
+  await save({ type: 'manual-add', listId: initial.groceries.id, id: manualId, input: `crackers ${marker}`, storeId: '', aisle: '' });
+  const begun = await load();
+  const thaw = begun.plan.find((entry) => entry.kind === 'note' && entry.thawFor === frozenId)!;
+  expect(thaw.day).toBe(start);
+  expect(begun.freezer.find(({ id }) => id === batchId)?.available).toBe(2);
+  expect(groceryRows(begun).find(({ name }) => name === ingredient)?.amount).toEqual({ numerator: 4, denominator: 1 });
+  await page.reload();
+
+  await page.getByRole('button', { name: 'Planning tools', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: 'Remove entries', exact: true }).click();
+  await dialog.getByLabel('First date').fill(start);
+  await dialog.getByLabel('Last date').fill(end);
+  await dialog.getByRole('combobox', { name: /^Mealtime/ }).selectOption(slot);
+  const types = dialog.getByRole('combobox', { name: /^Entry type/ });
+  const previewButton = dialog.getByRole('button', { name: 'Preview removal', exact: true });
+  const preview = dialog.getByRole('region', { name: 'Removal preview', exact: true });
+  await types.selectOption('note');
+  await previewButton.click();
+  await expect(preview.getByRole('checkbox')).toHaveCount(1);
+  await expect(preview.getByRole('checkbox', { name: new RegExp(noteTitle) })).toBeVisible();
+  await types.selectOption('');
+  const response = page.waitForResponse((result) => new URL(result.url()).pathname === '/api/bulk-removal-preview');
+  await previewButton.click();
+  const snapshot = await (await response).json();
+  expect(snapshot.meals.map(({ id }: { id: string }) => id)).toEqual([scheduledId, noteId, frozenId]);
+  expect(await apply({ type: 'plan-bulk-remove', start, end, slot, mealIds: [thaw.id], previewFingerprint: snapshot.fingerprint }))
+    .toMatchObject({ status: 'review' });
+
+  const remove = preview.getByRole('button', { name: 'Remove 2 entries', exact: true });
+  const pickEntries = async () => {
+    await expect(preview.getByRole('button', { name: 'Remove 0 entries', exact: true })).toBeDisabled();
+    await preview.getByRole('button', { name: 'Select all', exact: true }).click();
+    await preview.getByRole('checkbox', { name: new RegExp(noteTitle) }).uncheck();
+  };
+  const confirmRemoval = async (accept: boolean) => Promise.all([
+    page.waitForEvent('dialog').then(async (confirmation) => {
+      expect(confirmation.message()).toContain('returns 2 portions to the freezer');
+      if (accept) await confirmation.accept();
+      else await confirmation.dismiss();
+    }),
+    remove.click()
+  ]);
+  await pickEntries();
+  await confirmRemoval(false);
+  expect((await load()).plan.some(({ id }) => id === scheduledId)).toBe(true);
+
+  await save({ type: 'plan-edit', id: scheduledId, day: start, slot, expectedVersion: 0, servings: { numerator: 3, denominator: 1 } });
+  await confirmRemoval(true);
+  await expect(dialog.getByText('The plan changed. Preview the removal again.', { exact: true })).toBeVisible();
+  await expect(previewButton).toBeFocused();
+  expect((await load()).freezer.find(({ id }) => id === batchId)?.available).toBe(2);
+
+  await previewButton.click();
+  await pickEntries();
+  await confirmRemoval(true);
+  await expect(dialog).toHaveCount(0);
+  const result = await load();
+  expect(result.plan.some(({ id }) => [scheduledId, frozenId, thaw.id].includes(id))).toBe(false);
+  expect(result.plan).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: noteId, title: noteTitle }),
+    expect.objectContaining({ title: outsideTitle }),
+    expect.objectContaining({ id: completedId, completed: true })
+  ]));
+  expect(result.freezer.find(({ id }) => id === batchId)?.available).toBe(4);
+  expect(groceryRows(result).some(({ name }) => name === ingredient)).toBe(false);
+  await page.getByRole('button', { name: 'Groceries', exact: true }).click();
+  await expect(page.getByText(`crackers ${marker}`, { exact: true })).toBeVisible();
+});
+
 test('copy week previews existing meals beyond the loaded calendar', async ({ page }, testInfo) => {
   await signIn(page, 'planner@example.test');
   const zone = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
