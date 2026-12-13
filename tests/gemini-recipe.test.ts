@@ -13,9 +13,10 @@ function geminiResult(value: unknown) {
 }
 
 test('Gemini scan preserves fractions, sections, and app validation across ordered photos', async () => {
-  const result = await scanWithGemini(['first', 'second'], 'test-key', async (url, options) => {
+  const result = await scanWithGemini(['first', 'second'], ' test-key\n', async (url, options) => {
     assert.match(String(url), /gemini-3\.8-flash:generateContent$/);
     assert.equal(new Headers(options?.headers).get('x-goog-api-key'), 'test-key');
+    assert.equal(options?.redirect, 'manual');
     const body = JSON.parse(String(options?.body));
     assert.equal(body.generationConfig.responseMimeType, 'application/json');
     assert.deepEqual(body.contents[0].parts.slice(1), [

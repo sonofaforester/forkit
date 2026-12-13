@@ -29,24 +29,33 @@ export class RecipeScanError extends Error {
   }
 }
 
-export async function scanWithGemini(photos: string[], apiKey: string, send = fetch): Promise<{ recipe: RecipeContent; unreadable: boolean }> {
+const geminiEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent';
+
+export async function scanWithGemini(photos: string[], apiKey: string, send?: typeof fetch): Promise<{ recipe: RecipeContent; unreadable: boolean }> {
   const unavailable = (stage: string) => new RecipeScanError(502, `Gemini could not read the photos right now (${stage}). Try again or read them on this device.`);
+  const key = apiKey.trim();
+  if (!key || /\s/.test(key)) throw unavailable('invalid key format');
+  const request: RequestInit = {
+    method: 'POST',
+    redirect: 'manual',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+    signal: AbortSignal.timeout(25_000),
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: prompt }, ...photos.map((data) => ({ inlineData: { mimeType: 'image/jpeg', data } }))] }],
+      generationConfig: {
+        responseMimeType: 'application/json', responseJsonSchema: outputSchema, maxOutputTokens: 4096,
+        thinkingConfig: { thinkingLevel: 'LOW' }
+      }
+    })
+  };
   let response: Response;
   try {
-    response = await send('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', {
-      method: 'POST',
-      redirect: 'error',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-      signal: AbortSignal.timeout(25_000),
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }, ...photos.map((data) => ({ inlineData: { mimeType: 'image/jpeg', data } }))] }],
-        generationConfig: {
-          responseMimeType: 'application/json', responseJsonSchema: outputSchema, maxOutputTokens: 4096,
-          thinkingConfig: { thinkingLevel: 'LOW' }
-        }
-      })
-    });
-  } catch { throw unavailable('connection'); }
+    response = await (send ? send(geminiEndpoint, request) : globalThis.fetch(geminiEndpoint, request));
+  } catch (cause) {
+    if (request.signal?.aborted) throw unavailable('connection timeout');
+    if (cause instanceof TypeError && /illegal invocation/i.test(cause.message)) throw unavailable('request initialization');
+    throw unavailable('connection');
+  }
   if (response.status === 429) throw new RecipeScanError(429, 'Gemini’s free scan quota is busy or used up. Read the photos on this device or try again later.');
   if (!response.ok) throw unavailable(`Google HTTP ${response.status}`);
   const payload = await response.json().catch(() => null);
