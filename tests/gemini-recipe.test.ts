@@ -14,7 +14,7 @@ function geminiResult(value: unknown) {
 
 test('Gemini scan preserves fractions, sections, and app validation across ordered photos', async () => {
   const result = await scanWithGemini(['first', 'second'], ' test-key\n', async (url, options) => {
-    assert.match(String(url), /gemini-3\.8-flash:generateContent$/);
+    assert.match(String(url), /gemini-3\.5-flash-lite:generateContent$/);
     assert.equal(new Headers(options?.headers).get('x-goog-api-key'), 'test-key');
     assert.equal(options?.redirect, 'manual');
     const body = JSON.parse(String(options?.body));
@@ -36,7 +36,7 @@ test('Gemini scan preserves fractions, sections, and app validation across order
 });
 
 test('Gemini scan leaves unreadable titles blank and rejects non-recipes and quota exhaustion', async () => {
-  const draft = await scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, title: '', servings: '' }));
+  const draft = await scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, title: '', servings: null }));
   assert.equal(draft.recipe.title, '');
   assert.equal(draft.recipe.servings, null);
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, hasRecipe: false })), { status: 422 });
