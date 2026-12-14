@@ -14,7 +14,7 @@ function geminiResult(value: unknown) {
 
 test('Gemini scan preserves fractions, sections, and app validation across ordered photos', async () => {
   const result = await scanWithGemini(['first', 'second'], ' test-key\n', async (url, options) => {
-    assert.match(String(url), /gemini-3\.5-flash-lite:generateContent$/);
+    assert.match(String(url), /gemini-3\.8-flash:generateContent$/);
     assert.equal(new Headers(options?.headers).get('x-goog-api-key'), 'test-key');
     assert.equal(options?.redirect, 'manual');
     const body = JSON.parse(String(options?.body));
@@ -36,7 +36,7 @@ test('Gemini scan preserves fractions, sections, and app validation across order
 });
 
 test('Gemini scan leaves unreadable titles blank and rejects non-recipes and quota exhaustion', async () => {
-  const draft = await scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, title: '', servings: null }));
+  const draft = await scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, title: '', servings: '' }));
   assert.equal(draft.recipe.title, '');
   assert.equal(draft.recipe.servings, null);
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ ...extracted, hasRecipe: false })), { status: 422 });
@@ -45,19 +45,6 @@ test('Gemini scan leaves unreadable titles blank and rejects non-recipes and quo
     error: { details: [{ reason: 'API_KEY_INVALID' }], message: 'Sensitive provider detail omitted' }
   }, { status: 400 })), /Google rejected the API key/);
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ title: 'Unstructured' })), { status: 502 });
-});
-
-test('Flash-Lite draft accepts a numeric serving count and fenced text in multiple parts', async () => {
-  const json = JSON.stringify({ title: extracted.title, ingredients: extracted.ingredients, directions: extracted.directions, servings: 4 });
-  const draft = await scanWithGemini(['a'], 'test-key', async () => Response.json({
-    candidates: [{ finishReason: 'STOP', content: { parts: [
-      { thought: true, text: 'Only the final answer belongs in the recipe.' },
-      { text: '```json\n' + json.slice(0, 50) }, { text: json.slice(50) + '\n```' }
-    ] } }]
-  }));
-  assert.deepEqual(draft.recipe.servings, { numerator: 4, denominator: 1 });
-  assert.equal(draft.recipe.totalMinutes, null);
-  assert.equal(draft.recipe.prepNotes, '');
 });
 
 test('Gemini scanning availability requires the Worker key and a supported client region', () => {

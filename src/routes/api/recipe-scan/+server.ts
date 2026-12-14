@@ -7,7 +7,6 @@ import { geminiScanAvailable } from '$lib/server/recipe-scan-access';
 import type { RequestHandler } from './$types';
 
 const maxBody = 3_610_000;
-const dailyScanLimit = 50;
 const inputSchema = z.object({
   photos: z.array(z.string().max(1_200_000).refine((photo) => {
     if (!photo.startsWith('/9j/') || photo.length % 4 || /[^A-Za-z0-9+/=]|=[^=]/.test(photo)) return false;
@@ -55,11 +54,11 @@ export const POST: RequestHandler = async ({ locals, request, url }) => {
       on conflict (account_id) do update
       set scan_day=excluded.scan_day,
           scans=case when recipe_scan_quota.scan_day = excluded.scan_day then recipe_scan_quota.scans + 1 else 1 end
-      where recipe_scan_quota.scan_day <> excluded.scan_day or recipe_scan_quota.scans < $2
-      returning scans`, [user.id, dailyScanLimit]);
+      where recipe_scan_quota.scan_day <> excluded.scan_day or recipe_scan_quota.scans < 5
+      returning scans`, [user.id]);
     return !!rowCount;
   });
-  if (!allowed) error(429, `You reached the daily limit of ${dailyScanLimit} Gemini scans. You can still read photos on this device.`);
+  if (!allowed) error(429, 'You reached today’s Gemini scan limit. You can still read photos on this device.');
   try { return json(await scanWithGemini(photos, key), { headers: { 'Cache-Control': 'no-store' } }); }
   catch (cause) {
     if (cause instanceof RecipeScanError) error(cause.status, cause.message);
