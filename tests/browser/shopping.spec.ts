@@ -4882,7 +4882,7 @@ test('frozen meals keep their linked thaw reminders and release portions on canc
   expect(placed.freezer.find((batch) => batch.id === batchId)?.available).toBe(1);
   expect((await apply({ type: 'freezer-plan', id: crypto.randomUUID(), batchId, day: mealDay, slot: 'Dinner', portions: 2 })).status).toBe('review');
   expect((await apply({ type: 'plan-edit', id: reminder.id, day: addDays(mealDay, 1), slot: 'Dinner', expectedVersion: reminder.version })).message).toContain('move its scheduled freezer meal');
-  const earlier = addDays(week, -7);
+  const earlier = addDays(week, -14);
   expect((await apply({ type: 'plan-bulk', sourceStart: week, targetStart: earlier, action: 'move' })).message).toContain('before its batch was frozen');
   expect((await apply({ type: 'plan-bulk', sourceStart: earlier, targetStart: week, action: 'swap' })).status).toBe('review');
   expect((await readKitchen()).plan.find((entry) => entry.id === frozen.id)?.day).toBe(mealDay);
