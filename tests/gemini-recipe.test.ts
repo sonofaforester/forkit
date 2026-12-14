@@ -47,6 +47,19 @@ test('Gemini scan leaves unreadable titles blank and rejects non-recipes and quo
   await assert.rejects(scanWithGemini(['a'], 'test-key', async () => geminiResult({ title: 'Unstructured' })), { status: 502 });
 });
 
+test('Flash-Lite draft accepts a numeric serving count and fenced text in multiple parts', async () => {
+  const json = JSON.stringify({ title: extracted.title, ingredients: extracted.ingredients, directions: extracted.directions, servings: 4 });
+  const draft = await scanWithGemini(['a'], 'test-key', async () => Response.json({
+    candidates: [{ finishReason: 'STOP', content: { parts: [
+      { thought: true, text: 'Only the final answer belongs in the recipe.' },
+      { text: '```json\n' + json.slice(0, 50) }, { text: json.slice(50) + '\n```' }
+    ] } }]
+  }));
+  assert.deepEqual(draft.recipe.servings, { numerator: 4, denominator: 1 });
+  assert.equal(draft.recipe.totalMinutes, null);
+  assert.equal(draft.recipe.prepNotes, '');
+});
+
 test('Gemini scanning availability requires the Worker key and a supported client region', () => {
   const request = new Request('https://example.com', { headers: { 'CF-IPCountry': 'US' } });
   assert.equal(geminiScanAvailable(request, 'test-key'), false);
